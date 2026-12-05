@@ -39,7 +39,7 @@ In the acceptance session, every text typed matched exactly. Recordings still st
 | C1–C4 | Done. The Bluetooth descriptor change ships without a migration path (owner's decision) | `c59d34a` |
 | R1–R7 | Done: +41.6 KB internal (R5 gave 2.9 KB, not 3.6) | `993e0bb` |
 | L1 | Done: the levelling time comes off release → upload | `8218045` |
-| L2 | Done: 1.8× upload rate; 30 s clip −2.8 s, 60 s clip −5.6 s | `b0f59a9` |
+| L2 | Done: 1.8× upload rate; 30 s clip −2.8 s, 60 s clip −5.6 s. Then 64 KB instead of 32: 1.46× again to OpenAI (318 → 464 KB/s, 30 s clip −0.7 s), 1.3× to a LAN server | `b0f59a9`, `perf-followups` |
 | L4 | Done: answer −68 to −107 ms (fixed-delay server; OpenAI's spread hides it) | `5edc0ed` |
 | T1 | Done: USB 12 → 8 ms/char, confirmed in acceptance | `3b59142` |
 | S1+S2 | Done: +26 KB; 32-minute flash-write soak clean | `f1d8779` |
@@ -51,7 +51,7 @@ In the acceptance session, every text typed matched exactly. Recordings still st
 | T2 | Done: Bluetooth 25 → 17 ms/char. Also fixes a back-pressure check that counted the wrong mbuf pool, which could abort typing with a key held | `6190b32` |
 | L6 | Done: bit-exact; loud clips level in half the time | `252c977` |
 | #16 idle CPU (owner) | Done: dimmed or dark, Halo computes a frame on every 4th refresh | `b53f97f` |
-| W1 | **Not done.** The buffers are internal (66.7 KB); TX 16 → 8 would free 13.9 KB, but uploads couldn't be measured on the congested network and leaned worse. Docs corrected | `8467959` |
+| W1 | **Not done.** The buffers are internal (66.7 KB); TX 16 → 8 would free 13.9 KB. Measured on a quiet network (7 interleaved boots of each combination): neutral with the 32 KB send buffer, but with 64 KB uploads run 8–10 % slower (a 30 s clip +0.2 s). Left at 16 | `8467959`, `perf-followups` |
 | #17 association (owner) | Done. A reset leaves a stale PMF association, and the driver then blacklisted the AP. Now it retries at once, and a PWR power-off leaves Wi-Fi cleanly | `1aa49d7` |
 | P3 panel Sleep In (owner) | Done, when Always On is off | `02cfd8e` |
 | 80 MHz while dimmed or dark (owner) | Done; 190-minute soak clean | `a9a01ef` |
@@ -67,8 +67,8 @@ In the acceptance session, every text typed matched exactly. Recordings still st
   was done afterwards, because with TLS resuming in ~30 ms levelling was back on the critical path (120–185 ms waited
   in the acceptance session). What is left of it at the release, about 5 ms per second of audio beside the
   Transcribing screen, is the gain pass, which could only go further by applying the gain as the body is sent.
-- **W1 TX = 8**, and a 64 KB TCP send buffer (408–421 KB/s in a diagnostic run, against 281 KB/s for 32 KB): try both
-  on a quiet network, together, since more data in flight needs more TX slots.
+- **W1 TX = 8**: with the 64 KB send buffer, 13.9 KB of internal RAM costs 8–10 % of the upload rate. Worth it only
+  if internal RAM runs short again; 12 buffers were not tried.
 - **Not tested:**
   - Windows and Linux hosts (USB pacing, Bluetooth interval pacing, the connection-parameter request);
   - an SPI peripheral, if one is ever added (R4 would need turning back on);
