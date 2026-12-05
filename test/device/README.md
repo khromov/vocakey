@@ -45,13 +45,15 @@ stt: timing: connect 1343 ms, waited for levelling 2 ms, body 1122 ms (142 KB/s)
 | Field | From → to |
 |---|---|
 | connect | `esp_http_client_open()`: DNS, TCP and the TLS handshake, and the request's headers. The handshake is a full one for the boot's first upload, and after the endpoint changes or an upload fails; otherwise it resumes the last upload's session, and the `POST` line ends `, resuming TLS` |
-| waited for levelling | connected → the WAV starts going out: the multipart preamble's write, then the wait for the level stage, which runs alongside the connection (`stt_body_ready()`). About 0–2 ms whenever connecting takes longer than levelling, as a full handshake does; a resumed one can finish first, and this is then the rest of the levelling |
+| waited for levelling | connected → the WAV starts going out: the multipart preamble's write, then the wait for the level stage's release part, which runs alongside the connection (`stt_body_ready()`; the high-pass and the frames ran while the clip was recorded). About 0–2 ms whenever connecting takes longer than levelling, as a full handshake does; a resumed one can finish first, and this is then the rest of the levelling |
 | body | the WAV and the closing boundary written; KB/s is WAV bytes per millisecond (1 KB = 1000 B) |
 | answer | last byte sent → the whole answer read: the server's work plus the response's way back |
 | total | the request task's start → the answer read (everything above plus the request's set-up) |
 
 The level stage logs its own line between the request's `POST` line and the timing line:
-`audio: levelled in N ms: speech …; limiter on M samples …`.
+`audio: levelled in N ms: speech …; limiter on M samples …`. N is the part the release runs: the level, the gain,
+the limiter and the fades. The high-pass and the frame energies ran on the capture task as the clip was recorded
+(`core/cleanup.h`'s stream), and cost no time at the release.
 
 ### `stt bench [RUNS [SECONDS [GAP [DB]]]]` (bring-up builds)
 
@@ -65,7 +67,9 @@ leaves every peak under the ceiling. From about 28 dB it does: speech at -14 dBF
 limited (5% of the samples, at most 0.3 dB, about what a loud real dictation gives); at 30 the peaks clip and half
 the samples are limited; from 34, 80% and more.
 
-- The clip goes into the recorder's own PSRAM buffer (`audio_clip_load()`) and through `app_sm_bench_upload()`,
+- The clip goes into the recorder's own PSRAM buffer (`audio_clip_load()`), which feeds it to the level stage's
+  first pass as the capture task feeds a recording, 5 ms at a time, and logs what that took (`audio: bench clip
+  high-passed and measured in N ms`: a recording spreads it over its length). Then through `app_sm_bench_upload()`,
   which runs the very function a dictation's release runs (`upload_clip()` in `app_sm.c`: `stt_start()`, the level
   stage while the request connects, then `stt_body_ready()`). A change to that path shows in the bench.
 - The answer goes to the bench, not to the state machine (`stt_bench_start()` in `stt_client.c`, which the bench's
@@ -81,11 +85,13 @@ the samples are limited; from 34, 80% and more.
 - The level stage runs on the bench's task: core 1 at priority 5 like `app_sm`, with its stack in PSRAM so that the
   bench leaves internal RAM as a dictation does. In a dictation the Transcribing screen is up meanwhile, and its
   animation runs on core 1 at the same priority (Halo's frame task): with Ready on the screen the stage is faster than
-  in a dictation (a 30 s clip: 180–190 ms against about 280 ms). `perf_run.py` puts the Transcribing screen up
+  in a dictation (a 30 s clip's release part: 91 ms against 144; before the high-pass moved into the recording,
+  the whole stage took 180–190 ms against about 280). `perf_run.py` puts the Transcribing screen up
   for its benches (`ui state transcribing`); compare `levelled in` between builds measured the same way.
 - Each run ends with `bench: stt i/N: levelled clip crc32 X`, the CRC of the WAV as uploaded (header and levelled
   samples), then `bench: stt i/N S s: OK in T ms: "<transcript>"` (or EMPTY, FAIL with the reason, NO ANSWER);
-  T runs from just before the upload starts (`stt_bench_start()`) to the answer, the level stage included. The CRC
+  T runs from just before the upload starts (`stt_bench_start()`) to the answer, the level stage's release part
+  included (as a dictation's release → transcript; loading the clip came before). The CRC
   is the same on two builds that level the same clip the same way, byte for byte (a level stage that must not change
   the audio is checked with it on the board), and the transcript is in the log so that a run that changes what the
   server hears shows.
@@ -94,7 +100,8 @@ the samples are limited; from 34, 80% and more.
 ### `stt level [RUNS [SECONDS [DB]]]` (bring-up builds)
 
 The same clip as `stt bench` (SECONDS long, DB louder) through the level stage alone, on the bench's task, uploaded
-nowhere: per run, `audio: levelled in N ms …` and `bench: level i/N: levelled clip crc32 X`. The stage's time
+nowhere: per run, `audio: bench clip high-passed and measured in N ms` (what a recording does as it goes),
+`audio: levelled in N ms …` (what the release does) and `bench: level i/N: levelled clip crc32 X`. The stage's time
 without a connection running beside it (in a dictation, and in `stt bench`, it shares PSRAM and the cores with the
 TLS handshake), as many runs as wanted at no upload. Defaults 1, 5, 0. Refused like the bench unless the device is
 Ready with no upload running. At full speed, like the bench; with whatever screen is up (`ui state transcribing` for
@@ -309,6 +316,14 @@ the A/B against the commit before yours is what counts.
   limiter's shortcuts (PERF_REPORT.md L6): peaks in the first and last windows, at the look-ahead's edge, where
   its scan's stretches end, back to back, at the limit and either side, as the reduction settles, long after it
   has, and in very short clips.
+- Every one of those clips also goes through the stream the recorder uses (`cleanup_stream_*`, PERF_REPORT.md L7):
+  fed in runs of 1, 77, 80, 160 or 320 samples or of random lengths, followed by up to 2,000 more samples that the
+  clip then ends before (what `audio_record_cut()` takes off; loud, silent or quiet, or the recording's own
+  continuation for the tail cuts), which must not count: the same bytes and report as `cleanup_ref.c`'s, and the
+  same peak as a stream fed only the clip. Then a matrix of every run length against every cut on a few clips, and
+  cuts deeper than `CLEANUP_RECENT`, where the stream has only an upper bound of the peak (`apply()` in
+  `cleanup.c` says why that changes nothing). `make equiv-mutants` (about 20 s) puts eight mistakes such a stream
+  could make into copies of `cleanup.c` and checks that the test fails every one.
 - `make equiv-clips` runs the same on every WAV in `scripts/audio-tap/clips/` (the owner's dictations; local only,
   never committed, nothing printed but counts): at +0, +6 and +12 dB, 30 tail cuts each, and all of them end to end.
 - `test_typesnap` freezes what every layout types for 18 transcripts. If a change is meant to change what is typed,

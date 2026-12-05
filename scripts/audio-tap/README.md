@@ -58,20 +58,24 @@ transcript (many keys tens of ms apart) does nothing on the page.
 ## How it hooks in
 
 Nothing under `main/` changes. `build.sh` adds `audio_tap/` as an extra component, and that component asks the linker
-to `--wrap` five calls:
+to `--wrap` seven calls:
 
 - `stt_start()`: the upload starts (and connects while the clip is levelled); start the clock.
 - `stt_body_ready()`: the levelled clip is released to the upload; copy the WAV.
 - `app_sm_post()`: catch the transcription's result (`EV_STT_OK`, `EV_STT_EMPTY` or `EV_STT_FAIL`) and the
   transcript.
 - `esp_codec_dev_set_in_gain()`: record the microphone gain, or replace it with `--gain`.
-- `cleanup_run()`: keep the clip as it was before the level stage, and what the stage did.
+- `cleanup_stream_begin()`, `cleanup_stream_feed()`, `cleanup_stream_finish()`: the level stage high-passes the
+  samples as they are recorded, so the samples as they were are copied as they are fed (one-second PSRAM blocks,
+  on the capture task), and become the "before" WAV at the release, with what the stage did.
 
-The clip is sent after the transcription finishes, so it never competes with the real upload. The one cost on the
-dictation path is a PSRAM copy of the clip on the state machine's task, made just after the upload has been told to
-send it (the `tap: copied` log line gives its time). A clip whose upload could not start at all (`not-started`) is
-copied as recorded: nothing levels a clip that is not uploaded. Because the hooks attach to function names, a change
-under `main/` that renames or re-signatures one of those five fails this build, and does not silently stop
+The clip is sent after the transcription finishes, so it never competes with the real upload. The costs on the
+dictation path: a 160-byte copy per 5 ms chunk on the capture task (and a 32 KB PSRAM block taken each second), and
+at the release two PSRAM copies of the clip on the state machine's task, the "before" one just before levelling and
+the uploaded one just after the upload has been told to send it (the `tap: copied` log line gives its time). A clip
+whose upload could not start at all (`not-started`) is copied as it is: high-passed while it was recorded, but not
+levelled, since nothing levels a clip that is not uploaded. Because the hooks attach to function names, a change
+under `main/` that renames or re-signatures one of those seven fails this build, and does not silently stop
 tapping.
 
 The server's address is compiled in. If this computer's address changes, run `build.sh` again. The page answers

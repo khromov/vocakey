@@ -27,10 +27,7 @@ const cleanup_params_t CLEANUP_DEFAULTS = {
 #define RING         64 /* a power of two above the look-ahead in samples: 32 at 16 kHz; on the caller's stack */
 #define SCAN         1024 /* how far past a window the limiter's scan reads at a time: still cached when written */
 
-typedef struct {
-    float b0, b1, b2, a1, a2; /* normalised: a0 == 1 */
-    float z1, z2;
-} biquad_t;
+typedef cleanup_biquad_t biquad_t;
 
 /* RBJ high-pass, Butterworth Q. With fc 0 it passes everything. */
 static biquad_t highpass(float fc, uint32_t rate)
@@ -161,43 +158,68 @@ size_t cleanup_frames(size_t n, uint32_t rate)
     return frame ? n / frame : 0;
 }
 
-/* Steps 1 and 2: high-pass the clip in place, and measure its speech level
- * from the frames. Rounding the filtered samples back to 16 bits costs
- * nothing audible: at the gain the board records with, the room's noise is
- * several LSB, and the rounding is a third of one.
+/* Step 1, and the frame energies and the peak for step 2, on the next k
+ * samples: high-passed in place, each whole frame's mean square into the
+ * scratch. Rounding the filtered samples back to 16 bits costs nothing
+ * audible: at the gain the board records with, the room's noise is several
+ * LSB, and the rounding is a third of one.
  *
  * The loops over samples call nothing. A call in them (cosf, fminf, a float
  * division, which the S3 does in software) makes the compiler save and
  * restore every float register it holds around it, and it put that on every
- * sample: the first version spent 4/5 of its time doing so. */
-static void measure(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_t *p, float *scratch,
-                    cleanup_report_t *r, float *largest)
+ * sample: the first version spent 4/5 of its time doing so. Each sample is
+ * worked out as it was when this ran on a whole clip: a frame's sum starts at
+ * 0 and adds its samples in order, wherever the runs fed begin and end. */
+void cleanup_stream_feed(cleanup_stream_t *s, int16_t *pcm, size_t k)
 {
-    const size_t frame  = (size_t)rate * CLEANUP_FRAME_MS / 1000;
-    const size_t frames = cleanup_frames(n, rate);
-    float *energy = scratch, *level = scratch + frames;
-    const float per_frame = 1.0f / (float)(frame ? frame : 1);
-
-    biquad_t q = highpass(p->highpass_hz, rate);
-    size_t i   = 0;
-    float most = 0.0f;
-    for (size_t f = 0; f < frames; f++) {
-        float sum = 0.0f;
-        for (const size_t end = i + frame; i < end; i++) {
-            const float y = step(&q, (float)pcm[i]);
-            pcm[i]        = to_pcm(y);
-            sum += y * y;
-            most = fabsf(y) > most ? fabsf(y) : most;
+    if (s == NULL || !s->ok || pcm == NULL) {
+        return;
+    }
+    k = k < s->max_n - s->fed ? k : s->max_n - s->fed;
+    biquad_t q          = s->q;
+    float sum           = s->sum, most = s->most, settled = s->settled;
+    float *const recent = s->recent;
+    size_t at = s->fed, in_frame = s->in_frame;
+    while (k > 0) {
+        /* To the end of the frame, or of the run (a frame of 0 samples:
+         * below 50 Hz, no frames at all). */
+        const size_t m = s->frame == 0 || s->frame - in_frame > k ? k : s->frame - in_frame;
+        if (recent == NULL) {
+            for (size_t i = 0; i < m; i++) {
+                const float y = step(&q, (float)pcm[i]);
+                pcm[i]        = to_pcm(y);
+                sum += y * y;
+                most = fabsf(y) > most ? fabsf(y) : most;
+            }
+        } else {
+            /* The same, and each |y| kept: the slot it takes held the one fed
+             * CLEANUP_RECENT samples before (0 until then), which now counts
+             * as settled. */
+            for (size_t i = 0; i < m; i++) {
+                const float y = step(&q, (float)pcm[i]);
+                pcm[i]        = to_pcm(y);
+                sum += y * y;
+                most          = fabsf(y) > most ? fabsf(y) : most;
+                float *slot   = &recent[(at + i) & (CLEANUP_RECENT - 1)];
+                settled       = *slot > settled ? *slot : settled;
+                *slot         = fabsf(y);
+            }
         }
-        energy[f] = sum * per_frame;
+        pcm += m, k -= m, at += m, in_frame += m;
+        if (in_frame == s->frame) {
+            s->energy[at / s->frame - 1] = sum * s->per_frame;
+            sum                          = 0.0f;
+            in_frame                     = 0;
+        }
     }
-    for (; i < n; i++) { /* the part of a frame at the end */
-        const float y = step(&q, (float)pcm[i]);
-        pcm[i]        = to_pcm(y);
-        most          = fabsf(y) > most ? fabsf(y) : most;
-    }
-    *largest = most + 1.0f; /* after rounding */
+    s->q = q, s->sum = sum, s->most = most, s->settled = settled;
+    s->fed = at, s->in_frame = in_frame;
+}
 
+/* Step 2: the speech level, from the energies of the clip's frames. level
+ * has room for one float a frame. */
+static void measure(const float *energy, float *level, size_t frames, cleanup_report_t *r)
+{
     /* The top leaves the edges out once the clip is long enough to spare
      * them: what is left of a tone or a click is loud and lives there. The
      * floor does not: the quiet before the first word and after the last is
@@ -242,12 +264,15 @@ static void measure(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_
     }
 }
 
-bool cleanup_run(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_t *p, float *scratch,
-                 cleanup_report_t *r)
+bool cleanup_stream_begin(cleanup_stream_t *s, uint32_t rate, const cleanup_params_t *p, float *scratch,
+                          size_t max_n, float *recent)
 {
+    if (s == NULL) {
+        return false;
+    }
+    s->ok                  = false;
     const size_t lookahead = (size_t)rate * LOOKAHEAD_MS / 1000;
-    if (pcm == NULL || n == 0 || rate == 0 || p == NULL || r == NULL || lookahead + 1 >= RING ||
-        (cleanup_frames(n, rate) > 0 && scratch == NULL)) {
+    if (rate == 0 || p == NULL || lookahead + 1 >= RING || (cleanup_frames(max_n, rate) > 0 && scratch == NULL)) {
         return false;
     }
     /* At or past half the rate the filter is unstable, and a limiter whose
@@ -256,14 +281,92 @@ bool cleanup_run(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_t *
         !(p->ceiling_dbfs <= 0.0f) || p->ceiling_dbfs - p->max_gain_db < -90.0f) {
         return false;
     }
-    *r = (cleanup_report_t){0};
-    float largest;
-    measure(pcm, n, rate, p, scratch, r, &largest);
-
-    if (r->speech) {
-        r->gain_db = fminf(fmaxf(p->target_dbfs - r->speech_dbfs, 0.0f), p->max_gain_db);
+    const size_t frame = (size_t)rate * CLEANUP_FRAME_MS / 1000;
+    *s                 = (cleanup_stream_t){
+                        .p         = *p,
+                        .rate      = rate,
+                        .ok        = true,
+                        .q         = highpass(p->highpass_hz, rate),
+                        .frame     = frame,
+                        .per_frame = 1.0f / (float)(frame ? frame : 1),
+                        .max_n     = max_n,
+                        .energy    = scratch,
+                        .recent    = recent,
+    };
+    for (size_t i = 0; recent != NULL && i < CLEANUP_RECENT; i++) {
+        recent[i] = 0.0f;
     }
+    return true;
+}
 
+static void apply(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_t *p, cleanup_report_t *r,
+                  float largest);
+
+float cleanup_stream_peak(const cleanup_stream_t *s, size_t n)
+{
+    if (n >= s->fed) {
+        return s->most;
+    }
+    /* What was fed before the samples recent holds, and those of them in the clip. */
+    if (s->recent != NULL && s->fed - n <= CLEANUP_RECENT) {
+        float most = s->settled;
+        for (size_t i = s->fed > CLEANUP_RECENT ? s->fed - CLEANUP_RECENT : 0; i < n; i++) {
+            const float v = s->recent[i & (CLEANUP_RECENT - 1)];
+            most          = v > most ? v : most;
+        }
+        return most;
+    }
+    return s->recent != NULL ? s->settled : s->most; /* more than the clip's: cleanup.h, apply() */
+}
+
+bool cleanup_stream_finish(cleanup_stream_t *s, int16_t *pcm, size_t n, cleanup_report_t *r)
+{
+    if (s == NULL || !s->ok || pcm == NULL || n == 0 || n > s->fed || r == NULL) {
+        return false;
+    }
+    s->ok            = false; /* levelled twice would be gained twice */
+    const float most = cleanup_stream_peak(s, n);
+
+    /* The frames wholly in the clip; the levels go after their energies, over
+     * those of frames past its end. */
+    *r                  = (cleanup_report_t){0};
+    const size_t frames = cleanup_frames(n, s->rate);
+    measure(s->energy, s->energy + frames, frames, r);
+    if (r->speech) {
+        r->gain_db = fminf(fmaxf(s->p.target_dbfs - r->speech_dbfs, 0.0f), s->p.max_gain_db);
+    }
+    apply(pcm, n, s->rate, &s->p, r, most + 1.0f); /* + 1: the rounding to 16 bits */
+    return true;
+}
+
+bool cleanup_run(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_t *p, float *scratch,
+                 cleanup_report_t *r)
+{
+    cleanup_stream_t s;
+    if (pcm == NULL || n == 0 || r == NULL || !cleanup_stream_begin(&s, rate, p, scratch, n, NULL)) {
+        return false;
+    }
+    cleanup_stream_feed(&s, pcm, n);
+    return cleanup_stream_finish(&s, pcm, n, r);
+}
+
+/* Steps 3 and 4 on the high-passed clip. largest is its largest |sample|
+ * before the rounding to 16 bits, plus one, or anything larger
+ * (cleanup_stream_peak()'s upper bound): the result is the same. Exact, it
+ * sends the clip through the limiter whenever a sample is over the limit (the
+ * limit is ceiling / gain rounded down, a sample is at most its float + 0.5,
+ * and largest is the largest float + 1, so a sample over the limit means
+ * largest * gain > ceiling). A larger one can only also send clips with no
+ * sample over the limit, and for those the limiter's reduction never leaves 1
+ * (1 released is 1): it writes to_pcm(pcm * gain * 1.0f), which is the plain
+ * multiply's to_pcm(pcm * gain) (times 1.0f is exact, and nothing is fused
+ * into the product: to_pcm compares it before adding to it), limits nothing
+ * and reports no reduction. test_cleanup_equiv.c checks it on clips cut
+ * deeper than CLEANUP_RECENT. */
+static void apply(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_t *p, cleanup_report_t *r,
+                  float largest)
+{
+    const size_t lookahead = (size_t)rate * LOOKAHEAD_MS / 1000;
     /* Pass 2: the gain, and a limiter with a look-ahead: a sample's gain
      * already falls for a peak up to LOOKAHEAD_MS later, so the peak itself
      * never goes over. The gain is the same for every sample, so the peaks
@@ -374,5 +477,4 @@ bool cleanup_run(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_t *
         pcm[n - 1 - i] = to_pcm((float)pcm[n - 1 - i] * 0.5f * (1.0f - cosf(PI_F * (float)i / (float)out)));
     }
     r->max_reduction_db = lowest < 1.0f ? -20.0f * log10f(lowest) : 0.0f; /* not -0.0 */
-    return true;
 }

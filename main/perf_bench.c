@@ -145,11 +145,11 @@ static void stt_runs(void)
                      stt_busy() ? " and an upload is running" : "");
             break;
         }
+        awake(); /* first: loading feeds the clip to the level stage, as a recording does */
         if (!audio_clip_load(fill_clip, n)) {
             ESP_LOGW(TAG, "stt %d/%d: refused: a recording is running", r, s_runs);
             break;
         }
-        awake();
         const int64_t t0 = esp_timer_get_time();
         if (app_sm_bench_upload() != ESP_OK) {
             ESP_LOGW(TAG, "stt %d/%d %d s: FAIL to start: %s", r, s_runs, s_secs, stt_error());
@@ -192,7 +192,9 @@ static void stt_runs(void)
 /* ---------- stt level ---------- */
 
 /* The level stage alone on the canned clip, nothing uploaded: its time
- * without a connection running beside it, as often as wanted. */
+ * without a connection running beside it, as often as wanted. Loading the
+ * clip runs (and times) the part a recording runs as it goes; `levelled in`
+ * is the part the release runs. */
 static void level_runs(void)
 {
     const size_t n = (size_t)s_secs * AUDIO_SAMPLE_RATE;
@@ -205,12 +207,12 @@ static void level_runs(void)
                      stt_busy() ? " and an upload is running" : "");
             break;
         }
+        awake();
         if (!audio_clip_load(fill_clip, n)) {
             ESP_LOGW(TAG, "level %d/%d: refused: a recording is running", r, s_runs);
             break;
         }
-        awake();
-        audio_clip_level(); /* logs `levelled in` */
+        audio_clip_level(); /* logs `levelled in`: what is left for the release */
         size_t len;
         const uint8_t *wav = audio_clip_wav(&len);
         ESP_LOGI(TAG, "level %d/%d: levelled clip crc32 %08" PRIx32, r, s_runs, esp_rom_crc32_le(0, wav, len));

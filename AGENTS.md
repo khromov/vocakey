@@ -22,7 +22,7 @@ tools/idf.sh -B build-bringup -DSDKCONFIG=build-bringup/sdkconfig \
     -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.bringup" build
 BUILD_DIR=build-bringup tools/flash.sh
 
-cd test/host && make test                   # every host suite + interop.py (C compiler and python3 only, ~1 s)
+cd test/host && make test                   # every host suite + interop.py (C compiler and python3 only, ~5 s)
 cd test/host && make test_sm && ./test_sm   # one suite
 cd test/host && make test-linux             # same suites on glibc in the IDF container; run before pushing host-code changes
 
@@ -37,6 +37,7 @@ tools/idf.sh size --format json2 --output-file build/size.json \
 # (`stt bench`, never types), frame rate into JSON; compare runs; screen snapshots. With esptool's Python (pyserial)
 ~/.local/share/uv/tools/esptool/bin/python test/device/perf_run.py run -o build-perf-x/run-1.json
 cd test/host && make equiv-clips            # the level stage vs its frozen copy, on scripts/audio-tap/clips/ (local)
+cd test/host && make equiv-mutants          # broken copies of the streamed level stage that test_cleanup_equiv must fail
 ```
 
 `make test-linux` exists because glibc under `-std=c11` hides POSIX extras that Apple's libm exposes (`M_PI` once
@@ -115,7 +116,9 @@ root. A patch that stops applying fails the build and names itself.
 
 ### Dictation and typing path
 
-1. `audio_capture.c` records 16 kHz mono into one static PSRAM clip.
+1. `audio_capture.c` records 16 kHz mono into one static PSRAM clip. The level stage (`core/cleanup.c`) high-passes
+   each chunk and measures its frames as the capture task keeps it; the release does the rest
+   (`audio_clip_level()`, while the request connects), byte for byte what levelling the whole clip would.
 2. `stt_client.c` streams a multipart body (`core/wav.c`, `core/multipart.c`) straight from PSRAM without copying.
    It asks for `response_format=json` (OpenAI's gpt-4o transcribe models accept nothing else), and
    `core/sttresp.c` takes the `text` member out of the answer; a plain-text answer is taken as is.

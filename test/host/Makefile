@@ -13,7 +13,7 @@ EQUIV   := test_cleanup_equiv test_cleanup_equiv_o2
 # The owner's dictations, kept by scripts/audio-tap: never committed, and only `make equiv-clips` reads them.
 CLIPS   ?= ../../scripts/audio-tap/clips
 
-.PHONY: test interop test-linux clean equiv-clips
+.PHONY: test interop test-linux clean equiv-clips equiv-mutants
 
 # CI runs on glibc, which hides POSIX extensions under -std=c11 (the flag
 # defines __STRICT_ANSI__) that Apple's libm exposes regardless. Run this
@@ -55,6 +55,11 @@ equiv-clips: $(EQUIV)
 	@if ls $(CLIPS)/*.wav >/dev/null 2>&1; then \
 	   ./test_cleanup_equiv $(CLIPS)/*.wav && ./test_cleanup_equiv_o2 $(CLIPS)/*.wav; \
 	 else echo "no clips in $(CLIPS): nothing to check"; fi
+
+# Opt-in: mistakes a streamed level stage could make, each in a copy of cleanup.c that test_cleanup_equiv must fail
+# (about 20 s).
+equiv-mutants:
+	@sh equiv_mutants.sh
 
 clean:
 	rm -f $(TESTS) $(EQUIV) gen_fixtures

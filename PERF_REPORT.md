@@ -57,14 +57,16 @@ In the acceptance session, every text typed matched exactly. Recordings still st
 | 80 MHz while dimmed or dark (owner) | Done; 190-minute soak clean | `a9a01ef` |
 | #18 PIE (owner) | Band clear and 180° turn 3× faster; nothing else here can use it. Safe in tasks, never in ISRs | `f052de1` |
 | Always On touch (owner) | Done: a touch on the dimmed screen acts at once; a black screen's first touch only wakes | `cf516d2` |
+| L7 (follow-up) | Done, byte-exact: the high-pass and the frame energies run on the capture task as the clip is recorded (about 0.5 % of core 1 while recording, 8 KB PSRAM, 80 B internal). With a resumed TLS session, a 15 s clip waits 33 ms for levelling instead of 114 (5 s: 2 instead of 38); the release's part of levelling is 40–50 % shorter, and what is left is the gain pass over the clip in PSRAM | `perf-followups` |
 | Two reviews of the branch | Fixed: a Bluetooth release given up on behind a stalled link left a key repeating on the host; a PWR hold's Wi-Fi leave hid the drop from the state machine and a failed rejoin was never retried; a brightness command went to the sleeping panel; Send and Undo let the screen dim and sleep at 80 MHz; the harness benched uploads at 80 MHz on a dimmed screen (since `a9a01ef`: TLS 3.4 s instead of 1.4). The clock switch's timing is now stated as a residual risk | `775a519`, `a1485a0`, `f05c10b`; the harness with this row |
 
 **Not done, and worth knowing:**
 
 - **Deferred (owner's call):** the DHCP ARP check (1–2.5 s per join), the PSRAM memtest (433 ms per boot), dropping
-  release reports, the ECC tables (mostly moot now that TLS resumes), and streaming the high-pass into capture.
-  The last one matters more now: with TLS resuming in ~30 ms, levelling a real voice (200–260 ms, limiter engaged) is
-  back on the critical path, about 120–185 ms waited in the acceptance session.
+  release reports, and the ECC tables (mostly moot now that TLS resumes). Streaming the high-pass into capture (L7)
+  was done afterwards, because with TLS resuming in ~30 ms levelling was back on the critical path (120–185 ms waited
+  in the acceptance session). What is left of it at the release, about 5 ms per second of audio beside the
+  Transcribing screen, is the gain pass, which could only go further by applying the gain as the body is sent.
 - **W1 TX = 8**, and a 64 KB TCP send buffer (408–421 KB/s in a diagnostic run, against 281 KB/s for 32 KB): try both
   on a quiet network, together, since more data in flight needs more TX slots.
 - **Not tested:**

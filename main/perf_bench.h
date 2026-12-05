@@ -25,7 +25,9 @@ extern "C" {
  * only while the device is Ready with no upload running. Defaults: 1 run,
  * 5 s, 3 s apart, 0 dB.
  * `stt level [RUNS [SECONDS [DB]]]`: the same clip through the level stage
- * alone (audio_clip_level()), uploaded nowhere: its time and CRC. */
+ * alone, uploaded nowhere: what a recording does as it goes (logged by
+ * audio_clip_load()), then what the release does (audio_clip_level()): their
+ * times and the CRC. */
 void perf_stt_command(const char *args);
 
 /* `kbd type [ascii|intl]`: TYPES A PARAGRAPH INTO THE PAIRED COMPUTER, through

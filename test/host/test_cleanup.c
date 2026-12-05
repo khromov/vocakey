@@ -207,4 +207,42 @@ TEST_MAIN("cleanup", {
     CHECK(!cleanup_run(pcm, 0, RATE, &CLEANUP_DEFAULTS, scratch, &r));
     CHECK(!cleanup_run(pcm, n, RATE, &CLEANUP_DEFAULTS, NULL, &r)); /* frames need scratch */
     CHECK_EQ_INT((int)cleanup_frames(32000, RATE), 100);
+
+    /* --- the stream: what it refuses, and its limits (test_cleanup_equiv.c checks its output) --- */
+    {
+        static int16_t want[RATE], got[RATE + 500];
+        static float recent[CLEANUP_RECENT];
+        cleanup_stream_t s;
+        cleanup_report_t rw, rg;
+        n = speechlike(1.0f, 3.0f, -40.0f);
+        memcpy(want, pcm, sizeof(want));
+        memcpy(got, pcm, sizeof(want));
+        for (size_t i = RATE; i < RATE + 500; i++) got[i] = (int16_t)(i % 2 ? 30000 : -30000);
+        CHECK(cleanup_run(want, n, RATE, &CLEANUP_DEFAULTS, scratch, &rw));
+        /* No more than max_n is fed: the rest is left as it is. */
+        CHECK(cleanup_stream_begin(&s, RATE, &CLEANUP_DEFAULTS, scratch, n, recent));
+        cleanup_stream_feed(&s, got, 700);
+        cleanup_stream_feed(&s, got + 700, n + 500 - 700);
+        CHECK_EQ_INT(got[n], 30000 * (n % 2 ? 1 : -1));
+        CHECK_EQ_INT((int)s.fed, (int)n);
+        CHECK(!cleanup_stream_finish(&s, got, n + 1, &rg)); /* more than was fed */
+        CHECK(cleanup_stream_finish(&s, got, n, &rg));
+        CHECK(memcmp(got, want, n * sizeof(int16_t)) == 0);
+        CHECK(rg.speech && rg.gain_db == rw.gain_db);
+        CHECK(!cleanup_stream_finish(&s, got, n, &rg)); /* once */
+        memcpy(want, got, sizeof(want));
+        cleanup_stream_feed(&s, got, 100); /* finished: changes nothing */
+        CHECK(memcmp(got, want, sizeof(want)) == 0);
+        /* Refused as cleanup_run() refuses: then the feeds change nothing. */
+        cleanup_params_t bad = CLEANUP_DEFAULTS;
+        bad.highpass_hz      = RATE;
+        CHECK(!cleanup_stream_begin(&s, RATE, &bad, scratch, n, recent));
+        cleanup_stream_feed(&s, got, 100);
+        CHECK(memcmp(got, want, sizeof(want)) == 0);
+        CHECK(!cleanup_stream_finish(&s, got, 100, &rg));
+        CHECK(!cleanup_stream_begin(&s, RATE, &CLEANUP_DEFAULTS, NULL, n, recent)); /* frames need scratch */
+        CHECK(cleanup_stream_begin(&s, RATE, &CLEANUP_DEFAULTS, scratch, n, recent));
+        CHECK(!cleanup_stream_finish(&s, got, 1, &rg)); /* nothing fed */
+        CHECK(!cleanup_stream_finish(&s, got, 0, &rg));
+    }
 })
