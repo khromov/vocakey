@@ -3,26 +3,31 @@
  * computer, where it can be listened to and compared.
  *
  * Built only by scripts/audio-tap/build.sh. It changes no file in main/: the
- * linker's --wrap (CMakeLists.txt here) routes four calls through this file.
+ * linker's --wrap (CMakeLists.txt here) routes five calls through this file.
  *
  *   stt_start()                   app_sm.c -> stt_client.c
- *       copy the WAV before the upload starts; start the clock
+ *       start the clock; the request connects while the clip is levelled
+ *   stt_body_ready()              app_sm.c -> stt_client.c
+ *       the clip is levelled and goes out now: copy it
  *   app_sm_post()                 stt_client.c -> app_sm.c
  *       on EV_STT_OK / EV_STT_EMPTY / EV_STT_FAIL, copy the transcript or
- *       the error, and hand the clip to the tap task
+ *       the error
  *   esp_codec_dev_set_in_gain()   audio_capture.c -> esp_codec_dev
  *       note the microphone gain, or replace it (build.sh --gain)
  *   cleanup_run()                 audio_capture.c -> core/cleanup.c
  *       keep the clip as it was before the levelling, and what it did, so
  *       the page can play both
  *
- * --wrap redirects only references between object files. All four calls
+ * --wrap redirects only references between object files. All five calls
  * cross one, so every call that matters is caught.
  *
- * The clip goes out after the transcription has finished, never alongside
- * it, so the tap does not compete with the real upload for the radio. What
- * it does add to the dictation path is one PSRAM-to-PSRAM copy of the clip
- * on the state machine's task (milliseconds; logged).
+ * A clip goes to the tap task once it has both its copy and its result,
+ * which come in either order: a request that fails to connect reports
+ * before its clip is levelled. It goes out after the transcription has
+ * finished, never alongside it, so the tap does not compete with the real
+ * upload for the radio. What it does add is one PSRAM-to-PSRAM copy of the
+ * clip on the state machine's task (milliseconds; logged), just after the
+ * upload has been told to send it: both only read it.
  *
  * Wire format, one POST per clip to AUDIO_TAP_URL:
  *   X-Tap-Meta-Length: n
@@ -72,19 +77,28 @@ typedef struct {
     size_t raw_len;
     cleanup_report_t level;
     int level_ms;
+    int parts; /* of the copy and the result, how many are still to come; under s_parts_lock */
 } tap_clip_t;
 
 static QueueHandle_t s_queue;
 /* The clip whose transcription is in flight. Set on the state machine's task,
  * taken on the transcription task; atomic_exchange makes the hand-over safe. */
 static _Atomic(tap_clip_t *) s_pending;
+/* The clip whose upload has started but not yet been told to send it (it is
+ * being levelled), and its WAV. Only on the task that uploads: the state
+ * machine's, or `stt bench`'s while the machine is idle. */
+static tap_clip_t *s_filling;
+static const uint8_t *s_filling_wav;
+static size_t s_filling_len;
+/* tap_clip_t.parts: the clips are in PSRAM, the lock in internal RAM. */
+static portMUX_TYPE s_parts_lock = portMUX_INITIALIZER_UNLOCKED;
 
 /* Written once at boot by audio_capture_start(), before any clip exists. */
 static float s_gain_requested_db = -1000.0f;
 static float s_gain_applied_db   = -1000.0f;
 
 /* The levelling of the clip about to be uploaded: set in cleanup_run(), taken
- * by stt_start(), both on the state machine's task. */
+ * by stt_body_ready(), both on the state machine's task. */
 static uint8_t *s_raw;
 static size_t s_raw_len;
 static cleanup_report_t s_level;
@@ -312,16 +326,18 @@ static bool tap_init(void)
     return true;
 }
 
-/* Stamps the clip with its result and queues it for the tap task. */
-static void clip_queue(tap_clip_t *clip, const char *status, const char *error, const char *transcript)
+/* One of the clip's two parts is in. The second one queues it for the tap
+ * task, from whichever task brought it. */
+static void clip_part_done(tap_clip_t *clip)
 {
-    clip->stt_ms     = (esp_timer_get_time() - clip->started_us) / 1000;
-    clip->status     = status;
-    clip->error      = psram_strdup(error);
-    clip->transcript = psram_strdup(transcript);
-    if (clip->error == NULL || clip->transcript == NULL) {
-        ESP_LOGW(TAG, "out of memory for the transcript; clip dropped");
-        clip_free(clip);
+    portENTER_CRITICAL(&s_parts_lock);
+    const int left = --clip->parts;
+    portEXIT_CRITICAL(&s_parts_lock);
+    if (left > 0) {
+        return;
+    }
+    if (clip->wav == NULL || clip->error == NULL || clip->transcript == NULL) {
+        clip_free(clip); /* out of memory, said when it happened */
         return;
     }
     if (xQueueSend(s_queue, &clip, 0) != pdTRUE) {
@@ -330,40 +346,44 @@ static void clip_queue(tap_clip_t *clip, const char *status, const char *error, 
     }
 }
 
-/* The transcription's result is in: send the clip it belongs to. */
+/* The result part: what the transcription came to. */
+static void clip_result(tap_clip_t *clip, const char *status, const char *error, const char *transcript)
+{
+    clip->stt_ms     = (esp_timer_get_time() - clip->started_us) / 1000;
+    clip->status     = status;
+    clip->error      = psram_strdup(error);
+    clip->transcript = psram_strdup(transcript);
+    if (clip->error == NULL || clip->transcript == NULL) {
+        ESP_LOGW(TAG, "out of memory for the transcript; clip dropped");
+    }
+    clip_part_done(clip);
+}
+
+/* The transcription's result is in. */
 static void tap_finish(const char *status, const char *error, const char *transcript)
 {
     tap_clip_t *clip = atomic_exchange(&s_pending, NULL);
     if (clip != NULL) {
-        clip_queue(clip, status, error, transcript);
+        clip_result(clip, status, error, transcript);
     }
 }
 
-static void tap_begin(const app_config_t *config, const uint8_t *wav, size_t wav_len)
+/* The copy part: the WAV as it is uploaded, and its levelling, if any. */
+static void clip_copy(tap_clip_t *clip, const uint8_t *wav, size_t wav_len)
 {
-    if (!tap_init()) {
-        ESP_LOGW(TAG, "could not start the tap task");
-        return;
-    }
     const int64_t t0 = esp_timer_get_time();
-
-    tap_clip_t *clip = heap_caps_calloc(1, sizeof(*clip), MALLOC_CAP_SPIRAM);
-    uint8_t *copy    = clip != NULL ? heap_caps_malloc(wav_len, MALLOC_CAP_SPIRAM) : NULL;
-    if (copy == NULL) {
+    clip->wav        = heap_caps_malloc(wav_len, MALLOC_CAP_SPIRAM);
+    if (clip->wav != NULL) {
+        memcpy(clip->wav, wav, wav_len);
+        clip->wav_len = wav_len;
+        ESP_LOGI(TAG, "copied %u bytes in %u ms", (unsigned)wav_len,
+                 (unsigned)((esp_timer_get_time() - t0) / 1000));
+    } else {
         ESP_LOGW(TAG, "no PSRAM for a %u byte copy; this clip is not tapped", (unsigned)wav_len);
-        heap_caps_free(clip);
-        return;
     }
-    memcpy(copy, wav, wav_len);
-    clip->wav     = copy;
-    clip->wav_len = wav_len;
-    clip->beep    = beeper_audible();
-    snprintf(clip->model, sizeof(clip->model), "%s", config_stt_model(config));
-    snprintf(clip->language, sizeof(clip->language), "%s", config->stt_language);
-    clip->started_us = esp_timer_get_time();
-    clip->level_ms   = s_level_ms;
-    clip->level      = s_level;
-    s_level_ms       = -1;
+    clip->level_ms = s_level_ms;
+    clip->level    = s_level;
+    s_level_ms     = -1;
     /* The raw copy belongs to this clip only if it is the same length. */
     if (s_raw != NULL && s_raw_len == wav_len) {
         clip->raw     = s_raw;
@@ -372,9 +392,27 @@ static void tap_begin(const app_config_t *config, const uint8_t *wav, size_t wav
         heap_caps_free(s_raw);
     }
     s_raw = NULL;
+    clip_part_done(clip);
+}
 
-    ESP_LOGI(TAG, "copied %u bytes in %u ms", (unsigned)wav_len,
-             (unsigned)((clip->started_us - t0) / 1000));
+/* An upload is starting: a clip waiting for both its parts. */
+static tap_clip_t *tap_begin(const app_config_t *config)
+{
+    if (!tap_init()) {
+        ESP_LOGW(TAG, "could not start the tap task");
+        return NULL;
+    }
+    tap_clip_t *clip = heap_caps_calloc(1, sizeof(*clip), MALLOC_CAP_SPIRAM);
+    if (clip == NULL) {
+        ESP_LOGW(TAG, "no PSRAM for a clip; this one is not tapped");
+        return NULL;
+    }
+    clip->parts    = 2;
+    clip->level_ms = -1;
+    clip->beep     = beeper_audible();
+    snprintf(clip->model, sizeof(clip->model), "%s", config_stt_model(config));
+    snprintf(clip->language, sizeof(clip->language), "%s", config->stt_language);
+    clip->started_us = esp_timer_get_time();
 
     /* Still one pending: its transcription has not reported back yet. That
      * happens when an upload is aborted (Wi-Fi lost) and a new dictation
@@ -384,8 +422,9 @@ static void tap_begin(const app_config_t *config, const uint8_t *wav, size_t wav
      * that one case the result shown next to it is not. */
     tap_clip_t *stale = atomic_exchange(&s_pending, clip);
     if (stale != NULL) {
-        clip_queue(stale, "unknown", "a newer dictation started before this one's result came back", "");
+        clip_result(stale, "unknown", "a newer dictation started before this one's result came back", "");
     }
+    return clip;
 }
 
 /* ---- the wrapped calls --------------------------------------------------- */
@@ -393,21 +432,45 @@ static void tap_begin(const app_config_t *config, const uint8_t *wav, size_t wav
 /* Declared from the real functions' own types: if a signature changes in
  * main/, the definitions below stop matching and this fails to compile. */
 __typeof__(stt_start) __real_stt_start, __wrap_stt_start;
+__typeof__(stt_body_ready) __real_stt_body_ready, __wrap_stt_body_ready;
 __typeof__(app_sm_post) __real_app_sm_post, __wrap_app_sm_post;
 __typeof__(esp_codec_dev_set_in_gain) __real_esp_codec_dev_set_in_gain, __wrap_esp_codec_dev_set_in_gain;
 __typeof__(cleanup_run) __real_cleanup_run, __wrap_cleanup_run;
 
 esp_err_t __wrap_stt_start(const app_config_t *config, const uint8_t *wav, size_t wav_len)
 {
-    if (config != NULL && wav != NULL && wav_len > 0) {
-        tap_begin(config, wav, wav_len);
+    if (s_filling != NULL) {
+        /* The last upload was never told to send its clip, which app_sm.c
+         * always does: without its audio, that one is dropped. */
+        ESP_LOGW(TAG, "the last clip was never released for upload; not tapped");
+        clip_part_done(s_filling);
+        s_filling = NULL;
     }
+    tap_clip_t *clip = (config != NULL && wav != NULL && wav_len > 0) ? tap_begin(config) : NULL;
     const esp_err_t err = __real_stt_start(config, wav, wav_len);
-    if (err != ESP_OK) {
-        /* No task was started, so no result event will come. */
+    if (clip != NULL && err != ESP_OK) {
+        /* No task was started, so no result event will come, and nothing
+         * levels a clip that is not uploaded: copy it as it is. */
         tap_finish("not-started", stt_error(), "");
+        clip_copy(clip, wav, wav_len);
+    } else if (clip != NULL) {
+        s_filling     = clip;
+        s_filling_wav = wav;
+        s_filling_len = wav_len;
     }
     return err;
+}
+
+void __wrap_stt_body_ready(void)
+{
+    /* The upload first: the copy only reads the clip, as the upload does,
+     * and nothing writes it until the next recording, on this task. */
+    __real_stt_body_ready();
+    tap_clip_t *clip = s_filling;
+    s_filling        = NULL;
+    if (clip != NULL) {
+        clip_copy(clip, s_filling_wav, s_filling_len);
+    }
 }
 
 void __wrap_app_sm_post(app_event_t event)

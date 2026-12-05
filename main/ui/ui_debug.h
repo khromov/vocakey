@@ -557,6 +557,7 @@ static void dbg_command(const char *a) {
     LOG("ui [state|setup|pending|wifi|ble|bonded|host|usb|level|voice|clip|batt|error|status|ssid|ip|pin|dim|off|"
         "demo|set|hotspot|grab|pmic|show|model] ... (main/ui/ui_debug.h)\n");
   }
+  halo_frame_wake();  // an override shows at the next refresh, on a still screen too (ui_power.h)
 }
 
 // ---------- The frame task ----------

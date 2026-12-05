@@ -91,7 +91,8 @@ load-bearing:
    microphone's rail, included** (next section).
 4. **`pmic_init()`**, straight after, to put ALDO1 back.
 5. Networking and the stored settings, then the state machine.
-6. **The accelerometer**, on Halo's bus.
+6. **The orientation task**, which finds the accelerometer on Halo's bus by
+   itself while the boot goes on.
 7. **Audio:** the microphone, then the speaker. ALDO1 is up by now, and
    microphone first, then speaker, is the order the ES8311's two halves are
    known to come up in.
@@ -163,6 +164,10 @@ Two more things live on this chip:
   from switching on counts as a hold like any other, so the ring is held back
   for the first 2.5 s after start: a press that only started the board is over
   by then, and one that is still going really is about to switch it off again.
+  Half a second before the end the board leaves the Wi-Fi network: otherwise
+  the access point keeps the association for minutes, and with Protected
+  Management Frames refuses the next power-on's at first (`main/net_wifi.c`).
+  Let go after that, and it rejoins.
 - **USB power.** TinyUSB is configured bus-powered, so it assumes VBUS is
   present whenever the firmware runs — and this board keeps running on battery
   after the cable is pulled. The USB icon therefore follows the AXP2101's
@@ -187,10 +192,24 @@ SRAM. What keeps it in hand:
 
 - **Statics in PSRAM.** `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY` lets
   zero-initialised statics live in PSRAM, which moves the `.bss` of lwIP and
-  the Wi-Fi libraries there by itself; `main/linker.lf` sends the screens' own
-  state (about 20 KB of drawing items) after them. The Settings lists' items,
-  some 15 KB each, are allocated in PSRAM too.
-- **Wi-Fi and lwIP buffers in PSRAM** (`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`).
+  the Wi-Fi libraries there by itself; `main/linker.lf` sends those of the
+  screens, the beeper's tones, the settings page, the settings store and the
+  state machine after them (about 28 KB; the file says why each is safe there).
+  Only `.bss` moves, so the screens declare their drawing items as `Item`, whose
+  constructor keeps them out of `.data` (`main/ui/ui.cpp`). The Settings lists'
+  items, some 15 KB each, are allocated in PSRAM too.
+- **lwIP's buffers and Wi-Fi's dynamic ones in PSRAM**
+  (`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`). Wi-Fi's static DMA buffers are not:
+  `esp_wifi_init()` takes 65 KB of internal RAM, most of it 16 receive and 16
+  send buffers of 1.7 KB.
+- **Task stacks in PSRAM** for the tasks that never touch flash: Halo's frame
+  and touch tasks (`components/halo/patches/0008`), and `hid_type`, `button`,
+  `orient`, `diag` and `beeper` (`main/psram_task.h`): 25.5 KB. A flash operation
+  turns the cache off, and PSRAM with it, so a task with its stack there must
+  never start one (NVS reads included); one on another task is safe, as both
+  cores' schedulers are held while it runs. The state machine, the UI worker,
+  the NimBLE host and the settings page write NVS, and the recorder is the
+  5 ms loop: their stacks stay internal.
 - **A lean display engine.** Halo draws on one core, with two 11.8 KB DMA band
   buffers rather than three: one being drawn while the other goes out. A second
   drawing core would be a helper task on core 0, the radio's core, and the frame
@@ -199,7 +218,14 @@ SRAM. What keeps it in hand:
 - **Code out of IRAM:** the BLE controller (`CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY`)
   and Wi-Fi's fast paths (`CONFIG_ESP_WIFI_IRAM_OPT=n`,
   `CONFIG_ESP_WIFI_RX_IRAM_OPT=n`). A keyboard sends a few reports a second,
-  and the only bulk transfer is one clip upload per dictation.
+  and the only bulk transfer is one clip upload per dictation. Also Halo's
+  drawing primitives the screens never or seldom draw (ring, rectangle, arc,
+  mask, image: `components/halo/patches/0007`), the SPI master driver's
+  interrupt path (Halo uses the driver only at start-up, then drives SPI2
+  itself), and the octal flash chip's driver (the flash is quad).
+- **Nothing idle that nobody uses:** the FreeRTOS timer task is off (everything
+  uses `esp_timer`), and the USB console's CDC endpoint and receive buffers are
+  64 bytes, one full-speed packet.
 - **NimBLE and mbedTLS allocate from PSRAM**, and TLS frees its handshake
   buffers between requests.
 
@@ -207,12 +233,68 @@ Measured on the device in setup-hotspot mode with Bluetooth on: about 60 KB of
 internal heap free, largest block 31 KB. The boot log prints the internal heap
 after the display comes up, and what Bluetooth took.
 
-The CPU stays at 240 MHz (`halo_cpu_scaling(false)`). Halo would otherwise drop
-it to 80 MHz whenever the screen is still, by writing the clock registers
-directly: measured and safe on a watch with its radios off, and neither here.
+The CPU runs at 240 MHz while the screen is lit and at 80 MHz while it is
+dimmed or dark (`main/ui/ui_power.h`): Halo's own clock scaling, which writes
+the clock registers directly, lowers it after 30 frames with nothing drawn and
+raises it before any frame it draws; whatever lights the screen raises it
+first, and BOOT and PWR raise it before their tone (`ui_full_speed()`). Lit,
+Halo never touches it, so an upload or typing under a lit screen runs at full
+speed. Both clocks come from the PLL, so the switch moves nothing else: the
+APB clock stays at 80 MHz (SPI, UART, the watchdogs), I2C counts the crystal,
+I2S the PLL's 160 MHz, the FreeRTOS tick and `esp_timer` the systimer
+(crystal), flash and PSRAM keep their speed (the S3 changes it only for a
+crystal CPU clock), and `esp_rom_delay_us()` is rescaled with the switch. Those
+are the registers ESP-IDF's own frequency scaling writes when it moves between
+240 and 80 MHz (`esp_pm/pm_impl.c`, `do_switch()`), with the radios running,
+and 80 MHz is a CPU clock ESP-IDF supports with Wi-Fi and Bluetooth on
+(`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_80`; its Wi-Fi power-save example's default
+maximum). When the switch comes is not ESP-IDF's, though. Its scaling holds
+the maximum while either core runs anything (it lowers the clock once both are
+idle, and raises it in the interrupt that ends an idle), so no busy-wait ever
+spans a switch. Here the clock moves when the screen dims or lights (on core
+1), whatever core 0 is doing, and a busy-wait that spans the switch and counts
+CPU cycles (`esp_rom_delay_us()`: the switch updates its rate, not the end a
+wait already counts to) ends early, up to three times on 80 → 240 MHz, or
+three times late on 240 → 80. **Residual risk:** a driver whose short
+busy-wait is a timing requirement (a radio's, on core 0, say) could have it
+cut short when the screen lights.
+Not seen: 72 forced switches in a review and a 190-minute soak (uploads,
+Bluetooth, the settings page, NVS writes) went without a fault. Making it safe
+would take switching at a moment no such wait is under way, which nothing here
+can know.
 ESP-IDF power management stays off, because Halo switches the CPU clock itself
 and drives the display's SPI and DMA registers directly, and FreeRTOS ticks at
 1 kHz, because Halo's frame pacing and DMA timeouts are a few ticks long.
+
+## The vector unit (PIE)
+
+The S3's cores have a SIMD extension, PIE: eight 128-bit registers (`q0`-`q7`),
+16-byte loads and stores, and lane-wise integer arithmetic (8- and 16-bit
+multiplies, no 32-bit multiply, no float lanes). Nothing reaches it by itself:
+GCC (esp-15.2) never emits it, no ESP-IDF code in the image uses it, and
+`memcpy` and `memset` are the ROM's 32-bit loops. Halo uses it, in inline
+assembly, for two loops that only move memory (`components/halo/patches/0012`):
+clearing a band and turning it 180° for the Upside down rotation, each about
+three times as fast as the plain loop; `bench pie` checks both against the
+plain loops on the board. The rest of drawing is float maths and 32-bit
+products, and the level stage is float too: PIE has nothing to offer them.
+
+FreeRTOS treats the unit as coprocessor 3 and saves it lazily, like the FPU: a
+task switch disables it, and the next task that uses it traps once while the
+registers change owner (`_xt_coproc_exc`, `components/xtensa/xtensa_vectors.S`
+in ESP-IDF; the save area is already on every task's stack). Any task may use
+it; an interrupt handler may not. With `CONFIG_FREERTOS_FPU_IN_ISR` off, the
+trap panics there, and while the interrupted task holds the unit there is no
+trap at all: the handler would overwrite that task's registers. For the same
+reason `memcpy` must not become a PIE copy (2.5 times faster on a band), as
+interrupt handlers call it.
+
+The lazy save covers a switch that an interrupt makes: preemption, and the
+kernel's blocking calls, which also switch through one. A task's own
+`taskYIELD()` (`vPortYield`) saves nothing of the unit: its registers are
+caller-saved. GCC has no names for them either, so an inline assembly statement
+cannot list them as clobbered. Each statement in the patch therefore loads what
+it uses and leaves nothing in the registers for the next.
 
 ## The accelerometer
 
@@ -225,6 +307,11 @@ Held upright (the panel's native portrait frame), it reads +1 g on X, and −1 g
 on X turned 180°. Automatic rotation acts only on a clear reading along X held
 for three samples; lying flat or on its side (gravity along Y), the screen
 stays as it was.
+
+**It runs only while Rotation is Automatic.** In the other modes both its
+sensors are off (CTRL7 = 0: about 15 µA instead of 133 µA at 62.5 Hz, the
+configuration kept) and nothing reads it. Switched on, its first good sample
+takes 3 ms plus three samples (51 ms); the first read comes a 200 ms poll later.
 
 ## USB, the console, and reflashing
 

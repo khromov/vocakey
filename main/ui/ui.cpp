@@ -33,6 +33,7 @@ extern "C" {
 #include "hid_kbd.h"
 #include "net_wifi.h"
 #include "orient.h"
+#include "perf_bench.h"
 #include "pmic.h"
 #include "provisioning.h"
 #include "qrcode.h"
@@ -127,8 +128,17 @@ struct Info {
 static Info info;  // written by the worker, under info_mux
 static Info I;     // the frame task's copy
 static portMUX_TYPE info_mux = portMUX_INITIALIZER_UNLOCKED;
-static volatile uint32_t info_gen;
+static volatile uint32_t info_gen;  // goes up when info changes: the frame task then takes a copy
 static uint32_t info_seen;
+static bool info_same(const Info &a, const Info &b) {  // every field of Info
+  return a.sta == b.sta && !strcmp(a.ssid, b.ssid) && !strcmp(a.ip, b.ip) && !strcmp(a.pin, b.pin) && a.host == b.host &&
+         a.ble_bonded == b.ble_bonded && a.layout == b.layout && a.send_key == b.send_key && a.orient == b.orient;
+}
+// The worker's findings changed: the frame task takes them, at the next refresh even while the screen is still
+static void info_changed() {
+  info_gen = info_gen + 1;
+  halo_frame_wake();
+}
 
 // The preferences this screen owns (config_store keeps them): changed on the frame task, saved by the worker a
 // moment after the last change
@@ -206,6 +216,15 @@ static HaloView shifted(const HaloView &v) {
   return s;
 }
 
+// A screen's single drawing items are declared as Item, not HaloItem. HaloItem's members have default initialisers
+// (scale 1, alpha 1, ...), so a plain static one is constant-initialised: it lands in .data, which stays in internal
+// RAM (linker.lf moves only .bss to PSRAM). A constructor that is not constexpr makes the initialisation dynamic: the
+// object lands in .bss, in PSRAM, and the same defaults are written into it before app_main, as they already are for
+// the items inside this file's Buttons, Sliders and Options
+struct Item : HaloItem {
+  Item() {}
+};
+
 #include "ui_widgets.h"
 
 #include "ui_shape.h"
@@ -263,11 +282,12 @@ static void model_take() {
 }
 
 static void update(float dt) {
+  power_finger_raw();    // the finger as the touch chip has it: power_tick moves the one that woke a dimmed screen
   halo_finger_update();  // the finger — once a frame, first
   diag_beat_ui();
   model_take();
   off_tick(dt);     // PWR held down: the countdown to the power chip switching the board off
-  power_tick(dt);   // dimming and brightness; hides a touch that only woke the screen
+  power_tick(dt);   // dimming and brightness; hides a touch that only woke a black screen
   record_tick(dt);  // the main screen follows the state machine whatever is on top of it
   const int mode = off_up ? FR_OFF : pw_mode == PW_DARK ? FR_DARK : M.setup ? FR_SETUP : FR_NAV;
   if (mode != fr_mode) fr_mode = mode, halo_damage_all();  // another layer: everything from scratch
@@ -313,16 +333,17 @@ static void info_refresh(bool with_config) {
   }
   portENTER_CRITICAL(&info_mux);
   memcpy(n.pin, info.pin, sizeof(n.pin));  // the PIN is set by its own jobs
+  const bool same = info_same(n, info);
   info = n;
   portEXIT_CRITICAL(&info_mux);
-  info_gen = info_gen + 1;
+  if (!same) info_changed();
 }
 
 static void info_pin(const char *pin) {
   portENTER_CRITICAL(&info_mux);
   strlcpy(info.pin, pin, sizeof(info.pin));
   portEXIT_CRITICAL(&info_mux);
-  info_gen = info_gen + 1;
+  info_changed();
 }
 
 // A stored setting changed on the device. It is written in one step (config_update), so that a save from the
@@ -353,7 +374,7 @@ static void store_setting(int layout, int send_key, int orient) {
   if (e.send_key >= 0) info.send_key = e.send_key;
   if (e.orient >= 0) info.orient = e.orient;
   portEXIT_CRITICAL(&info_mux);
-  info_gen = info_gen + 1;
+  info_changed();
   // Which way up does not wait for the state machine, which holds a reload back while a dictation is in flight
   if (e.orient >= 0) orient_set_mode((orient_t)e.orient);
   app_sm_post(EV_SETTINGS_CHANGED);
@@ -392,6 +413,9 @@ static void worker_task(void *) {
   halo_nav_begin(RECORD);  // home is the main screen; Settings and the rest open over it, back — from the left edge
 #if UI_DEBUG
   halo_command("ui", dbg_command);
+  // The measurement harness (perf_bench.h, test/device/README.md)
+  halo_command("stt", perf_stt_command);
+  halo_command("kbd", perf_kbd_command);
 #endif
 
   HaloConfig cfg;
@@ -408,9 +432,9 @@ static void worker_task(void *) {
 #endif
   start_ok = halo_begin(update, draw, cfg);
   if (start_ok) {
-    // The clock stays at full speed. Halo would drop it to 80 MHz whenever the screen is still, by writing the clock
-    // registers directly. HaloWatch does that with its radios off; with Wi-Fi and Bluetooth running it is untried,
-    // and a third of the speed would also slow an upload or a burst of typing that happens under a still screen
+    // The clock stays at full speed while the screen is lit. Halo would drop it to 80 MHz whenever the screen is
+    // still, a dictation's upload or typing under a lit screen included; ui_power.h lets it do that only while the
+    // screen is dimmed or dark (pw_cpu)
     halo_cpu_scaling(false);
   }
   xSemaphoreGive(started);
@@ -467,6 +491,7 @@ static void worker_task(void *) {
       if (config_load_ui_prefs(&p) == ESP_OK) {
         const bool bt_changed = p.bluetooth != prefs.bluetooth;
         prefs = p;
+        halo_frame_wake();
         beeper_set_volume(p.beep_volume);
         if (bt_changed) job(JOB_BLE_SWITCH);
       }
@@ -541,6 +566,10 @@ extern "C" size_t halo_serial_out(const uint8_t *buf, size_t n) {
 #endif
 
 // ---------- ui.h ----------
+// A setter that changes something wakes the frames (halo_frame_wake): a still screen computes a frame only every few
+// refreshes (ui_power.h), and what is told here shows, or wakes the screen, at the next refresh, as on a moving one.
+// The state machine repeats several of them twice a second whether or not anything changed; those wake nothing. The
+// microphone's level, two hundred times a second, never does: only a recording shows it (and the screen is not still)
 extern "C" esp_err_t ui_init(void) {
 #if !CONFIG_VOCAKEY_ENABLE_HID
   // Halo's screenshot and trace dumps are binary: the console must not turn their 0x0A bytes into CR LF
@@ -555,11 +584,14 @@ extern "C" esp_err_t ui_init(void) {
   return start_ok ? ESP_OK : ESP_FAIL;
 }
 
-#define MODEL_SET(field, value)       \
-  do {                                \
-    portENTER_CRITICAL(&model_mux);   \
-    model.field = (value);            \
-    portEXIT_CRITICAL(&model_mux);    \
+#define MODEL_SET(field, value)               \
+  do {                                        \
+    const auto v_ = (value);                  \
+    portENTER_CRITICAL(&model_mux);           \
+    const bool changed_ = model.field != v_;  \
+    model.field = v_;                         \
+    portEXIT_CRITICAL(&model_mux);            \
+    if (changed_) halo_frame_wake();          \
   } while (0)
 
 extern "C" void ui_set_state(app_state_t state) {
@@ -568,8 +600,10 @@ extern "C" void ui_set_state(app_state_t state) {
   // the new one only once it has stored samples, which is after the press tone it leaves out, some frames from now.
   // Zeroed together with the state, no frame can show "Listening" over the last recording's timer and ring
   if (state == ST_RECORDING && model.state != ST_RECORDING) model.clip_ms = 0;
+  const bool changed = model.state != state;
   model.state = state;
   portEXIT_CRITICAL(&model_mux);
+  if (changed) halo_frame_wake();
 }
 
 extern "C" void ui_set_level(int percent) {
@@ -583,6 +617,11 @@ extern "C" void ui_set_clip(uint32_t ms, int peak) {
 
 extern "C" void ui_note_hw_button(void) {
   model_hw_button = true;
+  halo_frame_wake();
+}
+
+extern "C" void ui_full_speed(void) {
+  pw_cpu(true);  // ui_power.h
 }
 
 extern "C" void ui_set_wifi(bool connected) {
@@ -607,8 +646,10 @@ extern "C" void ui_set_pending(bool pending) {
 
 static void model_text(char *dst, size_t cap, const char *text) {
   portENTER_CRITICAL(&model_mux);
+  const bool changed = strncmp(dst, text ? text : "", cap - 1) != 0;
   strlcpy(dst, text ? text : "", cap);
   portEXIT_CRITICAL(&model_mux);
+  if (changed) halo_frame_wake();
 }
 
 extern "C" void ui_set_status(const char *text) {
@@ -621,8 +662,10 @@ extern "C" void ui_set_error(const char *text) {
 
 extern "C" void ui_clear_msg(void) {
   portENTER_CRITICAL(&model_mux);
+  const bool changed = model.status[0] || model.error[0];
   model.status[0] = model.error[0] = 0;
   portEXIT_CRITICAL(&model_mux);
+  if (changed) halo_frame_wake();
 }
 
 // The QR code's modules, as the generator hands them over
@@ -655,6 +698,7 @@ extern "C" void ui_show_setup(const prov_info_t *info, bool can_exit) {
   model.prov = *info;
   model.setup = true, model.setup_exit = can_exit, model.setup_gen++;
   portEXIT_CRITICAL(&model_mux);
+  halo_frame_wake();
 }
 
 extern "C" void ui_show_main(void) {
@@ -663,6 +707,7 @@ extern "C" void ui_show_main(void) {
 
 extern "C" void ui_show_bluetooth(void) {
   bt_show_until = (halo_ms() + 1000) | 1;
+  halo_frame_wake();
 }
 
 extern "C" void ui_set_bluetooth(bool on) {
@@ -675,7 +720,13 @@ extern "C" uint8_t ui_pwr_event(void) {
   // Held past a tap, PWR is on its way to switching the board off, which the power chip does whatever mode this is
   // in: the countdown (ui_off.h) shows in demo mode too, and lights a dimmed screen
   off_event(ev);
-  if (ev & HALO_PWR_LONG) model_hw_button = true;
-  if (DEMO) return 0;  // demo mode: PWR's Undo stays on the board
-  return (ev & HALO_PWR_CLICK ? UI_PWR_CLICK : 0) | (ev & HALO_PWR_LONG ? UI_PWR_LONG : 0);
+  const uint8_t net = off_network();
+  if (ev & HALO_PWR_LONG) {
+    model_hw_button = true;
+    halo_frame_wake();  // a tap wakes it by the caller's ui_note_hw_button(), after its tone
+  }
+  // Demo mode: PWR's Undo stays on the board, and so does the network (a rejoin still goes out: harmless if nothing
+  // was left, and the way back if demo mode began during the hold)
+  if (DEMO) return net & UI_PWR_STAY;
+  return (ev & HALO_PWR_CLICK ? UI_PWR_CLICK : 0) | (ev & HALO_PWR_LONG ? UI_PWR_LONG : 0) | net;
 }

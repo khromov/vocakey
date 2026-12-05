@@ -294,8 +294,10 @@ void audio_record_end(void)
 void audio_clip_level(void)
 {
 #if CONFIG_VOCAKEY_AUDIO_LEVEL
-    /* In place, before anything reads it: the upload and the listening-test
-     * tap both get the levelled clip. */
+    /* In place, before anything reads the samples: the upload, which
+     * connects meanwhile, reads them only after stt_body_ready(), and that is
+     * where the listening-test tap copies them too. The length and the
+     * header stay as they are. */
     const int64_t t0 = esp_timer_get_time();
     cleanup_report_t r;
     if (s_cursor > 0 && cleanup_run((int16_t *)(s_clip + WAV_HEADER_SIZE), s_cursor / sizeof(int16_t),
@@ -335,3 +337,21 @@ void audio_clip_discard(void)
     s_clip_ms   = 0;
     s_clip_peak = 0;
 }
+
+#if PERF_HARNESS
+bool audio_clip_load(void (*fill)(int16_t *pcm, size_t n), size_t n)
+{
+    if (s_recording || s_clip == NULL || n * sizeof(int16_t) > AUDIO_MAX_PCM_BYTES) {
+        return false;
+    }
+    int16_t *pcm = (int16_t *)(s_clip + WAV_HEADER_SIZE);
+    fill(pcm, n);
+    s_cursor    = n * sizeof(int16_t);
+    s_clip_ms   = ms_of(s_cursor);
+    s_clip_peak = peak_of(pcm, n);
+    s_reject    = "";
+    wav_write_header(s_clip, WAV_HEADER_SIZE, (uint32_t)s_cursor, AUDIO_SAMPLE_RATE, AUDIO_BITS,
+                     AUDIO_CHANNELS);
+    return true;
+}
+#endif

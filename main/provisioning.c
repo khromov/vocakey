@@ -811,6 +811,15 @@ static esp_err_t get_config(httpd_req_t *req)
     return send_config(req);
 }
 
+/* A body that stops arriving is given up on after this many recv timeouts in a
+ * row (recv_wait_timeout, 5 s, each): 10 s without a byte, 15 s when part of
+ * it came with the headers (httpd hands those bytes over only once a recv for
+ * the rest has timed out). httpd has a single worker, so until then nobody
+ * else is served. A lost segment on a live Wi-Fi link is resent within a few
+ * seconds, and the page's own requests (rq() in form.html) give up after 15 s:
+ * a client that is still there gets the answer before it stops listening. */
+#define BODY_STALLS 2
+
 static esp_err_t read_body(httpd_req_t *req, char *buf, size_t cap, size_t *out_len)
 {
     const size_t total = req->content_len;
@@ -818,18 +827,41 @@ static esp_err_t read_body(httpd_req_t *req, char *buf, size_t cap, size_t *out_
         return ESP_ERR_INVALID_SIZE;
     }
     size_t got = 0;
+    int stalls = 0;
     while (got < total) {
         const int n = httpd_req_recv(req, buf + got, total - got);
         if (n == HTTPD_SOCK_ERR_TIMEOUT) {
+            if (++stalls >= BODY_STALLS) {
+                ESP_LOGW(TAG, "request body stalled at %u of %u bytes; dropping the client", (unsigned)got,
+                         (unsigned)total);
+                memset(buf, 0, got); /* part of a PIN or a key, maybe */
+                return ESP_ERR_TIMEOUT;
+            }
             continue;
         }
         if (n <= 0) {
+            memset(buf, 0, got);
             return ESP_FAIL;
         }
+        stalls = 0;
         got += (size_t)n;
     }
     buf[got] = '\0';
     *out_len = got;
+    return ESP_OK;
+}
+
+/* Answers a request whose body read_body() refused, and returns what its
+ * handler returns. A stalled one gets ESP_FAIL, which closes the socket now:
+ * on ESP_OK httpd would first spend another recv timeout reading what is left
+ * of the body, still holding the worker. */
+static esp_err_t body_refused(httpd_req_t *req, esp_err_t err)
+{
+    if (err == ESP_ERR_TIMEOUT) {
+        httpd_resp_send_err(req, HTTPD_408_REQ_TIMEOUT, "The form stopped arriving. Try again.");
+        return ESP_FAIL;
+    }
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The form arrived empty or too large.");
     return ESP_OK;
 }
 
@@ -1019,9 +1051,9 @@ static esp_err_t post_unlock(httpd_req_t *req)
     }
     static char body[64]; /* "pin=123456" and room to spare; httpd runs one handler at a time */
     size_t len = 0;
-    if (read_body(req, body, sizeof(body), &len) != ESP_OK) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The form arrived empty or too large.");
-        return ESP_OK;
+    const esp_err_t got = read_body(req, body, sizeof(body), &len);
+    if (got != ESP_OK) {
+        return body_refused(req, got);
     }
     int left = 0;
     const pin_verdict_t v = pin_from_body(body, len, &left);
@@ -1061,9 +1093,9 @@ static esp_err_t post_bt(httpd_req_t *req)
 #if CONFIG_VOCAKEY_ENABLE_BLE
     static char body[64]; /* "do=forget&pin=123456"; httpd runs one handler at a time */
     size_t len = 0;
-    if (read_body(req, body, sizeof(body), &len) != ESP_OK) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The form arrived empty or too large.");
-        return ESP_OK;
+    const esp_err_t got = read_body(req, body, sizeof(body), &len);
+    if (got != ESP_OK) {
+        return body_refused(req, got);
     }
     if (s_lan && !pin_check(req, body, len)) {
         memset(body, 0, sizeof(body));
@@ -1110,9 +1142,9 @@ static esp_err_t post_save(httpd_req_t *req)
     static char body[MAX_BODY];
     static app_config_t cfg;
     size_t len = 0;
-    if (read_body(req, body, sizeof(body), &len) != ESP_OK) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The form arrived empty or too large.");
-        return ESP_OK;
+    const esp_err_t got = read_body(req, body, sizeof(body), &len);
+    if (got != ESP_OK) {
+        return body_refused(req, got);
     }
 
     if (s_lan && !pin_check(req, body, len)) {
@@ -1260,9 +1292,9 @@ static esp_err_t post_erase(httpd_req_t *req)
     if (s_lan) {
         static char body[64];
         size_t len = 0;
-        if (read_body(req, body, sizeof(body), &len) != ESP_OK) {
-            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The form arrived empty or too large.");
-            return ESP_OK;
+        const esp_err_t got = read_body(req, body, sizeof(body), &len);
+        if (got != ESP_OK) {
+            return body_refused(req, got);
         }
         const bool ok = pin_check(req, body, len);
         memset(body, 0, sizeof(body));
@@ -1307,8 +1339,8 @@ static esp_err_t start_http_server(void)
      * headroom; the buffers are also off the stack (see post_save), but a
      * comfortable stack is the belt to that brace. */
     cfg.stack_size = 8192;
-    /* The AP is ours alone; a short timeout keeps a stalled phone from
-     * holding the single worker. */
+    /* A short timeout, and read_body() giving up after BODY_STALLS of them,
+     * keep a stalled client from holding the single worker. */
     cfg.recv_wait_timeout = 5;
     cfg.send_wait_timeout = 5;
 

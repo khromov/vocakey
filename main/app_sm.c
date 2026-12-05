@@ -193,6 +193,43 @@ static void send_key_chord(send_key_t sk, uint8_t *mod, uint8_t *key)
     }
 }
 
+/* Everything between the release and the request: start the upload, level
+ * the clip while it connects, then let it send the clip. A dictation's
+ * ACT_UPLOAD_START runs it, and so does the bring-up build's `stt bench`
+ * (perf_bench.c), which is how the bench times exactly what a dictation
+ * runs; for the bench nothing reaches the screen. Inlined: the shipping
+ * build's code stays what it was before the bench. */
+static inline __attribute__((always_inline)) esp_err_t upload_clip(bool dictation)
+{
+    size_t total = 0;
+    const uint8_t *wav = audio_clip_wav(&total); /* levelling changes neither length nor header */
+    if (dictation) {
+        ui_set_status("Transcribing...");
+    }
+#if PERF_HARNESS
+    const esp_err_t err = dictation ? stt_start(&s_cfg, wav, total) : stt_bench_start(&s_cfg, wav, total);
+#else
+    const esp_err_t err = stt_start(&s_cfg, wav, total);
+#endif
+    if (err == ESP_OK) {
+        /* On this task, core 1, while the request does DNS, TCP and TLS on
+         * core 0: it reads the clip only after stt_body_ready(). Only what is
+         * uploaded is worth levelling. A request that fails meanwhile posts
+         * its EV_STT_FAIL, which this task takes once this is done. */
+        audio_clip_level();
+        stt_body_ready();
+    }
+    return err;
+}
+
+#if PERF_HARNESS
+esp_err_t app_sm_bench_upload(void)
+{
+    /* Read from the bench's task: the same s_cfg a dictation uploads with. */
+    return upload_clip(false);
+}
+#endif
+
 static void run_actions(uint32_t actions)
 {
     if (actions & ACT_PMIC_INIT) {
@@ -268,11 +305,7 @@ static void run_actions(uint32_t actions)
         audio_record_end();
     }
     if (actions & ACT_UPLOAD_START) {
-        audio_clip_level(); /* only what is uploaded is worth levelling */
-        size_t total = 0;
-        const uint8_t *wav = audio_clip_wav(&total);
-        ui_set_status("Transcribing...");
-        if (stt_start(&s_cfg, wav, total) != ESP_OK) {
+        if (upload_clip(true) != ESP_OK) {
             show_error(stt_error());
             app_sm_post(EV_STT_FAIL);
         }
@@ -391,6 +424,12 @@ static void sm_task(void *arg)
             if (s_state == ST_ERROR && ++error_ticks >= ERROR_AUTO_CLEAR_TICKS) {
                 error_ticks = 0;
                 ev = EV_TIMEOUT;
+            } else if (wifi_lost && net_wifi_refused()) {
+                /* The AP refused the last attempt because it still held an
+                 * old association, which it has just dropped: ask again now
+                 * rather than after the ladder's wait (once; net_wifi.c). */
+                reconnect_ticks = 0;
+                ev = EV_RETRY;
             } else if (wifi_lost && ++reconnect_ticks >= reconnect_wait) {
                 reconnect_ticks = 0;
                 reconnect_wait = reconnect_wait * 2 < RECONNECT_MAX_TICKS ? reconnect_wait * 2

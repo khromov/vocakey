@@ -9,6 +9,7 @@
 #include "freertos/task.h"
 #include "ble_kbd.h"
 #include "hid_kbd.h"
+#include "psram_task.h"
 
 static const char *TAG = "diag";
 
@@ -73,7 +74,8 @@ static void report_task(void *arg)
 esp_err_t diag_start(void)
 {
     /* Priority 1: below everything it watches, so a busy system starves this
-     * task rather than the work it is reporting on. */
-    const BaseType_t ok = xTaskCreatePinnedToCore(report_task, "diag", 3072, NULL, 1, NULL, 0);
+     * task rather than the work it is reporting on. Its stack is in PSRAM
+     * (psram_task.h): never start a flash operation (NVS...) from this task. */
+    const BaseType_t ok = task_create_psram_stack(report_task, "diag", 3072, NULL, 1, NULL, 0);
     return ok == pdPASS ? ESP_OK : ESP_FAIL;
 }

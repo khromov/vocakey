@@ -56,6 +56,14 @@ enum {
     HID_KEY_KP_COMMA     = 0x85, /* ABNT2 numpad '.' */
 };
 
+/* The highest usage the keyboard's report descriptors declare for the key
+ * array (its LOGICAL_MAXIMUM and USAGE_MAXIMUM). A host takes a usage above it
+ * as no key at all, so every key a layout strikes must be within it
+ * (test_keymap checks). Bluetooth's descriptor (ble_kbd.c) is built from this
+ * value; USB's is TinyUSB's TUD_HID_REPORT_DESC_KEYBOARD, which declares 255,
+ * and hid_kbd.c asserts the two agree. */
+#define HID_KEYCODE_MAX 0xFF
+
 /* One physical keypress: hold `mod`, strike `key`. */
 typedef struct {
     uint8_t mod;

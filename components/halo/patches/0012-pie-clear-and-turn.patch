@@ -1,0 +1,230 @@
+diff --git a/libraries/Halo/src/halo_frame.cpp b/libraries/Halo/src/halo_frame.cpp
+index aced83a..f1214db 100644
+--- a/libraries/Halo/src/halo_frame.cpp
++++ b/libraries/Halo/src/halo_frame.cpp
+@@ -208,9 +208,72 @@ static volatile int job_y, job_rows, job_x0, job_x1, job_bx, job_w;
+ static uint16_t *volatile job_buf;
+ static volatile uint32_t job_us;
+ 
++// ---------- The ESP32-S3's vector unit (PIE) ----------
++// Eight 128-bit registers (q0..q7) that load and store 16 bytes at a time and move 8- to 32-bit lanes around. GCC never
++// uses them by itself (no auto-vectorization, no intrinsics), so two loops that only move memory use them in inline
++// assembly: clearing a band and turning it 180°, each about 3× the plain loop (bench pie). The drawing itself is float
++// math and 32-bit products, which the unit has no lanes for. Its registers are coprocessor 3 to FreeRTOS, saved and
++// restored lazily when an interrupt switches tasks, like the FPU's (ESP-IDF's xtensa_vectors.S, _xt_coproc_exc), so
++// any task may use them: the frame task, and the console's task for bench. A taskYIELD() drops them (caller-saved:
++// portasm.S, vPortYield), and GCC has no name for them to list as clobbered: so every asm statement here loads what
++// it uses and leaves nothing in them for the next. Never an interrupt handler: nothing saves them there, and while
++// the interrupted task holds the unit nothing even traps. HALO_PIE 0 — the plain loops (another chip, to compare)
++#ifndef HALO_PIE
++#if CONFIG_IDF_TARGET_ESP32S3
++#define HALO_PIE 1
++#else
++#define HALO_PIE 0
++#endif
++#endif
++
++#if HALO_PIE
++// [p, e) to black: words up to a 16-byte boundary, 16-byte stores (four a pass), the rest in words. A whole band is
++// 16-byte aligned at both ends (the buffers are; a band is w × 16 pixels, w even) and goes in 16-byte stores only.
++// The words go through a may_alias type, as in flip_words: strict aliasing is on (-Os, O3), and after a store through
++// a plain uint32_t GCC takes a uint16_t read of the same pixels as unchanged (the assembly is outside those rules)
++static void pie_clear(uint16_t *p, uint16_t *e) {
++  typedef uint32_t __attribute__((may_alias)) px2;
++  if (p >= e) return;
++  if ((uintptr_t)p & 2) *p++ = 0;
++  while (((uintptr_t)p & 15) && e - p >= 2) *(px2 *)p = 0, p += 2;
++  int k = (e - p) >> 3, m = k >> 2;  // 16-byte stores: k & 3 one at a time, m passes of four
++  k &= 3;
++  if (k | m)
++    asm volatile(
++        "ee.zero.q q0\n"
++        "beqz %[k], 2f\n"
++        "1: ee.vst.128.ip q0, %[p], 16\n"
++        "addi %[k], %[k], -1\n"
++        "bnez %[k], 1b\n"
++        "2: beqz %[m], 4f\n"
++        "3: ee.vst.128.ip q0, %[p], 16\n"
++        "ee.vst.128.ip q0, %[p], 16\n"
++        "ee.vst.128.ip q0, %[p], 16\n"
++        "ee.vst.128.ip q0, %[p], 16\n"
++        "addi %[m], %[m], -1\n"
++        "bnez %[m], 3b\n"
++        "4:\n"
++        : [p] "+r"(p), [k] "+r"(k), [m] "+r"(m)
++        :
++        : "memory");
++  while (e - p >= 2) *(px2 *)p = 0, p += 2;
++  if (p < e) *p = 0;
++}
++#endif
++
+ static void clear_part() {  // black background for this core's part of the band
+   const uint32_t c0 = hp_on ? esp_cpu_get_cycle_count() : 0;
++#if HALO_PIE
++  const int w = hb.x1 - hb.x0 + 1;
++  if (w == hb.w) pie_clear(hb.buf, hb.buf + w * hb.rows);  // the whole band (one core draws it): one run
++  else
++    for (int r = 0; r < hb.rows; r++) {
++      uint16_t *p = hb.buf + r * hb.w + (hb.x0 - hb.bx);
++      pie_clear(p, p + w);
++    }
++#else
+   for (int r = 0; r < hb.rows; r++) memset(hb.buf + r * hb.w + (hb.x0 - hb.bx), 0, (hb.x1 - hb.x0 + 1) * 2);
++#endif
+   if (hp_on) hp_cyc[xPortGetCoreID()][HP_CLEAR] += esp_cpu_get_cycle_count() - c0;
+ }
+ 
+@@ -230,7 +293,7 @@ static void helper_task(void *) {
+ 
+ // ---------- Screenshot and benchmark: the whole frame by one core into memory ----------
+ static uint16_t *volatile shot_buf;
+-static volatile bool shot_req, shot_ready, bench_ring_req;
++static volatile bool shot_req, shot_ready, bench_ring_req, bench_pie_req;
+ 
+ static void render_full(uint16_t *dst, bool swap) {  // dst — HALO_W × HALO_H in PSRAM
+   // The band is in internal memory, as for a real frame: otherwise the bench measurement lies (PSRAM writes are slow)
+@@ -306,7 +369,7 @@ static inline int flip_band(int i) {  // the i-th band down the panel
+ static inline int flip_y(int y, int rows) {  // the panel row where the picture's rows y… start
+   return hf_flip ? HALO_H - y - rows : y;
+ }
+-static void flip_px(uint16_t *buf, int n) {  // n is even: two pixels a word, the word's halves swapped
++static void flip_words(uint16_t *buf, int n) {  // n is even: two pixels a word, the word's halves swapped
+   typedef uint32_t __attribute__((may_alias)) px2;
+   px2 *a = (px2 *)buf, *b = a + n / 2 - 1;
+   for (; a < b; a++, b--) {
+@@ -315,6 +378,45 @@ static void flip_px(uint16_t *buf, int n) {  // n is even: two pixels a word, th
+   }
+   if (a == b) *a = *a >> 16 | *a << 16;
+ }
++static void flip_px(uint16_t *buf, int n) {
++#if HALO_PIE
++  // 16 pixels from each end a step, each reversed in two registers: their 64-bit halves loaded crossed, the 32-bit
++  // words put in reverse order (unzip, zip), then the two pixels of every word (unzip, zip again); stored at the other
++  // end. Both ends 16-byte aligned (a band always is); a middle left over, or an unaligned buffer — the word loop
++  uint16_t *a = buf, *b = buf + n;
++  if ((((uintptr_t)a | (uintptr_t)b) & 15) == 0)
++    while (b - a >= 32) {
++      b -= 16;
++      asm volatile(
++          "ee.vld.h.64.ip q0, %[a], 8\n"  // q0, q1 — a[0..15], 64-bit halves crossed
++          "ee.vld.l.64.ip q0, %[a], 8\n"
++          "ee.vld.h.64.ip q1, %[a], 8\n"
++          "ee.vld.l.64.ip q1, %[a], -24\n"
++          "ee.vld.h.64.ip q2, %[b], 8\n"  // q2, q3 — b[0..15]
++          "ee.vld.l.64.ip q2, %[b], 8\n"
++          "ee.vld.h.64.ip q3, %[b], 8\n"
++          "ee.vld.l.64.ip q3, %[b], -24\n"
++          "ee.vunzip.32 q0, q1\n"
++          "ee.vzip.32 q1, q0\n"
++          "ee.vunzip.16 q1, q0\n"
++          "ee.vzip.16 q0, q1\n"  // a[15..0] in q1, q0
++          "ee.vunzip.32 q2, q3\n"
++          "ee.vzip.32 q3, q2\n"
++          "ee.vunzip.16 q3, q2\n"
++          "ee.vzip.16 q2, q3\n"  // b[15..0] in q3, q2
++          "ee.vst.128.ip q3, %[a], 16\n"
++          "ee.vst.128.ip q2, %[a], 16\n"
++          "ee.vst.128.ip q1, %[b], 16\n"
++          "ee.vst.128.ip q0, %[b], -16\n"
++          : [a] "+r"(a), [b] "+r"(b)
++          :
++          : "memory");
++    }
++  if (b > a) flip_words(a, b - a);
++#else
++  flip_words(buf, n);
++#endif
++}
+ 
+ // Will the frame make it ahead of the scan: every band must go out on the bus before the scan reaches it. A band waits
+ // for a free buffer (drawing runs ahead of the bus by at most as many bands as there are buffers), is drawn (cost from
+@@ -351,6 +453,7 @@ static void wait_until(uint32_t t, uint32_t max_us) {
+ }
+ 
+ static void bench_ring();
++static void bench_pie();
+ 
+ // ---------- Power lab (halo_powerlab.cpp): test states of the engine ----------
+ static volatile int lab_fill = -1, lab_bright = -1, lab_bright_sent = -1, sketch_bright = 180;
+@@ -641,6 +744,7 @@ static void frame_task(void *) {
+       shot_req = false, shot_ready = true;
+     }
+     if (bench_ring_req) bench_ring(), bench_ring_req = false;
++    if (bench_pie_req) bench_pie(), bench_pie_req = false;
+     if (cfg.report_ms && (int32_t)(millis() - report_at) >= 0) {
+       // After sleep the clock jumps ahead: don't catch up on the missed lines (that would be a line per frame)
+       report_at = (int32_t)(millis() - report_at) >= cfg.report_ms ? millis() + cfg.report_ms : report_at + cfg.report_ms;
+@@ -721,12 +825,72 @@ static void bench_ring() {
+   hb = saved;
+ }
+ 
++// bench pie — the PIE loops against the plain ones (HALO_PIE): the same pixels for random contents, places and lengths
++// (0 differ, else they are broken), and their cycles for a whole band
++static void bench_pie() {
++#if HALO_PIE
++  const int N = HALO_W * HALO_ROWS, cases = 1000;
++  uint16_t *A = (uint16_t *)heap_caps_aligned_alloc(16, N * 2, MALLOC_CAP_INTERNAL);
++  uint16_t *B = (uint16_t *)heap_caps_aligned_alloc(16, N * 2, MALLOC_CAP_INTERNAL);
++  if (!A || !B) {
++    free(A), free(B);
++    LOG("bench pie: no memory\n");
++    return;
++  }
++  const uint32_t cpu_was = bench_fast();
++  uint32_t x = 1, differ = 0;
++  auto rnd = [&x]() { return (x = x * 1664525u + 1013904223u) >> 8; };
++  auto fresh = [&]() {
++    for (int i = 0; i < N; i++) A[i] = B[i] = rnd();
++  };
++  auto same = [&]() { differ += memcmp(A, B, N * 2) != 0, fresh(); };
++  fresh();
++  for (int t = 0; t < cases; t++) {
++    const int p = rnd() % 64, len = rnd() % (N - 64);  // clear: any start, any length
++    memset(A + p, 0, len * 2), pie_clear(B + p, B + p + len);
++    same();
++    const int q = rnd() % 64, n = 2 * (rnd() % ((N - 64) / 2));  // turn: any even length at any start
++    flip_words(A + q, n), flip_px(B + q, n);
++    same();
++    const int w = 2 + 2 * (rnd() % (HALO_W / 2));  // and a band as the frame turns it
++    flip_words(A, w * HALO_ROWS), flip_px(B, w * HALO_ROWS);
++    same();
++  }
++  uint32_t best[4] = {~0u, ~0u, ~0u, ~0u};
++  for (int r = 0; r < 10; r++) {
++    uint32_t c[5];
++    c[0] = esp_cpu_get_cycle_count();
++    for (int y = 0; y < HALO_ROWS; y++) memset(A + y * HALO_W, 0, HALO_W * 2);
++    c[1] = esp_cpu_get_cycle_count();
++    pie_clear(A, A + N);
++    c[2] = esp_cpu_get_cycle_count();
++    flip_words(A, N);
++    c[3] = esp_cpu_get_cycle_count();
++    flip_px(A, N);
++    c[4] = esp_cpu_get_cycle_count();
++    for (int i = 0; i < 4; i++) best[i] = min(best[i], c[i + 1] - c[i]);
++  }
++  LOG("bench pie: %d cases, PIE against the plain loops: %lu differ; band %dx%d, cycles: clear %lu -> %lu, "
++      "turn %lu -> %lu\n",
++      3 * cases, (unsigned long)differ, HALO_W, HALO_ROWS, (unsigned long)best[0], (unsigned long)best[1],
++      (unsigned long)best[2], (unsigned long)best[3]);
++  bench_back(cpu_was);
++  free(A), free(B);
++#else
++  LOG("bench pie: built with HALO_PIE 0\n");
++#endif
++}
++
+ static volatile bool bench_req;
+ static void cmd_bench(const char *a) {  // the whole frame on one core, no output — what drawing costs
+   if (!strcmp(a, "ring")) {  // in the frame task, between frames: nothing interrupts it there
+     bench_ring_req = true;
+     return;
+   }
++  if (!strcmp(a, "pie")) {  // the same
++    bench_pie_req = true;
++    return;
++  }
+   static uint16_t *dummy;
+   const bool was_paused = vt_paused;
+   const uint32_t cpu_was = bench_fast();

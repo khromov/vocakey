@@ -12,6 +12,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "psram_task.h"
 
 static const char *TAG = "beep";
 
@@ -29,16 +30,23 @@ typedef struct {
     uint16_t ms;
 } tone_spec_t;
 
+#define RELEASE_MS 40
+/* The longest a tone can be (MAX_MS). It once asked for 70 ms, which render()
+ * cut to 60, so 60 ms is what has always played. */
+#define ERROR_MS 60
+_Static_assert(BEEP_PRESS_MS <= MAX_MS && RELEASE_MS <= MAX_MS && ERROR_MS <= MAX_MS,
+               "a tone longer than MAX_MS is cut short by render()");
+
 /* A press that starts a recording should sound like a start: brief and bright.
  * The release falls, so the pair reads as open-then-close without either being
  * long enough to intrude. */
 static const tone_spec_t TONES[] = {
     [BEEP_PRESS]   = {.freq_a = 1320, .freq_b = 0, .ms = BEEP_PRESS_MS},
-    [BEEP_RELEASE] = {.freq_a = 880, .freq_b = 0, .ms = 40},
+    [BEEP_RELEASE] = {.freq_a = 880, .freq_b = 0, .ms = RELEASE_MS},
     /* Falling, like the release, but two notes and longer. 440/330 Hz for 55 ms
      * was inaudible on this board's speaker, which barely reproduces anything
      * that low -- and with the screen dark, this tone is the only error report. */
-    [BEEP_ERROR]   = {.freq_a = 880, .freq_b = 622, .ms = 70},
+    [BEEP_ERROR]   = {.freq_a = 880, .freq_b = 622, .ms = ERROR_MS},
 };
 #define TONE_COUNT (sizeof(TONES) / sizeof(TONES[0]))
 
@@ -219,8 +227,10 @@ esp_err_t beeper_init(void)
     /* Core 1, with audio. Above every task that reacts to the same press (the
      * state machine, the recorder), so the tone goes out the moment it is
      * asked for. Writing it takes microseconds: there are free DMA buffers for
-     * a whole tone, and esp_codec_dev_write blocks only if tones queue up. */
-    xTaskCreatePinnedToCore(beep_task, "beeper", 3072, NULL, 7, NULL, 1);
+     * a whole tone, and esp_codec_dev_write blocks only if tones queue up.
+     * Its stack is in PSRAM (psram_task.h): never start a flash operation
+     * (NVS...) from this task. */
+    task_create_psram_stack(beep_task, "beeper", 3072, NULL, 7, NULL, 1);
 
     ESP_LOGI(TAG, "speaker up: %d Hz, %d tones", RATE, (int)TONE_COUNT);
     return ESP_OK;

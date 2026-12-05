@@ -5,6 +5,7 @@
 
 #include "config_store.h"
 #include "core/sm.h"
+#include "perf_bench.h"
 
 /* Takes a copy of cfg; the credentials are read once at boot. */
 void app_sm_start(const app_config_t *cfg);
@@ -25,3 +26,11 @@ bool app_sm_has_pending(void);
  * the middle of an Undo with more dictations left than Undos already waiting
  * behind it (app_sm queues those). Same snapshot rules as app_sm_state(). */
 bool app_sm_can_undo(void);
+
+#if PERF_HARNESS
+/* For `stt bench` (perf_bench.c), bring-up builds only: starts the clip's
+ * upload and levels the clip while it connects, through the very code a
+ * dictation's release runs, with stt_bench_start() for stt_start(), so the
+ * outcome goes to the bench. The caller makes sure the machine is idle. */
+esp_err_t app_sm_bench_upload(void);
+#endif

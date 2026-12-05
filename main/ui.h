@@ -39,10 +39,19 @@ void ui_set_level(int percent);     /* live mic level, 0..100 */
 /* The clip being recorded: its length so far. */
 void ui_set_clip(uint32_t ms, int peak);
 
-/* BOOT or PWR was pressed. On a lit screen it counts as activity; on a dimmed
- * one it keeps the screen dimmed for the dictation it starts, until the next
- * touch. */
+/* BOOT or PWR was pressed: it counts as activity, and lights a dimmed screen.
+ * On a dimmed screen it wakes the frame task, which then runs ahead of the
+ * caller for most of a millisecond: call it after what the press must do at
+ * once (its tone, its event). */
 void ui_note_hw_button(void);
+
+/* The CPU back at 240 MHz now. While the screen is dimmed or dark it runs at
+ * 80 (ui/ui_power.h), and the frame task puts it back when the screen lights,
+ * a frame later; BOOT and PWR call this first, so that their tone, the
+ * recording and the typing never run at a third of the speed. About 0.12 ms
+ * (the core's voltage is raised first and settles); nothing when the clock is
+ * already at 240. */
+void ui_full_speed(void);
 
 void ui_set_wifi(bool connected);
 void ui_set_usb(bool connected);
@@ -95,6 +104,12 @@ void ui_show_main(void);
  * being made. One caller only: the button task. */
 #define UI_PWR_CLICK (1u << 0)
 #define UI_PWR_LONG  (1u << 1)
+/* Held so close to the power-off that the board is about to go: time to leave
+ * the network (net_wifi_leave()), once per hold. Then, once that hold has
+ * ended with the board still on (let go at the last moment, or the chip did
+ * not switch off after all): UI_PWR_STAY, time to rejoin. */
+#define UI_PWR_LEAVE (1u << 2)
+#define UI_PWR_STAY  (1u << 3)
 uint8_t ui_pwr_event(void);
 
 #ifdef __cplusplus

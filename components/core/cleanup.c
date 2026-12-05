@@ -1,7 +1,6 @@
 #include "core/cleanup.h"
 
 #include <math.h>
-#include <stdlib.h>
 
 const cleanup_params_t CLEANUP_DEFAULTS = {
     .target_dbfs  = -24.0f,
@@ -26,6 +25,7 @@ const cleanup_params_t CLEANUP_DEFAULTS = {
 #define FADE_IN_MS   50
 #define FADE_OUT_MS  5
 #define RING         64 /* a power of two above the look-ahead in samples: 32 at 16 kHz; on the caller's stack */
+#define SCAN         1024 /* how far past a window the limiter's scan reads at a time: still cached when written */
 
 typedef struct {
     float b0, b1, b2, a1, a2; /* normalised: a0 == 1 */
@@ -63,19 +63,84 @@ static float level_dbfs(float mean_square)
     return 10.0f * log10f(fmaxf(mean_square, 1e-3f) / (FULL_SCALE * FULL_SCALE));
 }
 
-static int by_value(const void *a, const void *b)
+static float median3(float x, float y, float z)
 {
-    const float x = *(const float *)a, y = *(const float *)b;
-    return (x > y) - (x < y);
+    return x < y ? (y < z ? y : (x < z ? z : x)) : (x < z ? x : (y < z ? z : y));
 }
 
-/* Linear interpolation between the closest ranks, as numpy does by default. */
-static float percentile(const float *sorted, size_t n, float p)
+/* Puts in a[k] (k < n) the value a sort would put there, nothing larger
+ * before it and nothing smaller after it, in linear time on average. Each
+ * round splits the range three ways (below, equal to, above) around the
+ * median of three values taken at pseudo-random places: first, middle and
+ * last would go quadratic on levels that rise and then fall, as one long
+ * sound's do. */
+static void select_rank(float *a, size_t n, size_t k)
+{
+    uint32_t seed = 1;
+    size_t lo = 0, hi = n; /* a[k]'s value is somewhere in a[lo..hi) */
+    while (hi - lo > 1) {
+        float pick[3];
+        for (int s = 0; s < 3; s++) {
+            seed    = seed * 1664525u + 1013904223u;
+            pick[s] = a[lo + (seed >> 8) % (hi - lo)];
+        }
+        const float pivot = median3(pick[0], pick[1], pick[2]);
+        size_t below = lo, i = lo, above = hi; /* [lo, below) <, [below, i) ==, [above, hi) > the pivot */
+        while (i < above) {
+            const float v = a[i];
+            if (v < pivot) {
+                a[i]       = a[below];
+                a[below++] = v;
+                i++;
+            } else if (v > pivot) {
+                a[i]       = a[--above];
+                a[above]   = v;
+            } else {
+                i++;
+            }
+        }
+        if (k < below) {
+            hi = below;
+        } else if (k >= above) {
+            lo = above;
+        } else {
+            return; /* a[k] is the pivot */
+        }
+    }
+}
+
+/* Linear interpolation between the closest ranks, as numpy does by default:
+ * word for word what the level stage did when it sorted the levels, and in a
+ * function of its own. A compiler may fuse a multiply into the add or
+ * subtract that uses it (the S3's FPU has a fused multiply-add), and whether
+ * it does can depend on what else is in the block: with the selection's
+ * loops between k and its use, the host's compiler stopped fusing
+ * (n - 1) * p into k - lo, which it did in the sorted version, and the top
+ * moved by one ulp. */
+__attribute__((noinline)) static float interpolate(const float *ranked, size_t n, float p)
 {
     const float k = (float)(n - 1) * p;
     const size_t lo = (size_t)k;
     const size_t hi = lo + 1 < n ? lo + 1 : lo;
-    return sorted[lo] + (sorted[hi] - sorted[lo]) * (k - (float)lo);
+    return ranked[lo] + (ranked[hi] - ranked[lo]) * (k - (float)lo);
+}
+
+/* The percentile without sorting: the two ranks interpolate() reads are
+ * selected into place. Reorders a. */
+static float percentile(float *a, size_t n, float p)
+{
+    const size_t lo = (size_t)((float)(n - 1) * p);
+    select_rank(a, n, lo);
+    if (lo + 1 < n) { /* the next rank up: the smallest of what select_rank() left after a[lo] */
+        size_t at = lo + 1;
+        for (size_t i = lo + 2; i < n; i++) {
+            at = a[i] < a[at] ? i : at;
+        }
+        const float v = a[at];
+        a[at]         = a[lo + 1];
+        a[lo + 1]     = v;
+    }
+    return interpolate(a, n, p);
 }
 
 /* Rounded to the nearest, without roundf(): a library call on every sample. */
@@ -110,7 +175,7 @@ static void measure(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_
 {
     const size_t frame  = (size_t)rate * CLEANUP_FRAME_MS / 1000;
     const size_t frames = cleanup_frames(n, rate);
-    float *energy = scratch, *sorted = scratch + frames;
+    float *energy = scratch, *level = scratch + frames;
     const float per_frame = 1.0f / (float)(frame ? frame : 1);
 
     biquad_t q = highpass(p->highpass_hz, rate);
@@ -146,16 +211,14 @@ static void measure(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_
     if (count == 0) {
         return;
     }
-    for (size_t f = 0; f < count; f++) {
-        sorted[f] = level_dbfs(energy[first + f]);
-    }
-    qsort(sorted, count, sizeof(float), by_value);
-    const float top = percentile(sorted, count, 0.95f);
+    /* Every frame's level, once. Selecting the top reorders the middle
+     * frames only among themselves, so the array still holds every frame's
+     * level when the floor is selected from all of them. */
     for (size_t f = 0; f < frames; f++) {
-        sorted[f] = level_dbfs(energy[f]);
+        level[f] = level_dbfs(energy[f]);
     }
-    qsort(sorted, frames, sizeof(float), by_value);
-    const float noise = percentile(sorted, frames, 0.10f);
+    const float top   = percentile(level + first, count, 0.95f);
+    const float noise = percentile(level, frames, 0.10f);
     r->noise_dbfs     = noise;
     if (top - noise < 10.0f || top < -72.0f) {
         return; /* nothing stands out from the floor: not speech */
@@ -234,30 +297,69 @@ bool cleanup_run(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_t *
             pcm[i] = to_pcm((float)pcm[i] * gain);
         }
     }
-    for (size_t i = 0; needs_limiter && i < n; i++) {
-        for (; next < n && next <= i + lookahead; next++) {
-            const uint16_t m = (uint16_t)(pcm[next] < 0 ? -(int32_t)pcm[next] : pcm[next]);
-            magnitude[next % RING] = m;
-            while (tail != head && magnitude[queue[(tail - 1) % RING] % RING] <= m) {
-                tail--;
+    /* When one does, the queue is needed only where a sample's window holds
+     * a sample over the limit, which a scan ahead finds. Anywhere else a
+     * sample wants no reduction, and all the queue's step does is let the
+     * reduction go: so does the first loop below, without the queue. Once
+     * the reduction has settled where its release leaves it unchanged (1, or
+     * the float just below 1, which the release rounds back to for ever) and
+     * that counts as no limiting (0.999 and up), the second only multiplies.
+     * The output and the report are the queue's alone, bit for bit
+     * (test/host/test_cleanup_equiv.c). */
+    size_t over = 0; /* the scan: nothing over the limit in [i, over); pcm[over] is, or is not read yet, or over is n */
+    for (size_t i = 0; needs_limiter && i < n;) {
+        over                 = over > i ? over : i;
+        const size_t horizon = n - i > lookahead + SCAN ? i + lookahead + SCAN : n;
+        while (over < horizon && (pcm[over] < 0 ? -(int32_t)pcm[over] : pcm[over]) <= limit) {
+            over++;
+        }
+        const size_t clear = over == n ? n : over > lookahead ? over - lookahead : 0; /* windows before it are clear */
+        if (i < clear) {
+            for (; i < clear; i++) {
+                const float released = 1.0f - (1.0f - current) * release;
+                if (released == current && current >= 0.999f) {
+                    break;
+                }
+                current = released;
+                if (current < 0.999f) {
+                    limited++;
+                    lowest = current < lowest ? current : lowest;
+                }
+                pcm[i] = to_pcm((float)pcm[i] * gain * current);
             }
-            queue[tail++ % RING] = (uint32_t)next;
+            for (; i < clear; i++) {
+                pcm[i] = to_pcm((float)pcm[i] * gain * current);
+            }
+            head = tail = 0; /* the queue starts again from i */
+            next        = i;
+            continue;
         }
-        while (queue[head % RING] < i) {
-            head++;
-        }
+        /* pcm[over] is over the limit, and the window of every sample from i to over holds it: the queue's step. */
+        for (; i <= over; i++) {
+            for (; next < n && next <= i + lookahead; next++) {
+                const uint16_t m = (uint16_t)(pcm[next] < 0 ? -(int32_t)pcm[next] : pcm[next]);
+                magnitude[next % RING] = m;
+                while (tail != head && magnitude[queue[(tail - 1) % RING] % RING] <= m) {
+                    tail--;
+                }
+                queue[tail++ % RING] = (uint32_t)next;
+            }
+            while (queue[head % RING] < i) {
+                head++;
+            }
 
-        const int32_t peak = magnitude[queue[head % RING] % RING];
-        const float want   = peak > limit ? (float)(limit_q16 / (uint32_t)peak) * (1.0f / 65536.0f) : 1.0f;
-        current            = want < current ? want : 1.0f - (1.0f - current) * release;
-        if (current > want) {
-            current = want;
+            const int32_t peak = magnitude[queue[head % RING] % RING];
+            const float want   = peak > limit ? (float)(limit_q16 / (uint32_t)peak) * (1.0f / 65536.0f) : 1.0f;
+            current            = want < current ? want : 1.0f - (1.0f - current) * release;
+            if (current > want) {
+                current = want;
+            }
+            if (current < 0.999f) {
+                limited++;
+                lowest = current < lowest ? current : lowest;
+            }
+            pcm[i] = to_pcm((float)pcm[i] * gain * current);
         }
-        if (current < 0.999f) {
-            limited++;
-            lowest = current < lowest ? current : lowest;
-        }
-        pcm[i] = to_pcm((float)pcm[i] * gain * current);
     }
     r->limited = limited;
 

@@ -16,7 +16,7 @@
 #define SU_PASS_Y 376.0f
 #define SU_URL_Y 412.0f
 
-static HaloItem su_head, su_hint, su_bg, su_ssid, su_pass, su_url;
+static Item su_head, su_hint, su_bg, su_ssid, su_pass, su_url;
 static Button su_back;
 static char su_ssid_s[40], su_pass_s[40], su_url_s[40];
 static uint32_t su_gen;

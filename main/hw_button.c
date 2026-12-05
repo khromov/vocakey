@@ -9,6 +9,8 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "net_wifi.h"
+#include "psram_task.h"
 #include "ui.h"
 
 static const char *TAG = "button";
@@ -57,22 +59,31 @@ static bool can_act(void)
  *
  * Only a tap is ours. A press of a second or more is a long press, the start
  * of holding PWR down to power the board off: ui_pwr_event() itself shows the
- * countdown for that, and nothing is undone when it is let go. */
+ * countdown for that, and nothing is undone when it is let go. Half a second
+ * before the chip switches the board off, the board leaves the Wi-Fi network,
+ * and rejoins it if it is still on when the hold ends (ui.h). */
 static void pwr_poll(void)
 {
     const uint8_t ev = ui_pwr_event();
+    if (ev & UI_PWR_LEAVE) {
+        net_wifi_leave();
+    }
+    if (ev & UI_PWR_STAY) {
+        net_wifi_stay();
+    }
     if (!(ev & UI_PWR_CLICK)) {
         return;
     }
-    ui_note_hw_button();
+    ui_full_speed(); /* first: see ui.h */
     if (!app_sm_can_undo()) {
         ESP_LOGI(TAG, "PWR Undo: nothing typed to undo");
         beeper_play(BEEP_ERROR);
-        return;
+    } else {
+        ESP_LOGI(TAG, "PWR Undo");
+        beeper_play(BEEP_PRESS);
+        app_sm_post(EV_UNDO);
     }
-    ESP_LOGI(TAG, "PWR Undo");
-    beeper_play(BEEP_PRESS);
-    app_sm_post(EV_UNDO);
+    ui_note_hw_button(); /* last: see ui.h */
 }
 
 /* Same order as the touch handlers: the tone is bound to the button, not to
@@ -131,12 +142,15 @@ static void button_task(void *arg)
         pressed = level_pressed;
 
         if (pressed) {
-            ui_note_hw_button();
+            ui_full_speed(); /* first, before the tone: see ui.h */
             may_send = can_act();
             held     = false;
             down_us  = esp_timer_get_time();
             talking  = true;
             talk_start(may_send);
+            /* Last: on a dimmed screen this runs the frame task ahead of
+             * this one, and the tone and the recording come first (ui.h). */
+            ui_note_hw_button();
         } else if (talking) {
             talking = false;
             if (may_send && esp_timer_get_time() - down_us < TAP_MS * 1000) {
@@ -164,9 +178,10 @@ esp_err_t hw_button_start(void)
 
     /* Core 1 with the state machine and audio. It only polls, but a PWR tap
      * logs and plays a tone from here, and 2560 bytes left that path about
-     * 500 to spare. */
+     * 500 to spare. Its stack is in PSRAM (psram_task.h): never start a flash
+     * operation (NVS...) from this task. */
     ESP_RETURN_ON_FALSE(
-        xTaskCreatePinnedToCore(button_task, "button", 3584, NULL, 4, NULL, 1) == pdPASS,
+        task_create_psram_stack(button_task, "button", 3584, NULL, 4, NULL, 1) == pdPASS,
         ESP_FAIL, TAG, "task");
     ESP_LOGI(TAG, "BOOT: hold to talk, tap to Send what was typed; PWR: Undo");
     return ESP_OK;

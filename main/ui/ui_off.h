@@ -23,6 +23,12 @@
 // reported are not the ones it keeps). Give the screen back
 #define OFF_GIVE_UP_MS 1500
 
+// How long before the chip switches the board off it leaves the Wi-Fi network (UI_PWR_LEAVE, net_wifi_leave()), so
+// that the access point does not hold on to an association nobody answers for, and refuse the next power-on's
+// (net_wifi.c, at s_last_reason). Enough for the deauthentication to go out from a busy radio and for this estimate's error
+// (OFF_HEARD_MS give or take 65 ms); a finger let go later than this rejoins (UI_PWR_STAY)
+#define OFF_LEAVE_MS 500
+
 #define OFF_RING_Y 216.0f
 #define OFF_RING_R 84.0f
 #define OFF_RING_W 14.0f
@@ -31,14 +37,32 @@ static volatile uint32_t off_hold;  // halo_ms() | 1 when PWR's long press was h
 static HaloSpring off_show;         // 0 — not there, 1 — up
 static float off_frac;              // the ring as drawn, 0..1
 static bool off_up;                 // the layer is what this frame shows
-static HaloItem off_title, off_ring, off_icon, off_note;
+static Item off_title, off_ring, off_icon, off_note;
 static float off_mid;               // the power symbol's middle (halo_text_mid)
+static uint32_t off_left;           // the hold (off_hold) that left the network; 0 — none (button task only)
 
 // What the button task heard from Halo since it last asked (any task)
 static void off_event(uint8_t ev) {
   // An edge in the same reading as the long press came after it: the press was that long, and is over
   if (ev & HALO_PWR_LONG) off_hold = ev & HALO_PWR_EDGE ? 0 : halo_ms() | 1;
   else if (ev & (HALO_PWR_EDGE | HALO_PWR_CLICK)) off_hold = 0;
+}
+
+// The button task, right after off_event: UI_PWR_LEAVE once a hold is OFF_LEAVE_MS from the power-off, UI_PWR_STAY
+// once that hold is over and the board is still here
+static uint8_t off_network() {
+  const uint32_t hold = off_hold;
+  if (!hold) {
+    if (!off_left) return 0;
+    off_left = 0;
+    return UI_PWR_STAY;
+  }
+  if (hold == off_left) return 0;
+  uint16_t long_ms, total_ms;
+  pmic_pwr_times(&long_ms, &total_ms);
+  if (long_ms + OFF_HEARD_MS + (int32_t)(halo_ms() - hold) + OFF_LEAVE_MS < total_ms) return 0;
+  off_left = hold;
+  return UI_PWR_LEAVE;
 }
 
 // Every frame, before the brightness

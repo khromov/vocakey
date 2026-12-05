@@ -33,13 +33,18 @@ menu "VocaKey"
             together. Never types Enter: that would submit forms.
 
     config VOCAKEY_KEY_INTERVAL_MS
-        int "Milliseconds between keystrokes"
-        default 6
+        int "Least milliseconds between two USB keyboard reports"
+        default 4
         range 2 50
         help
-            A USB boot keyboard is polled every few milliseconds. Sending
-            faster than the host polls loses keys. Raise this if characters go
-            missing on a particular machine.
+            A keystroke is two USB reports, a press and a release. Each one
+            waits for the computer to take the one before (it asks for one
+            every 4 ms on most computers), so no pace loses or overwrites a
+            report. This is a floor on top of that, counted from the report
+            before: 4 lets one go out on every 4 ms poll, 8 ms per character.
+            6 was the earlier pace, 12 ms per character. Raise it if a
+            particular computer, KVM switch or remote-desktop client drops or
+            doubles characters. Bluetooth keeps its own pace.
 
     config VOCAKEY_BEEP
         bool "Confirmation tones through the speaker"

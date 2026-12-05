@@ -169,7 +169,7 @@ static void option_draw(const Option &o) {
 // ---------- Wi-Fi ----------
 #define BTN_W 288.0f
 #define BTN_H 60.0f
-static HaloItem wf_head, wf_ssid, wf_url, wf_note, wf_pin;
+static Item wf_head, wf_ssid, wf_url, wf_note, wf_pin;
 static Button wf_new, wf_hot;
 static char wf_ssid_s[48], wf_url_s[32];
 static uint32_t wf_pin_at;  // when the PIN was last asked for
@@ -211,7 +211,7 @@ static const HaloScreen WIFI_SCREEN = {wifi_enter, wifi_update, wifi_layout, wif
 // ---------- Bluetooth ----------
 // The switch decides where typing goes: on, with a computer paired, always over Bluetooth, whether or not a USB cable
 // is in; off (or on with nothing paired yet), over USB. Under it, the link and what can be done about it
-static HaloItem bt_head, bt_state, bt_note[2];
+static Item bt_head, bt_state, bt_note[2];
 static Option bt_switch;
 static Button bt_pair, bt_forget;
 static float bt_confirm;  // seconds left in which a second tap on Forget does it
@@ -301,7 +301,7 @@ static const HaloScreen BT_SCREEN = {bt_enter, bt_update, bt_layout, bt_draw, fa
 #define BRIGHT_STEPS 8
 // Panel brightness for each step: roughly even steps for the eye. The lowest must stay visible
 static const uint8_t BRIGHT[BRIGHT_STEPS + 1] = {24, 34, 48, 66, 90, 118, 150, 180, 255};
-static HaloItem dp_head, dp_label;
+static Item dp_head, dp_label;
 static Slider dp_slider;
 static Option dp_opt[3];  // Always On, Dim after, Rotation
 static float dp_dt;
@@ -338,7 +338,7 @@ static const HaloScreen DISPLAY_SCREEN = {display_enter, display_update, display
 
 // ---------- Sound ----------
 #define VOL_STEPS 8
-static HaloItem so_head, so_label, so_value, so_note;
+static Item so_head, so_label, so_value, so_note;
 static Slider so_slider;
 static char so_value_s[8];
 
@@ -376,7 +376,7 @@ static void sound_draw() {
 static const HaloScreen SOUND_SCREEN = {sound_enter, sound_update, sound_layout, sound_draw, false, 0};
 
 // ---------- About ----------
-static HaloItem ab_head, ab_label[3], ab_value[4];
+static Item ab_head, ab_label[3], ab_value[4];
 static char ab_fw[48], ab_batt[32], ab_net[48], ab_url[32];
 
 static void battery_text(char *out, size_t cap) {

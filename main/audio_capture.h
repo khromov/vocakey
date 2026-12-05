@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "perf_bench.h"
 
 #define AUDIO_SAMPLE_RATE 16000
 #define AUDIO_BITS        16
@@ -60,9 +61,11 @@ void audio_record_end(void);   /* stop appending, backfill the WAV header */
 void audio_record_cut(int64_t at_us);
 
 /* Levels the finished clip for the transcriber (CONFIG_VOCAKEY_AUDIO_LEVEL,
- * core/cleanup.h), in place. Only for a clip that is about to be uploaded:
- * it costs about 5 ms per second of audio, which a clip that is dropped (a
- * tap, Wi-Fi lost mid-dictation) should not pay. After audio_record_end(). */
+ * core/cleanup.h), in place: the samples only, never the length or the WAV
+ * header. Only for a clip that is about to be uploaded: it costs about 5 ms
+ * per second of audio, which a clip that is dropped (a tap, Wi-Fi lost
+ * mid-dictation) should not pay. After audio_record_end(); app_sm.c runs it
+ * while the upload connects (stt_body_ready()). */
 void audio_clip_level(void);
 
 /* True once a completed clip is long enough and loud enough to be worth
@@ -83,3 +86,11 @@ size_t audio_clip_pcm_bytes(void);
 const uint8_t *audio_clip_wav(size_t *total_len);
 
 void audio_clip_discard(void);
+
+#if PERF_HARNESS
+/* For `stt bench` (perf_bench.c), bring-up builds only: makes the clip `n`
+ * samples that fill() writes, as audio_record_end() would leave a recording
+ * of them, so that the upload path levels and sends them like a dictation.
+ * Refused (false) while a recording runs, or past AUDIO_MAX_SECONDS. */
+bool audio_clip_load(void (*fill)(int16_t *pcm, size_t n), size_t n);
+#endif

@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""CI's firmware size report: the shipping image and its static RAM against the ceilings in tools/size_budget.json.
+
+  python tools/size_report.py BUILD_DIR [--budget FILE] [--size-json FILE] [--summary FILE] [--comment FILE] [--sha S]
+
+Report-only. A figure over its ceiling is reported (OK / over budget, with the delta), never an error: the exit status
+is 0 either way. It is 1 only when the report itself could not be made, and then --summary and --comment carry a
+notice saying so instead of the table, so a stale table is never left standing.
+
+The figures come from BUILD_DIR: the image's size (the app .bin), the memory types of `esp_idf_size --format json2`
+on the link map (DIRAM .text/.data/.bss, IRAM, External RAM .bss), and `_heap_start` read from the ELF's symbol table
+(where the internal heap begins: everything static in internal RAM sits below it). esp_idf_size ships with ESP-IDF:
+CI runs this with IDF's Python, after export.sh. On the host, hand it that tool's JSON instead:
+
+  tools/idf.sh size --format json2 --output-file build/size.json
+  python3 tools/size_report.py build --size-json build/size.json
+
+The table goes to stdout as Markdown. --summary appends it to a file ($GITHUB_STEP_SUMMARY); --comment writes the
+pull request comment's body, which starts with the marker CI finds the comment by, so each push edits that one comment.
+"""
+import argparse
+import json
+import struct
+import subprocess
+import sys
+import traceback
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MARKER = "<!-- vocakey-size-report -->"
+
+# key, label (the ceilings file uses the keys)
+FIGURES = [
+    ("image", "Image (app .bin)"),
+    ("diram", "Internal RAM, static: DIRAM used"),
+    ("diram_text", "DIRAM .text (IRAM code)"),
+    ("diram_data", "DIRAM .data"),
+    ("diram_bss", "DIRAM .bss"),
+    ("heap_start", "`_heap_start`"),
+    ("iram", "IRAM .text + .vectors (SRAM0)"),
+    ("psram_bss", "PSRAM .bss"),
+]
+ADDRESSES = {"heap_start"}
+
+
+def elf_symbol(path, name):
+    """A symbol's value from a 32-bit little-endian ELF's .symtab, without the toolchain's nm."""
+    data = Path(path).read_bytes()
+    if data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
+        raise ValueError(f"{path}: not a 32-bit little-endian ELF")
+    shoff, = struct.unpack_from("<I", data, 0x20)
+    shentsize, shnum = struct.unpack_from("<HH", data, 0x2E)
+    sections = [struct.unpack_from("<10I", data, shoff + i * shentsize) for i in range(shnum)]
+    want = name.encode()
+    for sh in sections:
+        if sh[1] != 2:  # SHT_SYMTAB
+            continue
+        offset, size, link, entsize = sh[4], sh[5], sh[6], sh[9]
+        strtab = sections[link][4]
+        for p in range(offset, offset + size, entsize):
+            st_name, st_value = struct.unpack_from("<II", data, p)
+            start = strtab + st_name
+            if data[start:start + len(want) + 1] == want + b"\0":
+                return st_value
+    raise KeyError(f"{path}: no symbol {name}")
+
+
+def size_json(map_path):
+    out = subprocess.run([sys.executable, "-m", "esp_idf_size", "--format", "json2", str(map_path)],
+                         check=True, capture_output=True, text=True).stdout
+    return json.loads(out)
+
+
+def gather(build, size):
+    desc = json.loads((build / "project_description.json").read_text())
+    layout = {m["name"]: m for m in size["layout"]}
+
+    def part(mem, sec):
+        return layout[mem]["parts"].get(sec, {}).get("size", 0)
+
+    return {
+        "image": (build / desc["app_bin"]).stat().st_size,
+        "diram": layout["DIRAM"]["used"],
+        "diram_text": part("DIRAM", ".text"),
+        "diram_data": part("DIRAM", ".data"),
+        "diram_bss": part("DIRAM", ".bss"),
+        "heap_start": elf_symbol(build / desc["app_elf"], "_heap_start"),
+        "iram": layout["IRAM"]["used"],
+        "psram_bss": part("External RAM", ".bss"),
+    }, layout["DIRAM"]["total"]
+
+
+def ceiling(v):
+    return int(v, 0) if isinstance(v, str) else int(v)
+
+
+def fmt(key, v):
+    return f"`{v:#010x}`" if key in ADDRESSES else f"{v:,}"
+
+
+def report(figures, ceilings, sha, diram_total):
+    rows, over = [], []
+    for key, label in FIGURES:
+        now, top = figures[key], ceilings.get(key)
+        if top is None:
+            rows.append(f"| {label} | {fmt(key, now)} | - | - | no ceiling |")
+            continue
+        top = ceiling(top)
+        delta = now - top
+        status = "OK" if delta <= 0 else "**over budget**"
+        if delta > 0:
+            over.append(label)
+        rows.append(f"| {label} | {fmt(key, now)} | {fmt(key, top)} | {f'{delta:+,}' if delta else '0'} | {status} |")
+    head = ("all within budget" if not over else
+            f"{len(over)} over budget ({', '.join(over)})")
+    lines = [
+        f"### Firmware size: {head}",
+        "",
+        f"Shipping build{f' of {sha}' if sha else ''}, in bytes. Report-only: size never fails CI. "
+        f"The last column is the figure minus its ceiling (negative: room left).",
+        "",
+        "| Figure | Now | Ceiling | vs ceiling | |",
+        "|---|--:|--:|--:|---|",
+        *rows,
+        "",
+        f"DIRAM used {figures['diram']:,} of {diram_total:,}; the internal heap begins at `_heap_start`. IRAM is the "
+        "16 KB of SRAM0 beside the instruction cache, always full: the rest of the IRAM code is DIRAM .text.",
+        "",
+        "Ceilings: `tools/size_budget.json`. To raise one on purpose, change it in the commit that needs the room and "
+        "say what the room buys.",
+    ]
+    return "\n".join(lines) + "\n", over
+
+
+def failure(sha, err):
+    return (f"### Firmware size: the report failed\n\n"
+            f"**The size report could not be produced{f' for {sha}' if sha else ''}**: `{err}`. "
+            "See the build job's \"Size report\" step. Report-only: this does not fail CI.\n")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("build", type=Path, help="the build directory")
+    ap.add_argument("--budget", type=Path, default=ROOT / "tools/size_budget.json")
+    ap.add_argument("--size-json", type=Path, help="esp_idf_size --format json2 output (default: run it on the map)")
+    ap.add_argument("--summary", type=Path, help="append the table to this file ($GITHUB_STEP_SUMMARY)")
+    ap.add_argument("--comment", type=Path, help="write the pull request comment's body here")
+    ap.add_argument("--sha", default="", help="the commit, for the heading")
+    a = ap.parse_args()
+
+    try:
+        if a.size_json:
+            size = json.loads(a.size_json.read_text())
+        else:
+            desc = json.loads((a.build / "project_description.json").read_text())
+            size = size_json(a.build / f"{desc['project_name']}.map")
+        figures, diram_total = gather(a.build, size)
+        ceilings = json.loads(a.budget.read_text())["ceilings"]
+        text, over = report(figures, ceilings, a.sha, diram_total)
+        status = 0
+    except Exception as e:  # report-only: say so loudly, but in the summary and the comment, not by failing CI
+        traceback.print_exc()
+        err = f"{type(e).__name__}: {e}"
+        if isinstance(e, subprocess.CalledProcessError):
+            err += f" {e.stderr.strip()[-300:]}"
+        text, over, status = failure(a.sha, err), [], 1
+        print(f"::warning title=Size report::the size report could not be produced: {err}")
+
+    print(text)
+    for label in over:
+        print(f"::warning title=Size over budget::{label} is over its ceiling in tools/size_budget.json")
+    if a.summary:
+        with a.summary.open("a") as f:
+            f.write(text + "\n")
+    if a.comment:
+        a.comment.write_text(f"{MARKER}\n{text}")
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -37,8 +37,23 @@ esp_err_t net_wifi_sta_connect(const app_config_t *cfg);
  * credentials. The disconnect this causes is deliberate and posts nothing. */
 void net_wifi_sta_stop(void);
 
+/* PWR held to switch the board off, half a second before the power chip does:
+ * leave the network cleanly, so that the access point does not refuse the
+ * next power-on's association (net_wifi.c). The state machine sees the network
+ * go (EV_WIFI_DOWN), and nothing rejoins meanwhile. If the board is still on
+ * when the hold ends, net_wifi_stay() rejoins, as the state machine's retry.
+ * Both: the button task. */
+void net_wifi_leave(void);
+void net_wifi_stay(void);
+
 /* The network we are on and our address on it, for the Wi-Fi screen. False
  * while not associated with an address. */
 bool net_wifi_sta_info(char *ssid, size_t ssid_cap, char *ip, size_t ip_cap);
 
 uint32_t net_wifi_retries(void);
+
+/* The last attempt ended with the access point refusing the association
+ * (ASSOC_FAIL), and the retry that skips the driver's penalty for it has not
+ * been spent since the last address: a retry now is quick, and wanted at once
+ * (net_wifi.c says why). */
+bool net_wifi_refused(void);

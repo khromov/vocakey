@@ -5,6 +5,7 @@
 #include "app_sm.h"
 #include "ble_kbd.h"
 #include "core/keymap.h"
+#include "core/pace.h"
 #include "core/typeplan.h"
 #include "core/textnorm.h"
 #include "esp_check.h"
@@ -12,6 +13,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "psram_task.h"
 #include "stt_client.h"
 
 static const char *TAG = "hid";
@@ -49,16 +51,18 @@ static bool s_held; /* the last report that went out had a key or modifier down 
  * makes the cable moved to another computer a new link. */
 static volatile uint32_t s_usb_mounts;
 
+/* USB: the least time between two reports, counted from the one before
+ * (usb_send()). */
 #define KEY_MS CONFIG_VOCAKEY_KEY_INTERVAL_MS
-/* Bluetooth delivers reports once per connection event (7.5-15 ms), so pacing
- * them any faster only queues them up in the stack. */
-#define BLE_KEY_MS 12
 
 /* What decides the host: the Bluetooth switch, and power on the USB cable. */
 static volatile bool s_bluetooth = true;
 static volatile bool s_usb_power = true;
 
-/* Written once during boot, before the typing task exists; read-only after. */
+/* Set at boot, before the typing task exists, and by the state machine when
+ * the settings change, which it applies only in a quiet state (sm_is_quiet()),
+ * when no dictation is being typed. (The bring-up `kbd type` bench types
+ * outside the state machine; don't save settings during it.) */
 static const keymap_layout_t *s_layout = &keymap_us;
 
 static void type_task(void *arg);
@@ -76,6 +80,8 @@ static void type_task(void *arg);
 /* ------------------------------------------------------------ descriptors */
 
 static const uint8_t s_hid_report_desc[] = {TUD_HID_REPORT_DESC_KEYBOARD(HID_REPORT_ID(HID_RID_KBD))};
+/* TinyUSB's keyboard declares its key array 0-255 (HID_USAGE_MAX_N/HID_LOGICAL_MAX_N(255, 2)). */
+_Static_assert(HID_KEYCODE_MAX == 255, "TUD_HID_REPORT_DESC_KEYBOARD's key range is not HID_KEYCODE_MAX");
 
 /* A host configuring us (SET_CONFIGURATION) is a new link, even if
  * tud_mounted() never looked false to anyone polling in between: a cable
@@ -103,8 +109,12 @@ enum { ITF_NUM_CDC = 0, ITF_NUM_CDC_DATA, ITF_NUM_HID, ITF_NUM_TOTAL };
 static const uint8_t s_cfg_desc[] = {
     TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, CFG_TOTAL_LEN, 0, 100),
     TUD_CDC_DESCRIPTOR(ITF_NUM_CDC, 4, EPNUM_CDC_NOTIF, 8, EPNUM_CDC_OUT, EPNUM_CDC_IN, 64),
-    /* bInterval 5 ms: two reports per keystroke, so this bounds typing speed.
-     * Lower than the host polls and keys are dropped. */
+    /* bInterval 5: the host asks for a report at least once every 5 ms. Computers
+     * round that down to a power of two, so most ask every 4 ms. The host
+     * takes one report per poll and a keystroke is two (press, release), so
+     * this is what bounds typing speed: 8 ms per character at 4 ms. No pace
+     * can drop a key: usb_send() hands a report over only once the host has
+     * taken the one before. */
     TUD_HID_DESCRIPTOR(ITF_NUM_HID, 5, false, sizeof(s_hid_report_desc), EPNUM_HID, 16, 5),
 };
 
@@ -164,7 +174,10 @@ static bool usb_up(void) { return tud_mounted() && s_usb_power; }
 
 /* The typing task is the ONLY caller of tud_hid_*. Two tasks racing into the
  * HID endpoint is a documented crash (espressif/esp-idf#9691); one writer,
- * guarded by tud_hid_ready(), removes the race by construction. */
+ * guarded by tud_hid_ready(), removes the race by construction. Polled once
+ * per tick: the endpoint the host has emptied is seen at most 1 ms late, and
+ * the next report still makes the host's next poll, so waking from
+ * tud_hid_report_complete_cb() instead would gain nothing. */
 static bool usb_wait_ready(void)
 {
     for (int i = 0; i < READY_TIMEOUT_MS; i++) {
@@ -180,13 +193,37 @@ static bool usb_wait_ready(void)
     return false;
 }
 
+/* When the last report went out. Only the typing task touches it, and it
+ * carries over from one operation to the next: a Send right after the typing
+ * keeps the same distance. */
+static pace_t s_usb_pace;
+_Static_assert(sizeof(TickType_t) == sizeof(uint32_t), "pace_t counts 32-bit ticks");
+
+/* One report, as soon as the host and KEY_MS both allow. The host takes one
+ * report per poll, and waiting for it to take the one before sends one per
+ * poll, never more. KEY_MS is a floor on top of that, counted from the report
+ * before rather than slept after it, so it overlaps the wait for the poll
+ * instead of adding to it: it only sets the pace on a host that polls more
+ * often than every KEY_MS. It is counted in 1 ms ticks: a report goes out on
+ * the KEY_MS-th tick after the one the report before went out in, KEY_MS - 1
+ * to KEY_MS ms after it, so at 4 it is ready before a 4 ms host's next poll
+ * (test/host/test_pace.c models this). */
 static bool usb_send(uint8_t mod, uint8_t key)
 {
+    const uint32_t wait = pace_wait(&s_usb_pace, xTaskGetTickCount(), pdMS_TO_TICKS(KEY_MS));
+    if (wait > 0) {
+        vTaskDelay(wait);
+    }
     if (!usb_wait_ready()) {
         return false;
     }
     uint8_t kc[6] = {key, 0, 0, 0, 0, 0};
-    tud_hid_keyboard_report(HID_RID_KBD, mod, kc);
+    /* False if the endpoint was lost after the ready check (a suspend, an
+     * unplug): then the report never left, and must not count as sent. */
+    if (!tud_hid_keyboard_report(HID_RID_KBD, mod, kc)) {
+        return false;
+    }
+    pace_sent(&s_usb_pace, xTaskGetTickCount());
     return true;
 }
 
@@ -216,9 +253,10 @@ esp_err_t hid_kbd_start(void)
      * USB-Serial-JTAG port that just disappeared. Reattach your monitor. */
     ESP_RETURN_ON_ERROR(tinyusb_console_init(TINYUSB_CDC_ACM_0), TAG, "cdc console");
 
-    /* Core 0, alongside the TinyUSB task itself. */
+    /* Core 0, alongside the TinyUSB task itself. Its stack is in PSRAM
+     * (psram_task.h): never start a flash operation (NVS...) from this task. */
     ESP_RETURN_ON_FALSE(
-        xTaskCreatePinnedToCore(type_task, "hid_type", 4096, NULL, 5, &s_task, 0) == pdPASS,
+        task_create_psram_stack(type_task, "hid_type", 4096, NULL, 5, &s_task, 0) == pdPASS,
         ESP_FAIL, TAG, "task");
 
     ESP_LOGI(TAG, "USB composite up: HID keyboard + CDC console");
@@ -235,7 +273,8 @@ static bool usb_send(uint8_t mod, uint8_t key) { (void)mod; (void)key; return fa
 esp_err_t hid_kbd_start(void)
 {
     ESP_LOGW(TAG, "USB HID disabled (CONFIG_VOCAKEY_ENABLE_HID=n); typing over Bluetooth only");
-    return xTaskCreatePinnedToCore(type_task, "hid_type", 4096, NULL, 5, &s_task, 0) == pdPASS
+    /* Stack in PSRAM, as in the USB build: no flash operation from this task. */
+    return task_create_psram_stack(type_task, "hid_type", 4096, NULL, 5, &s_task, 0) == pdPASS
                ? ESP_OK
                : ESP_FAIL;
 }
@@ -288,20 +327,46 @@ static const char *host_name(hid_host_t h)
     return h == HID_HOST_USB ? "USB" : h == HID_HOST_BLE ? "Bluetooth" : "no host";
 }
 
-/* One keyboard report to the operation's host, then the inter-key gap. A BLE
- * report rides a connection event, so it gets a longer gap than USB. */
+/* When the last Bluetooth report went out (only the typing task touches it),
+ * as s_usb_pace is for USB. */
+static pace_t s_ble_pace;
+
+/* One report over Bluetooth, as soon as the connection interval allows. A
+ * report goes out at the host's next connection event, and macOS takes two
+ * in an event, never more (measured: twelve handed over at once went out 1,
+ * 2, 2, 2, 2, 2, 1 per event, at 15 ms and at 45 ms), so the floor is half the
+ * interval the host chose (pace_ble_gap_ms()): one keystroke, a press and its
+ * release, per event; 8 ms at macOS's 15 ms. Never more than the 12 ms it was
+ * before it followed the interval, which is also the floor while the interval
+ * is not known. Whatever the link does not carry in time (it skips the odd
+ * event, and a longer interval is capped at 12 ms) waits in the stack, and
+ * ble_kbd_send_report() holds the next report back while too much does.
+ * Counted in ticks from the report before, like usb_send()'s. */
+static bool ble_send(uint8_t mod, uint8_t key)
+{
+    const uint32_t gap  = pdMS_TO_TICKS(pace_ble_gap_ms(ble_kbd_conn_interval()));
+    const uint32_t wait = pace_wait(&s_ble_pace, xTaskGetTickCount(), gap);
+    if (wait > 0) {
+        vTaskDelay(wait);
+    }
+    if (!ble_kbd_send_report(mod, key)) {
+        return false;
+    }
+    pace_sent(&s_ble_pace, xTaskGetTickCount());
+    return true;
+}
+
+/* One keyboard report to the operation's host, each link paced its own way. */
 static bool send_frame(const hid_step_t *f)
 {
     bool ok;
-    int gap_ms = KEY_MS;
     switch (s_host) {
     case HID_HOST_USB: ok = usb_send(f->mod, f->key); break;
-    case HID_HOST_BLE: ok = ble_kbd_send_report(f->mod, f->key); gap_ms = BLE_KEY_MS; break;
+    case HID_HOST_BLE: ok = ble_send(f->mod, f->key); break;
     default:           ok = false; break;
     }
     if (ok) {
         s_held = f->mod != 0 || f->key != 0;
-        vTaskDelay(pdMS_TO_TICKS(gap_ms));
     }
     return ok;
 }
@@ -394,6 +459,24 @@ static void send_chord(uint8_t mod, uint8_t key)
     app_sm_post(EV_TYPE_DONE);
 }
 
+/* Cut short between a press and its release, a key stays down on the host,
+ * which repeats it until the next report: a held Backspace goes on deleting.
+ * So the release is tried again while the host is there, RELEASE_TRIES times
+ * (each try waits up to half a second for the link: usb_wait_ready(),
+ * ble_kbd_send_report()), long enough for a Bluetooth link that carries
+ * nothing to be dropped (macOS: after 2 s), which lets go of the key on the
+ * host's side. If it still has not gone out, s_held stays, and the next
+ * operation sends it before anything else. */
+#define RELEASE_TRIES 8
+
+static void release_keys(void)
+{
+    const hid_step_t up = {.mod = 0, .key = 0};
+    for (int i = 0; s_held && i < RELEASE_TRIES && host_up(s_host); i++) {
+        (void)send_frame(&up);
+    }
+}
+
 /* Undo: one Backspace per character the dictation being undone put on screen. */
 static void undo_backspaces(void)
 {
@@ -443,6 +526,11 @@ static void type_task(void *arg)
             continue;
         }
 
+        if (s_held) {
+            ESP_LOGW(TAG, "a key is still down from the last operation; releasing it first");
+            release_keys();
+        }
+
         /* Send and Undo act on what was dictated into one machine. If the
          * last dictation went to a different one, Enter or a run of
          * backspaces here would land somewhere the user never dictated into.
@@ -462,13 +550,12 @@ static void type_task(void *arg)
         default:      type_out(s_text); break;
         }
 
-        /* Cut short between a press and its release, a key stays down on the
-         * host, which repeats it: a held Backspace goes on deleting until the
-         * next report, whenever that is. One try to let go. */
         if (s_held) {
-            const hid_step_t up = {.mod = 0, .key = 0};
             ESP_LOGW(TAG, "operation ended with a key down; releasing it");
-            (void)send_frame(&up);
+            release_keys();
+            if (s_held) {
+                ESP_LOGE(TAG, "the key could not be released; the next operation releases it first");
+            }
         }
     }
 }

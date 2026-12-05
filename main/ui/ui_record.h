@@ -252,7 +252,7 @@ static struct {
   float cx, cy, r_in, r_out, b_in, b_out;
   uint32_t c_btn;
 } BK;
-static HaloItem rc_side[2], rc_side_ic[2], rc_big_ic, rc_set_bg, rc_set_ic, rc_st[4];
+static Item rc_side[2], rc_side_ic[2], rc_big_ic, rc_set_bg, rc_set_ic, rc_st[4];
 struct RcDmg {
   uint32_t h;
   float r[4];
