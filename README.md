@@ -325,6 +325,8 @@ tools/flash.sh
 > asking** (Settings → Updates, or the settings page; see
 > [docs/security.md](docs/security.md) first). Firmware too old to ask, or a
 > board that does not start: **hold BOOT, tap PWR, release BOOT**, then flash.
+> Tapped Restart and nothing flashed it? It waits in its bootloader: hold PWR
+> until it switches off, then switch it on.
 
 ### Bring-up build
 

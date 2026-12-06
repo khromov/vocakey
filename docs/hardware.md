@@ -344,7 +344,12 @@ keyboard off the bus, gives the USB PHY back to USB-Serial-JTAG (TinyUSB had
 switched it to USB-OTG with `sw_usb_phy_sel` and `sw_hw_usb_phy_sel` in
 `RTC_CNTL_USB_CONF_REG`, which a restart leaves as they are), sets
 `RTC_CNTL_FORCE_DOWNLOAD_BOOT` in `RTC_CNTL_OPTION1_REG` and restarts. The ROM
-bootloader then comes up as `303a:1001`, as if BOOT had been held.
+bootloader then comes up as `303a:1001`, as if BOOT had been held. It waits
+there until something flashes it (`flash.sh` ends with a watchdog reset,
+which starts the new firmware) or the power goes: if you tap Restart and no
+flash follows, hold PWR until the board switches off, and switch it on again.
+The power chip does that whatever the chip is running, and a power cycle
+clears `RTC_CNTL_FORCE_DOWNLOAD_BOOT`.
 
 The computer can only ask, on purpose: a computer allowed to restart its
 keyboard into the bootloader could flash it with firmware that types whatever

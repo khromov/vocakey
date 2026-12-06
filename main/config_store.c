@@ -237,12 +237,17 @@ esp_err_t config_save(const app_config_t *cfg)
     return err;
 }
 
-esp_err_t config_update(config_edit_fn edit, void *arg)
+esp_err_t config_update(config_edit_fn edit, void *arg, uint32_t erase_count)
 {
     /* File scope, not the caller's stack: ~700 bytes, and it holds both
      * secrets while it is in use. The lock is what makes one copy enough. */
     static app_config_t cfg;
     lock();
+    if (erase_count != s_erase_count) {
+        unlock();
+        ESP_LOGW(TAG, "setting not stored: the store was erased since it was set");
+        return ESP_ERR_INVALID_STATE;
+    }
     esp_err_t err = load_locked(&cfg);
     if (err == ESP_OK) {
         edit(&cfg, arg);

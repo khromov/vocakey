@@ -26,12 +26,23 @@ command -v esptool.py >/dev/null 2>&1 || python3 -m esptool version >/dev/null 2
   exit 1
 }
 ESPTOOL=$(command -v esptool.py >/dev/null 2>&1 && echo "esptool.py" || echo "python3 -m esptool")
-# The Python that has esptool has pyserial too: esptool.py's own (a pipx or uv install), or python3.
-PY=python3
-if command -v esptool.py >/dev/null 2>&1; then
-  shebang=$(head -1 "$(command -v esptool.py)")
-  case "${shebang}" in '#!'*python*) PY=${shebang#\#!} ;; esac
+# tools/update_mode.py needs pyserial, which esptool has: so the Python esptool.py runs with (a pipx or uv install:
+# its first line, or for a long path pip's /bin/sh wrapper, whose second line names it), else python3. The first of
+# those that has it.
+candidates=()
+if esptool_path=$(command -v esptool.py 2>/dev/null); then
+  shebang=$(head -1 "${esptool_path}" | tr -d '\r')
+  case "${shebang}" in
+    '#!/usr/bin/env '*) candidates+=("${shebang#\#!/usr/bin/env }") ;;
+    '#!/bin/sh'*) candidates+=("$(sed -n "2s/^'''exec' \"\([^\"]*\)\".*/\1/p" "${esptool_path}")") ;;
+    '#!'*) candidates+=("${shebang#\#!}") ;;
+  esac
 fi
+candidates+=(python3)
+PY=
+for c in "${candidates[@]}"; do
+  if [ -n "${c}" ] && "${c}" -c 'import serial' >/dev/null 2>&1; then PY=${c}; break; fi
+done
 
 for f in bootloader/bootloader.bin partition_table/partition-table.bin ota_data_initial.bin vocakey.bin; do
   [ -f "${BUILD}/${f}" ] || { echo "error: ${BUILD}/${f} missing. Run tools/idf.sh build first." >&2; exit 1; }
@@ -39,7 +50,12 @@ done
 
 PORT="${1:-}"
 if [ -z "${PORT}" ]; then
-  PORT=$(${PY} "${REPO_ROOT}/tools/update_mode.py") || exit 1
+  [ -n "${PY}" ] || {
+    echo "error: no Python with pyserial to find the board (python3 -m pip install --user pyserial), or name the" >&2
+    echo "       port: tools/flash.sh /dev/cu.usbmodem..." >&2
+    exit 1
+  }
+  PORT=$("${PY}" "${REPO_ROOT}/tools/update_mode.py") || exit 1
 fi
 echo "flashing via ${PORT}"
 

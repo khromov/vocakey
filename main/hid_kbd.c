@@ -90,6 +90,9 @@ static const uint8_t s_hid_report_desc[] = {TUD_HID_REPORT_DESC_KEYBOARD(HID_REP
 /* TinyUSB's keyboard declares its key array 0-255 (HID_USAGE_MAX_N/HID_LOGICAL_MAX_N(255, 2)). */
 _Static_assert(HID_KEYCODE_MAX == 255, "TUD_HID_REPORT_DESC_KEYBOARD's key range is not HID_KEYCODE_MAX");
 
+/* How far the console's current line has matched the request (console_rx). */
+static updreq_t s_updreq;
+
 /* A host configuring us (SET_CONFIGURATION) is a new link, even if
  * tud_mounted() never looked false to anyone polling in between: a cable
  * moved quickly, or a KVM that re-enumerates the devices it switches. (One
@@ -101,6 +104,9 @@ static void usb_event(tinyusb_event_t *event, void *arg)
     (void)arg;
     if (event->id == TINYUSB_EVENT_ATTACHED || event->id == TINYUSB_EVENT_DETACHED) {
         s_usb_mounts++;
+        /* A line half written by one computer is not finished by the next
+         * one's line ending (console_rx, on this same task). */
+        updreq_init(&s_updreq);
     }
 }
 
@@ -110,8 +116,6 @@ static void usb_event(tinyusb_event_t *event, void *arg)
  * restart into the bootloader, which the screen then puts to the person at the
  * device (ui_ask_update). Everything else is read and dropped. On the TinyUSB
  * task. */
-static updreq_t s_updreq;
-
 static void console_rx(int itf, cdcacm_event_t *event)
 {
     (void)event;
@@ -122,7 +126,7 @@ static void console_rx(int itf, cdcacm_event_t *event)
         asked |= updreq_feed(&s_updreq, buf, n);
     }
     if (asked) {
-        ESP_LOGI(TAG, "the computer asks to restart into the bootloader; the screen asks first");
+        ESP_LOGI(TAG, "the computer asks to restart into the bootloader");
         ui_ask_update();
     }
 }
@@ -302,7 +306,6 @@ esp_err_t hid_kbd_start(void)
  * the bootloader then comes up exactly as after BOOT held through a power-on. */
 void hid_kbd_restart_to_bootloader(void)
 {
-    ESP_LOGW(TAG, "restarting into the ROM bootloader, to be flashed");
     tud_disconnect();
     vTaskDelay(pdMS_TO_TICKS(100));
     RTCCNTL.usb_conf.sw_usb_phy_sel    = 0;
@@ -322,7 +325,6 @@ static bool usb_send(uint8_t mod, uint8_t key) { (void)mod; (void)key; return fa
  * no buttons anyway. Here for the screen's `ui ask update` (ui_debug.h). */
 void hid_kbd_restart_to_bootloader(void)
 {
-    ESP_LOGW(TAG, "restarting into the ROM bootloader, to be flashed");
     REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
     esp_restart();
 }

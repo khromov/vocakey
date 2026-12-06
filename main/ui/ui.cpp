@@ -435,7 +435,7 @@ static void info_pin(const char *pin) {
 struct SettingEdit {
   int layout, send_key, orient, unasked;  // −1 — leave as stored
 };
-static void store_setting(int layout, int send_key, int orient, int unasked) {
+static void store_setting(int layout, int send_key, int orient, int unasked, uint32_t erase_seen) {
   SettingEdit e = {layout >= 0 && layout < N_LAYOUTS ? layout : -1, send_key >= 0 && send_key < SEND_KEY_COUNT ? send_key : -1,
                    orient >= 0 && orient < ORIENT_COUNT ? orient : -1, unasked == 0 || unasked == 1 ? unasked : -1};
   const esp_err_t err = config_update(
@@ -446,7 +446,8 @@ static void store_setting(int layout, int send_key, int orient, int unasked) {
         if (e.orient >= 0) cfg->orientation = (orient_t)e.orient;
         if (e.unasked >= 0) cfg->update_unasked = e.unasked == 1;
       },
-      &e);
+      &e, erase_seen);
+  if (err == ESP_ERR_INVALID_STATE) return;  // erased meanwhile: the erase wins, and the worker reads the store again
   if (err != ESP_OK) {  // the screens go back to what is stored when it is next read (the worker, 0.4 s on)
     ESP_LOGE(TAG, "could not store the setting");
     return;
@@ -541,13 +542,48 @@ static void worker_task(void *) {
       prefs_changed();
       job(JOB_BLE_SWITCH | JOB_INFO);
     }
+    // An erase from the settings page wipes the preferences, the settings and the PIN along with the credentials.
+    // What is held here is then of the device as it was: a preference changed a moment ago and not yet saved must not
+    // be written over the defaults, nor a stored setting changed on the screen and not yet stored (the store itself
+    // refuses either if it slips in after this look), the defaults are read in, the screens' copy of the stored
+    // settings follows ("without asking" is off again), and the PIN the Wi-Fi screen shows is no longer the one that
+    // works — that screen asks for the new one when it is up. First of all: what follows must see the store as it is
+    const uint32_t erased = config_erase_count();
+    if (erased != erase_seen) {
+      erase_seen = erased;
+      prefs_save_at = 0;
+      job_layout = -1;
+      job_send_key = -1;
+      job_orient = -1;
+      job_unasked = -1;
+      ui_prefs_t p = prefs;
+      if (config_load_ui_prefs(&p) == ESP_OK) {
+        const bool bt_changed = p.bluetooth != prefs.bluetooth;
+        prefs = p;
+        halo_frame_wake();
+        beeper_set_volume(p.beep_volume);
+        if (bt_changed) job(JOB_BLE_SWITCH);
+      }
+      info_pin("");
+      info_refresh(true);
+      phrases_refresh();  // gone with the rest
+    }
+    // A stored setting changed on the screen, stored before any job is looked at: a request to flash that arrives as
+    // "without asking" is switched off must find it off in the store
+    const int layout = __atomic_exchange_n(&job_layout, -1, __ATOMIC_RELAXED);
+    const int send_key = __atomic_exchange_n(&job_send_key, -1, __ATOMIC_RELAXED);
+    const int orient = __atomic_exchange_n(&job_orient, -1, __ATOMIC_RELAXED);
+    const int unasked = __atomic_exchange_n(&job_unasked, -1, __ATOMIC_RELAXED);
+    const bool stored = layout >= 0 || send_key >= 0 || orient >= 0 || unasked >= 0;
+    if (stored) store_setting(layout, send_key, orient, unasked, erase_seen);
     uint32_t todo = __atomic_exchange_n(&jobs, 0, __ATOMIC_RELAXED);
     // A computer asked to flash. Whether to ask is read from the store now, not from what the screens last read
     // (info): a page that just switched "without asking" off must be obeyed at once. Asked: the question goes up.
     // Not to be asked: the layer shows the restart, and the device goes, as if Restart had been tapped
     if (todo & JOB_UPDATE_ASKED) {
       static app_config_t cfg;  // large: not on this task's stack
-      const bool unasked = config_load(&cfg) == ESP_OK && cfg.update_unasked;
+      // In demo mode (begun since the request) only the question: demo mode never restarts anything
+      const bool unasked = !DEMO && config_load(&cfg) == ESP_OK && cfg.update_unasked;
       memset(&cfg, 0, sizeof(cfg));  // it held both secrets
       if (unasked) ESP_LOGW(TAG, "set to update without asking: restarting into the bootloader");
       upd_unasked = unasked;
@@ -555,9 +591,13 @@ static void worker_task(void *) {
       halo_frame_wake();
       if (unasked) todo |= JOB_BOOTLOADER;
     }
-    // Restart, on the question the computer's request raised: leave the network first, as switching off does, so
-    // that the access point lets the device straight back in after the flash (net_wifi.c), then go. Never returns
+    // Restart, on the question the computer's request raised. Typing stops first: the typing task lets go of any key
+    // it holds while USB and Bluetooth are still up (a key left down over Bluetooth would repeat on the computer until
+    // the link timed out). Then the network is left, as switching off does, so that the access point lets the device
+    // straight back in after the flash (net_wifi.c); the half second is for both. Never returns
     if (todo & JOB_BOOTLOADER) {
+      ESP_LOGW(TAG, "restarting into the ROM bootloader, to be flashed");
+      hid_kbd_abort();
       net_wifi_leave();
       vTaskDelay(pdMS_TO_TICKS(500));
       hid_kbd_restart_to_bootloader();
@@ -581,31 +621,6 @@ static void worker_task(void *) {
     // The phrases: once at the start, so that the list is there when it is first opened; then whenever it opens, and
     // after a save from the settings page
     if ((todo & JOB_PHRASES) || !phrases_seen) phrases_refresh(), phrases_seen = true;
-    const int layout = __atomic_exchange_n(&job_layout, -1, __ATOMIC_RELAXED);
-    const int send_key = __atomic_exchange_n(&job_send_key, -1, __ATOMIC_RELAXED);
-    const int orient = __atomic_exchange_n(&job_orient, -1, __ATOMIC_RELAXED);
-    const int unasked = __atomic_exchange_n(&job_unasked, -1, __ATOMIC_RELAXED);
-    const bool stored = layout >= 0 || send_key >= 0 || orient >= 0 || unasked >= 0;
-    if (stored) store_setting(layout, send_key, orient, unasked);
-    // An erase from the settings page wipes the preferences and the PIN along with the credentials. What is held here
-    // is then of the device as it was: a preference changed a moment ago and not yet saved must not be written over
-    // the defaults (the store itself refuses one that slips in after this look), the defaults are read in, and the
-    // PIN the Wi-Fi screen shows is no longer the one that works — that screen asks for the new one when it is up
-    const uint32_t erased = config_erase_count();
-    if (erased != erase_seen) {
-      erase_seen = erased;
-      prefs_save_at = 0;
-      ui_prefs_t p = prefs;
-      if (config_load_ui_prefs(&p) == ESP_OK) {
-        const bool bt_changed = p.bluetooth != prefs.bluetooth;
-        prefs = p;
-        halo_frame_wake();
-        beeper_set_volume(p.beep_volume);
-        if (bt_changed) job(JOB_BLE_SWITCH);
-      }
-      info_pin("");
-      phrases_refresh();  // gone with the rest
-    }
     const uint32_t save_at = prefs_save_at;
     if (save_at && (int32_t)(halo_ms() - save_at) >= 0) {
       prefs_save_at = 0;
@@ -731,8 +746,14 @@ extern "C" void ui_note_hw_button(void) {
 
 extern "C" void ui_ask_update(void) {
   // The worker reads whether to ask, and then raises the question (upd_asked). Demo mode: the question, always
-  // (its own counter, not the model, which demo mode does not read), and nothing that could restart
-  if (DEMO) {
+  // (its own counter, not the model, which demo mode does not read), and nothing that could restart. Demo mode asked
+  // for and not yet begun (it begins at the next frame) counts: `ui demo 1` and then at once `ui ask update`
+#if UI_DEBUG
+  const bool demo_now = DEMO || dbg.want_demo;
+#else
+  const bool demo_now = DEMO;
+#endif
+  if (demo_now) {
     upd_unasked = false;
     __atomic_fetch_add(&upd_asked, 1, __ATOMIC_RELAXED);
     halo_frame_wake();

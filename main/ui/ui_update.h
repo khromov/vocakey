@@ -15,28 +15,41 @@
 
 #define UPD_TIMEOUT_MS 30000   // unanswered this long, the question goes away
 #define UPD_RESTART_MS 4000    // after Restart: the device is gone well before this, except in demo mode
+// Restart takes no tap until the question has been up this long: a finger already on its way to what was there
+// before (the big button is under it), or the tap that wakes a dark screen whose panel is still coming on, is not a
+// yes. Long enough for that, short enough not to be noticed
+#define UPD_ARM_MS 700
+// After Not now, requests are not asked about for this long: a computer that asks again and again cannot keep the
+// question in front of the person, nor take Not now from them (a new question resets the buttons)
+#define UPD_QUIET_MS 5000
 #define UPD_ON_WARN 0x2B1700   // the text on the amber Restart button
 
 static volatile uint32_t upd_asked;  // goes up with every request, once the worker has read whether to ask
 static volatile bool upd_unasked;    // set to update without asking (the worker, before upd_asked): no question
 static uint32_t upd_seen;            // the last request this layer took up
 static uint32_t upd_until;           // halo_ms() at which the question goes away; 0 — not asked
+static uint32_t upd_armed_at;        // halo_ms() from which Restart takes a tap
+static uint32_t upd_quiet_until;     // halo_ms() until which requests are not asked about (after Not now); 0 — none
 static bool upd_restarting;          // Restart was tapped: the worker is restarting the device
 static HaloSpring upd_show;          // 0 — not there, 1 — up
 static bool upd_up;                  // the layer is what this frame shows
 static Item upd_title, upd_line1, upd_line2, upd_line3;
 static Button upd_yes, upd_no;
 
-// Every frame, before the brightness: a new request opens the question (again: another request restarts its time)
+// Every frame, before the brightness: a request opens the question, unless one is up already (it stays as it is, its
+// time and its buttons too) or Not now was tapped a moment ago
 static void upd_tick(float dt) {
   const uint32_t asked = upd_asked;
   if (asked != upd_seen) {
     upd_seen = asked;
+    const uint32_t now = halo_ms();
+    const bool quiet = upd_quiet_until && (int32_t)(now - upd_quiet_until) < 0;
     if (upd_unasked) {  // not to be asked: the worker is already restarting the device
       upd_restarting = true;
-      upd_until = (halo_ms() + UPD_RESTART_MS) | 1;
-    } else if (!upd_restarting) {
-      upd_until = (halo_ms() + UPD_TIMEOUT_MS) | 1;
+      upd_until = (now + UPD_RESTART_MS) | 1;
+    } else if (!upd_restarting && !upd_until && !quiet) {  // a new question; one already up stays as it is
+      upd_until = (now + UPD_TIMEOUT_MS) | 1;
+      upd_armed_at = (now + UPD_ARM_MS) | 1;
       button_reset(upd_yes), button_reset(upd_no);
     }
   }
@@ -50,12 +63,13 @@ static void upd_update(float dt) {
   const HaloView v;
   const float a = halo_clamp01(upd_show.x);
   const bool asking = upd_until && !upd_restarting;
-  if (button_update(upd_yes, dt, asking)) {
+  const bool armed = asking && (int32_t)(halo_ms() - upd_armed_at) >= 0;
+  if (button_update(upd_yes, dt, armed)) {
     upd_restarting = true;
     upd_until = (halo_ms() + UPD_RESTART_MS) | 1;
     job(JOB_BOOTLOADER);
   }
-  if (button_update(upd_no, dt, asking)) upd_until = 0;
+  if (button_update(upd_no, dt, asking)) upd_until = 0, upd_quiet_until = (halo_ms() + UPD_QUIET_MS) | 1;
   label(upd_title, v, t_title, MID_TITLE, "Update", 56, TEXT, a);
   if (upd_restarting) {
     label(upd_line1, v, t24, MID24, "Restarting into", 168, TEXT, a);
