@@ -85,7 +85,7 @@ it raises its own Wi-Fi network and shows a QR code.
 2. A setup page opens by itself. Pick your Wi-Fi from the nearby networks (or
    type its name), paste an API key if your service needs one, and choose the
    keyboard layout your computer is set to. The endpoint, model and language
-   are under **Service**, set to OpenAI's by default. If the computer will be
+   are under **Transcription**, set to OpenAI's by default. If the computer will be
    reached over Bluetooth rather than a USB cable, the page's **Bluetooth**
    section says the device is ready to pair: pair "VocaKey Keyboard" from the
    computer now, or later.

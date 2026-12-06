@@ -60,15 +60,16 @@ password, endpoint, and API key cross that link.
   link is the confidentiality boundary.
 - At most **two clients** may associate.
 - Reopening setup prefills the form from the stored configuration (`GET
-  /config`). It serves **non-secrets only** — SSID, endpoint, model, language,
-  whether any certificate is accepted, keyboard layout, Send key, orientation,
-  firmware version — plus two booleans saying whether a password and a key
-  exist, and the state of the Bluetooth keyboard (switched on, a computer
-  paired, connected). The stored Wi-Fi password and API key are never sent to
-  the browser. Leaving those fields blank keeps the stored values: the
-  password only while the SSID is unchanged, the key until "Forget the stored
-  key" is switched on. On the hotspot the hotspot's password is the only gate;
-  on your own network the same settings need the PIN (below).
+  /config`): SSID, endpoint, model, language, whether any certificate is
+  accepted, keyboard layout, Send key, orientation, phrases, firmware version,
+  **the API key and the Wi-Fi password**, and the state of the Bluetooth
+  keyboard (switched on, a computer paired, connected). The page shows both
+  secrets, so they can be checked and copied: the owner's choice. Whoever may
+  open the page could in any case point the endpoint at a server of their own
+  and receive the key with the next dictation. Emptying a field deletes what
+  it held (the password: for the stored network, which is then open). On the
+  hotspot the hotspot's password is the only gate; on your own network the
+  same settings need the PIN (below).
 
 ### What the portal parses
 
@@ -93,10 +94,11 @@ the page itself, which is the same for every device and holds no settings, and
 a step that asks for the PIN. **Seeing the settings, saving and erasing all
 need a six-digit PIN** that only the device shows, under Settings → Wi-Fi.
 
-- The page sends the PIN to `POST /unlock`, which answers with the non-secret
-  settings above (403 for a wrong PIN). `GET /config`, which serves them on the
-  setup hotspot, answers 403 on your network. The PIN travels in a request
-  body, never in a URL, and no answer may be cached.
+- The page sends the PIN to `POST /unlock`, which answers with the settings
+  above, the API key and Wi-Fi password included (403 for a wrong PIN).
+  `GET /config`, which serves them on the setup hotspot, answers 403 on your
+  network. The PIN travels in a request body, never in a URL, and no answer
+  may be cached.
 - The PIN step in the page is a convenience, not the protection: `/save`,
   `/erase` and `/bt` check the PIN themselves on every request.
 - `POST /bt` is the device's Bluetooth screen, from the page: the switch,
@@ -182,7 +184,7 @@ both the Wi-Fi password and the key in plaintext.
 
 | Attacker | Outcome |
 |---|---|
-| On your Wi-Fi network | Sees a page asking for the PIN, and nothing else. Without the PIN from the device's screen, cannot read the settings (network name, endpoint, model, layout), change anything, or touch Bluetooth, and gets five guesses per visit to the device. Cannot read the key or the Wi-Fi password even with the PIN: the page never sends them. Can see what a save sends, PIN included, since the page is plain HTTP. |
+| On your Wi-Fi network | Sees a page asking for the PIN, and nothing else. Without the PIN from the device's screen, cannot read the settings (network name, endpoint, model, layout), change anything, or touch Bluetooth, and gets five guesses per visit to the device. With the PIN, can read the API key (as they could capture it anyway, by pointing the endpoint at their own server) and the Wi-Fi password. Can see what a save sends, PIN included, since the page is plain HTTP. |
 | Near the device during setup | Must break WPA2 with a random per-boot passphrase they cannot see. |
 | In Bluetooth range of a device with nothing paired (new, or just erased) and Bluetooth on | **Can pair, and then receives every dictation** instead of your computer, until you forget the pairing. Cannot once a computer is paired, except in the three minutes after power-on or after **Pair a computer**. See Bluetooth above. |
 | Holding the device for 60 seconds with a USB cable | **Has your API key and endpoint.** |
