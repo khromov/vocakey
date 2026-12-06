@@ -2,10 +2,11 @@
 """Serve the device's settings page on a computer, so it can be reviewed and
 tested without flashing a board.
 
-The page lives as C string literals in main/provisioning.c. This extracts them,
-decodes the C escapes, assembles them the way the firmware sends them, and
-answers the page's requests from a mock device. Both of the device's modes run
-at once:
+The page is main/settings_page.html, built from frontend/ (`bun run build`
+there; not in git), which the firmware embeds as it is and sends after the line that says
+its mode (PAGE_TOP_* in main/provisioning.c). This sends them the same way,
+and answers the page's requests from a mock device. Both of the device's modes
+run at once:
 
     python3 tools/preview_portal.py               # hotspot :4174, home network :4175
     python3 tools/preview_portal.py --delay 600   # slow answers, to see the waits
@@ -55,6 +56,8 @@ from urllib.parse import unquote_to_bytes
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "main" / "provisioning.c"
+PAGE = ROOT / "main" / "settings_page.html"
+KEYMAP = ROOT / "components" / "core"
 CAPS = ROOT / "main" / "config_store.h"
 PHRASES_H = ROOT / "components" / "core" / "include" / "core" / "phrases.h"
 
@@ -115,8 +118,15 @@ def extract(name: str) -> str:
     return b"".join(decode_c_escapes(p) for p in parts).decode("utf-8")
 
 
+def uncommented(path: Path) -> str:
+    """C source without its comments, so a #define or a table entry inside one is not read as real. String and
+    character literals are stepped over whole: the default endpoint holds a "//"."""
+    return re.sub(r"(\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*')|/\*.*?\*/|//[^\n]*",
+                  lambda m: m[1] or "", path.read_text(), flags=re.S)
+
+
 def define(path: Path, name: str) -> int:
-    m = re.search(rf"#define\s+{name}\s+(\d+)", path.read_text())
+    m = re.search(rf"^[ \t]*#define\s+{name}\s+(\d+)", uncommented(path), re.M)
     if not m:
         sys.exit(f"could not find {name} in {path}")
     return int(m.group(1))
@@ -137,8 +147,15 @@ FIELD_CAP = {"ssid": define(CAPS, "CONFIG_SSID_CAP"), "pass": define(CAPS, "CONF
              **{f"ph{i}": PHRASES_BYTES_MAX + 1 for i in range(PHRASES_MAX)}}
 
 
+NO_PAGE = (f"{PAGE.relative_to(ROOT)} is missing: build it with `bun run build` in frontend/ "
+           "(it is not in git; tools/idf.sh builds it before the firmware)")
+
+
 def page(mode: str) -> bytes:
-    return (extract("PAGE_TOP_LAN" if mode == "lan" else "PAGE_TOP_AP") + extract("PAGE_FORM")).encode()
+    """send_form(): the mode line, then the page as the firmware embeds it. Read on every request, so a
+    `bun run build` shows at the next reload."""
+    body = PAGE.read_bytes() if PAGE.exists() else f"<p>{NO_PAGE}</p>".encode()
+    return extract("PAGE_TOP_LAN" if mode == "lan" else "PAGE_TOP_AP").encode() + body
 
 
 def result(name: str) -> bytes:
@@ -146,7 +163,14 @@ def result(name: str) -> bytes:
 
 
 def layouts() -> set:
-    return set(re.findall(r"<option value=([\w-]+)>", extract("PAGE_FORM").split("id=layout")[1].split("</select>")[0]))
+    """keymap_by_name(): the names of the layouts in keymap_layouts[] (components/core/keymap.c)."""
+    names = {}
+    for f in KEYMAP.glob("keymap_*.c"):
+        m = re.search(r'keymap_layout_t\s+(keymap_\w+)\s*=\s*\{[^}]*?\.name\s*=\s*"([^"]+)"', f.read_text())
+        if m:
+            names[m[1]] = m[2]
+    table = re.search(r"keymap_layouts\[\]\s*=\s*\{([^}]*)\}", uncommented(KEYMAP / "keymap.c"))[1]
+    return {names[sym] for sym in re.findall(r"&(keymap_\w+)", table)}
 
 
 # ---------------------------------------------------------------- the device
@@ -482,9 +506,11 @@ if __name__ == "__main__":
     FIXED_PIN = a.pin
     hot = serve("ap", a.port, a.delay / 1000)
     lan = serve("lan", a.port + 1, a.delay / 1000)
-    sizes = ", ".join(f"{n} {len(extract(n).encode())}" for n in
-                      ("PAGE_FORM", "PAGE_MSG_TOP", "PAGE_SAVED", "PAGE_SAVED_LAN",
-                       "PAGE_SAVED_LAN_NET", "PAGE_ERASED", "PAGE_ERASED_LAN"))
+    if not PAGE.exists():
+        print(f"warning: {NO_PAGE}", file=sys.stderr)
+    sizes = ", ".join([f"settings_page.html {PAGE.stat().st_size if PAGE.exists() else 'missing'}"] + [f"{n} {len(extract(n).encode())}" for n in
+                      ("PAGE_MSG_TOP", "PAGE_SAVED", "PAGE_SAVED_LAN",
+                       "PAGE_SAVED_LAN_NET", "PAGE_ERASED", "PAGE_ERASED_LAN")])
     print(f"bytes: {sizes}")
     print(f"setup hotspot  http://127.0.0.1:{a.port}    (mock scan, {len(MOCK_SCAN)} networks; fresh device)")
     print(f"home network   http://127.0.0.1:{a.port + 1}    PIN {DEVICES['lan'].pin}  "

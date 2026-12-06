@@ -1,0 +1,34 @@
+import type { Device } from '../../scripts/device';
+
+declare const __DEVICE__: Device;
+
+/** The firmware's defaults and limits, read from its headers when the page is built (scripts/device.ts). */
+export const DEVICE: Device = __DEVICE__;
+
+/** What /config (on the hotspot) and /unlock (on the home network) answer: send_config() in main/provisioning.c. */
+export interface Stored {
+  fw?: string;
+  ssid?: string;
+  url?: string;
+  model?: string;
+  lang?: string;
+  layout?: string;
+  key?: string;
+  pass?: string;
+  sendkey?: number;
+  orient?: number;
+  insecure?: number;
+  has_pass?: number;
+  has_key?: number;
+  lan?: number;
+  phrases?: string[];
+  bt?: Bt;
+}
+
+/** bt_json(): `on` the switch, `bonded` a computer is paired, `st` 0 nothing, 1 a new computer may pair now,
+ *  2 a paired one is connected. */
+export interface Bt {
+  on?: number;
+  bonded?: number;
+  st?: number;
+}

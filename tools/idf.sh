@@ -27,6 +27,35 @@ case "${1:-}" in
     ;;
 esac
 
+# The settings page, main/settings_page.html, which main/CMakeLists.txt embeds, is built from frontend/ by Bun,
+# here on the host: the container has no Bun, and the built file is not in git. Before every build (build, all,
+# app), and before anything else that configures (menuconfig, reconfigure, ...) when there is none yet. An option's
+# value is not a command (`-B build size`). `bun install` first, which takes a moment only when frontend/bun.lock has
+# changed; the page is rewritten only when it changes, so an unchanged one relinks nothing.
+need_page=0
+skip=0
+for arg in "$@"; do
+  if [ "${skip}" = 1 ]; then
+    skip=0
+    continue
+  fi
+  case "${arg}" in
+    -B|-C|-D|-G|-p|-b|--build-dir|--project-dir|--generator|--port|--baud) skip=1 ;;
+    build|all|app) need_page=1 ;;
+  esac
+done
+[ -f "${REPO_ROOT}/main/settings_page.html" ] || need_page=1
+if [ "${need_page}" = 1 ]; then
+  command -v bun >/dev/null 2>&1 || {
+    echo "error: the settings page (frontend/) is built with Bun, which is not installed: https://bun.sh" >&2
+    exit 1
+  }
+  (cd "${REPO_ROOT}/frontend" && bun install --frozen-lockfile --silent && bun run --silent build) || {
+    echo "error: the settings page (frontend/) did not build" >&2
+    exit 1
+  }
+fi
+
 # The version stamp (CMakeLists.txt): the commit, plus -dirty for uncommitted
 # changes. Read here, on every run, and handed to CMake, for two reasons. CMake
 # reads git only when it configures, so an incremental build would keep the

@@ -283,8 +283,9 @@ the build stops and names the patch. The patches:
 
 ### Build
 
-Needs Docker. There is no ESP-IDF on the host, and no credentials are compiled
-in.
+Needs Docker, and [Bun](https://bun.sh) for the settings page, which
+`tools/idf.sh` builds on the host first. There is no ESP-IDF on the host, and no
+credentials are compiled in.
 
 ```sh
 tools/idf.sh build
@@ -352,16 +353,25 @@ the screen and read it, PIN included.
 
 ### The settings page
 
-The page the device serves is `tools/portal/form.html`. The firmware carries
-it as a C string literal in `main/provisioning.c`, which `tools/portal_page.py`
-writes from the HTML; CI fails if the two disagree. `tools/preview_portal.py`
-serves the result on the computer from a mock device, in both of the ways the
-device serves it, with no board and no build:
+The page the device serves is a Svelte 5 app in `frontend/`, bundled by
+[Bun](https://bun.sh) into one file, `main/settings_page.html`, with its
+script and stylesheet inline. The firmware embeds that file as it is. It is not
+in git: `tools/idf.sh build` builds it before the firmware, and CI in a job whose
+page both firmware builds take. `tools/preview_portal.py` serves it on the
+computer from a mock device, in both of the ways the device serves it, with no
+board:
 
 ```sh
-python3 tools/portal_page.py      # after editing form.html: rewrite the literal (--check: only compare)
+cd frontend && bun install        # once
+bun run build                     # main/settings_page.html (tools/idf.sh build runs this first)
+bun run dev                       # rebuilt and reloaded on save: :5174 hotspot, :5175 PIN step (starts the mock)
+bun run test && bun run e2e       # unit tests; the page in headless Chrome against the mock
 python3 tools/preview_portal.py   # setup hotspot on :4174, home network on :4175 (prints the PIN)
 ```
+
+`frontend/README.md` has the rest, including `tools/cdp.ts`, which drives the
+page in Chrome one command at a time (on the mock or a real device) with the
+device's secrets masked.
 
 ### Fonts and icons
 
@@ -428,10 +438,10 @@ test/device/       the measurement harness: perf_run.py (boot, heap, uploads,
 tools/             idf.sh (docker build), flash.sh (native esptool; BUILD_DIR
                    picks the build), release.sh, halo.py (taps and screenshots,
                    bring-up builds), ui_assets.sh, gen_keymap.py (Windows .klc ->
-                   keymap table), gen_keymap_mac.py, portal/form.html and
-                   portal_page.py (the settings page, and what turns it into the
-                   literal in provisioning.c), preview_portal.py (that page from
-                   a mock device)
+                   keymap table), gen_keymap_mac.py, preview_portal.py (the
+                   settings page from a mock device)
+frontend/          the settings page: Svelte 5, bundled by Bun; built into
+                   main/settings_page.html, which the firmware embeds
 sdkconfig.bringup  the bring-up build's overrides
 web/               the installer page, published to GitHub Pages
 ```

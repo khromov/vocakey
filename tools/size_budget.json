@@ -2,12 +2,12 @@
   "about": [
     "Ceilings for CI's size report (tools/size_report.py) on the shipping build, in bytes (_heap_start: an address).",
     "Report-only: a figure over its ceiling never fails CI; the job summary and the pull request's size comment say so.",
-    "Set from e369317 (2026-12-05) with headroom: about +32 KB on the image, +1 to 2 KB on each RAM figure.",
+    "Set from e369317 (2026-12-05) with headroom: about +32 KB on the image, +1 to 2 KB on each RAM figure. The image's raised 2026-12-06 for the Svelte settings page (frontend/, +55,360 bytes), again with about 32 KB of headroom.",
     "To raise one on purpose, change it here in the commit that needs the room and say in its message what the room buys.",
     "Today's figures: the size report in AGENTS.md's commands (tools/idf.sh size, then tools/size_report.py)."
   ],
   "ceilings": {
-    "image": 1994752,
+    "image": 2060288,
     "diram": 105984,
     "diram_text": 69120,
     "diram_data": 26112,
