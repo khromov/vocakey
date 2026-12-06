@@ -18,6 +18,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/phrases.h"
 #include "esp_err.h"
 
 #ifdef __cplusplus
@@ -155,6 +156,37 @@ esp_err_t config_load_ui_prefs(ui_prefs_t *out);
  * they are preferences of the device as it was before the erase, nothing is
  * written, and the answer is ESP_ERR_INVALID_STATE. */
 esp_err_t config_save_ui_prefs(const ui_prefs_t *prefs, uint32_t erase_count);
+
+/* The phrases (core/phrases.h), written on the settings page. Kept apart from
+ * app_config_t, whose copies (the state machine's, the settings page's, the
+ * UI's) would otherwise each carry 4 KB of them, and in the same namespace, so
+ * an erase takes them. Stored as one NVS value, so that a save replaces the
+ * whole list or, failing, leaves the old one: never half of each.
+ *
+ * The list: in its stored order, with no empty ones. Nothing stored (or no
+ * namespace yet) is no phrases.
+ *
+ * Its generation: a number that changes with every save of the phrases and
+ * every erase, since power-on. A phrase is named by its place in the list (k,
+ * from 0), and a place means a phrase only in the list it was read from: a
+ * reader that names one later says which generation it read.
+ *
+ * config_each_phrase() hands them over one at a time, so that a reader that
+ * wants only the start of each needs no room for all ten: fn gets each phrase
+ * in turn, `text` valid only during the call, and runs with the store's lock
+ * held, so it must not call into config_*. *gen (may be NULL): the list's
+ * generation. */
+typedef void (*config_phrase_fn)(int k, const char *text, void *arg);
+esp_err_t config_each_phrase(config_phrase_fn fn, void *arg, uint32_t *gen);
+esp_err_t config_load_phrases(phrases_t *out, uint32_t *gen);
+/* Phrase k of the list of generation `gen` into out (PHRASES_BYTES_MAX + 1
+ * bytes for any phrase to fit). ESP_ERR_INVALID_STATE: the list has changed
+ * since; ESP_ERR_NOT_FOUND: it is shorter; ESP_ERR_INVALID_SIZE: the phrase
+ * does not fit in out (nothing of it is copied). */
+esp_err_t config_load_phrase(int k, uint32_t gen, char *out, size_t cap);
+/* The whole list, replacing the stored one. ESP_ERR_INVALID_SIZE: it is over
+ * PHRASES_BYTES_MAX (phrases_add() never makes such a list). */
+esp_err_t config_save_phrases(const phrases_t *phrases);
 
 /* The LAN settings page's PIN. Kept in the same namespace as everything else,
  * so erasing the credentials takes it too. Load returns ESP_ERR_NOT_FOUND

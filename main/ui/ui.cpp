@@ -5,6 +5,7 @@
 //   ui_widgets.h   text placement, the press animation, button, slider, switch, card list
 //   ui_shape.h     the big button's wave and ring (HaloWatch's player rasteriser)
 //   ui_settings.h  Settings and the screens it opens
+//   ui_phrases.h   Phrases: the stored phrases, one tap types one
 //   ui_record.h    the main screen
 //   ui_setup.h     the setup hotspot's screen
 //   ui_power.h     brightness and dimming
@@ -140,6 +141,21 @@ static void info_changed() {
   halo_frame_wake();
 }
 
+// ---------- The phrases, for the Phrases screen: how many, and the start of each ----------
+// The worker reads them from the store (all of them, 4 KB) and hands the screen what a card shows of each, cut to the
+// cards' 48 bytes (phrase_preview, core/phrases.h). A tap names a phrase by its place in the list; the state machine
+// reads the phrase itself from the store (app_sm_phrase). No initialisers: zeroed, so in .bss, which is PSRAM
+struct PhraseList {
+  int n;
+  uint32_t gen;  // the list's generation in the store (config_each_phrase): a tap names its phrase by place and this
+  char s[PHRASES_MAX][48];
+};
+static PhraseList phrase_list;  // written by the worker, under phrase_mux
+static PhraseList P;            // the frame task's copy
+static portMUX_TYPE phrase_mux = portMUX_INITIALIZER_UNLOCKED;
+static volatile uint32_t phrase_gen;  // goes up when phrase_list changes: the frame task then takes a copy
+static uint32_t phrase_seen;
+
 // The preferences this screen owns (config_store keeps them): changed on the frame task, saved by the worker a
 // moment after the last change
 static ui_prefs_t prefs = {.brightness = UI_PREFS_DEFAULT_BRIGHTNESS, .always_on = UI_PREFS_DEFAULT_ALWAYS_ON, .dim_s = UI_PREFS_DEFAULT_DIM_S,
@@ -155,6 +171,7 @@ enum : uint32_t {
   JOB_BEEP = 1 << 4,        // the volume changed: apply it and let it be heard
   JOB_INFO = 1 << 5,        // look again now
   JOB_BLE_SWITCH = 1 << 6,  // Bluetooth was switched on or off (prefs.bluetooth)
+  JOB_PHRASES = 1 << 7,     // read the phrases again
 };
 static volatile uint32_t jobs;
 static volatile int job_layout = -1, job_send_key = -1, job_orient = -1;  // a stored setting to change (−1 — none)
@@ -199,11 +216,13 @@ static const LayoutChoice LAYOUTS[] = {
 #define MIC_LEVEL() dbg_level()
 #define BATTERY() dbg_battery()
 #define SM_POST(e) dbg_post(e)
+#define PHRASE_POST(k) dbg_phrase(k, P.gen)
 #define TONE(t) dbg_tone(t)
 #else
 #define MIC_LEVEL() model_level
 #define BATTERY() halo_battery()
 #define SM_POST(e) app_sm_post(e)
+#define PHRASE_POST(k) app_sm_phrase(k, P.gen)
 #define TONE(t) beeper_play(t)
 #endif
 
@@ -214,6 +233,13 @@ static HaloView shifted(const HaloView &v) {
   HaloView s = v;
   s.x += pw_shift_x, s.y += pw_shift_y;
   return s;
+}
+
+// halo_nav_back(), noted for bt_show_tick (below): the back starts only in the next frame's update
+static bool nav_backing;
+static void nav_back() {
+  nav_backing = true;
+  halo_nav_back();
 }
 
 // A screen's single drawing items are declared as Item, not HaloItem. HaloItem's members have default initialisers
@@ -231,6 +257,8 @@ struct Item : HaloItem {
 
 #include "ui_settings.h"
 
+#include "ui_phrases.h"
+
 #include "ui_record.h"
 
 #include "ui_setup.h"
@@ -246,12 +274,15 @@ static int fr_mode = FR_NAV;  // what draw() draws: set at the end of update, so
 // A press could not start a dictation for want of a computer (ui_show_bluetooth): the Bluetooth screen, over whatever
 // is open — unless it is what is open, which it is if it was laid out in the frame before this one. Halo opens a
 // screen only when no transition is under way, so the request is kept, for a second at most, until the screen has in
-// fact been entered. Every frame the screens are up, before they are updated
+// fact been entered. Every frame the screens are up, before they are updated.
+// A screen that asked to go back in the frame before (nav_back: a phrase was tapped, and that is what found no
+// computer) is still up now: Halo starts the back in this frame's update, after this, and a screen opened now would be
+// the one it closes. So not this frame; from the next the back is under way, and Halo opens nothing until it is over
 static void bt_show_tick() {
-  const bool open = bt_laid;
-  bt_laid = false;
+  const bool open = bt_laid, backing = nav_backing;
+  bt_laid = nav_backing = false;
   const uint32_t until = bt_show_until;
-  if (!until) return;
+  if (!until || backing) return;
   if (open || (int32_t)(halo_ms() - until) > 0) {
     bt_show_until = 0;
     return;
@@ -275,6 +306,11 @@ static void model_take() {
     portENTER_CRITICAL(&info_mux);
     I = info, info_seen = info_gen;
     portEXIT_CRITICAL(&info_mux);
+  }
+  if (phrase_gen != phrase_seen) {
+    portENTER_CRITICAL(&phrase_mux);
+    P = phrase_list, phrase_seen = phrase_gen;
+    portEXIT_CRITICAL(&phrase_mux);
   }
 #if UI_DEBUG
   dbg_apply();
@@ -337,6 +373,33 @@ static void info_refresh(bool with_config) {
   info = n;
   portEXIT_CRITICAL(&info_mux);
   if (!same) info_changed();
+}
+
+// The phrases from the store, for the screen: the start of each, read one at a time (config_each_phrase). A list that
+// could not be read leaves the one shown
+static void phrases_refresh() {
+  static PhraseList n;  // in PSRAM (ui is in linker.lf), not on this task's stack
+  memset(&n, 0, sizeof(n));  // every byte, the ones after each preview's end too: the lists are compared whole
+  const esp_err_t err = config_each_phrase(
+      [](int k, const char *text, void *arg) {
+        PhraseList &l = *(PhraseList *)arg;
+        if (k >= PHRASES_MAX) return;
+        phrase_preview(text, l.s[k], sizeof(l.s[k]));
+        l.n = k + 1;
+      },
+      &n, &n.gen);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "could not read the phrases");
+    return;
+  }
+  portENTER_CRITICAL(&phrase_mux);
+  const bool same = !memcmp(&n, &phrase_list, sizeof(n));
+  if (!same) phrase_list = n;
+  portEXIT_CRITICAL(&phrase_mux);
+  if (!same) {
+    phrase_gen = phrase_gen + 1;
+    halo_frame_wake();
+  }
 }
 
 static void info_pin(const char *pin) {
@@ -406,6 +469,7 @@ static void worker_task(void *) {
   if (config_load_ui_prefs(&prefs) != ESP_OK) ESP_LOGW(TAG, "preferences not read; using the defaults");
   beeper_set_volume(prefs.beep_volume);
   settings_build();
+  phrases_build();
   record_build();
   setup_build();
   off_build();
@@ -440,7 +504,7 @@ static void worker_task(void *) {
   xSemaphoreGive(started);
 
   uint32_t info_at = 0, config_at = 0, erase_seen = config_erase_count();
-  bool config_seen = false;
+  bool config_seen = false, phrases_seen = false;
   for (;;) {
     // Its port commands and log (bring-up builds), then a 5 ms nap. Also when Halo refused to start: this loop is
     // what tells it, five seconds in, that the start was a good one, so that the next one is normal again
@@ -474,6 +538,9 @@ static void worker_task(void *) {
     if (todo & JOB_BLE_PAIR) ble_kbd_open_pairing();
 #endif
     if (todo & JOB_BEEP) beeper_set_volume(prefs.beep_volume), beeper_play(BEEP_PRESS);
+    // The phrases: once at the start, so that the list is there when it is first opened; then whenever it opens, and
+    // after a save from the settings page
+    if ((todo & JOB_PHRASES) || !phrases_seen) phrases_refresh(), phrases_seen = true;
     const int layout = __atomic_exchange_n(&job_layout, -1, __ATOMIC_RELAXED);
     const int send_key = __atomic_exchange_n(&job_send_key, -1, __ATOMIC_RELAXED);
     const int orient = __atomic_exchange_n(&job_orient, -1, __ATOMIC_RELAXED);
@@ -496,6 +563,7 @@ static void worker_task(void *) {
         if (bt_changed) job(JOB_BLE_SWITCH);
       }
       info_pin("");
+      phrases_refresh();  // gone with the rest
     }
     const uint32_t save_at = prefs_save_at;
     if (save_at && (int32_t)(halo_ms() - save_at) >= 0) {
@@ -712,6 +780,12 @@ extern "C" void ui_show_bluetooth(void) {
 
 extern "C" void ui_set_bluetooth(bool on) {
   bt_request = on;
+}
+
+extern "C" void ui_phrases_changed(void) {
+  // Not job(): in demo mode too. Reading them only changes the list the screen shows outside demo mode, and a demo
+  // that ignored the save would leave the old list up after it
+  __atomic_fetch_or(&jobs, JOB_PHRASES, __ATOMIC_RELAXED);
 }
 
 extern "C" uint8_t ui_pwr_event(void) {

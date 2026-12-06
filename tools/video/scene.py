@@ -25,7 +25,8 @@ TARGETS = {
     "talk": (184, 224),      # the big button
     "undo": (56, 224),
     "send": (312, 224),
-    "settings": (184, 362),  # the gear, under the big button
+    "settings": (104, 362),  # the gear, under the big button at the left
+    "phrases": (264, 362),   # the speech bubble, beside it
     "center": (184, 224),
 }
 
@@ -47,7 +48,7 @@ DEFAULT_WORLD = [
 
 # `ui` subcommands a scene may use directly (never demo, off, grab, dim)
 UI_ALLOWED = {"state", "setup", "pending", "wifi", "ble", "bonded", "host", "usb", "level", "voice", "clip", "batt",
-              "error", "status", "ssid", "ip", "pin", "set", "hotspot"}
+              "error", "status", "ssid", "ip", "pin", "set", "hotspot", "phrases"}
 
 
 class SceneError(Exception):

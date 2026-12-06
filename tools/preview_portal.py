@@ -56,6 +56,7 @@ from urllib.parse import unquote_to_bytes
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "main" / "provisioning.c"
 CAPS = ROOT / "main" / "config_store.h"
+PHRASES_H = ROOT / "components" / "core" / "include" / "core" / "phrases.h"
 
 # What the device would send after json_escape(). The first two are the reason
 # the page must use textContent and never innerHTML.
@@ -68,11 +69,12 @@ MOCK_SCAN = [
 ]
 
 FRESH = {"ssid": "", "pass": "", "key": "", "url": "", "model": "", "lang": "",
-         "layout": "", "sendkey": 0, "orient": 0, "insecure": 0}
+         "layout": "", "sendkey": 0, "orient": 0, "insecure": 0, "phrases": []}
 SET_UP = {"ssid": "HomeWiFi-5G", "pass": "correct horse", "key": "sk-mock-0000",
           "url": "https://api.openai.com/v1/audio/transcriptions",
           "model": "gpt-transcribe", "lang": "", "layout": "se-mac",
-          "sendkey": 1, "orient": 4, "insecure": 0}
+          "sendkey": 1, "orient": 4, "insecure": 0,
+          "phrases": ["On my way!", 'Quote " and back\\slash', "Sounds good, thanks!"]}
 
 
 # ---------------------------------------------------------------- the C file
@@ -120,7 +122,10 @@ def define(path: Path, name: str) -> int:
     return int(m.group(1))
 
 
-MAX_BODY = define(SRC, "MAX_BODY")
+PHRASES_MAX = define(PHRASES_H, "PHRASES_MAX")
+PHRASES_BYTES_MAX = define(PHRASES_H, "PHRASES_BYTES_MAX")
+# post_save's buffer: the settings, then each phrase's "&phN=" and their space as %XX, twice over (provisioning.c).
+MAX_BODY = define(SRC, "MAX_BODY_SETTINGS") + PHRASES_MAX * 6 + 3 * 2 * PHRASES_BYTES_MAX
 PIN_MAX_FAILS = define(SRC, "PIN_MAX_FAILS")
 # Each field's buffer in app_config_t, terminator included, as form_get sees it.
 FIELD_CAP = {"ssid": define(CAPS, "CONFIG_SSID_CAP"), "pass": define(CAPS, "CONFIG_PASS_CAP"),
@@ -128,7 +133,8 @@ FIELD_CAP = {"ssid": define(CAPS, "CONFIG_SSID_CAP"), "pass": define(CAPS, "CONF
              "model": define(CAPS, "CONFIG_STT_MODEL_CAP"),
              "lang": define(CAPS, "CONFIG_STT_LANGUAGE_CAP"),
              "layout": define(CAPS, "CONFIG_KBD_LAYOUT_CAP"), "clearkey": 8, "insecure": 8,
-             "sendkey": 8, "orient": 8, "pin": 8}
+             "sendkey": 8, "orient": 8, "pin": 8,
+             **{f"ph{i}": PHRASES_BYTES_MAX + 1 for i in range(PHRASES_MAX)}}
 
 
 def page(mode: str) -> bytes:
@@ -158,6 +164,14 @@ def form_get(body: bytes, name: str):
                 return False
             return raw.decode("latin-1")
     return None
+
+
+def tidy(raw: str) -> str:
+    """textnorm_clean() on a phrase: whitespace runs one space, the ends trimmed, C0 controls and
+    broken UTF-8 gone. form_get() hands the bytes over as latin-1."""
+    text = raw.encode("latin-1").decode("utf-8", "ignore")
+    text = "".join(c for c in text if ord(c) >= 0x20 or c in "\r\n\t")
+    return re.sub(r"[ \r\n\t\u00a0]+", " ", text).strip(" ")
 
 
 def printable(s: str) -> bool:
@@ -213,7 +227,7 @@ class Device:
                            "orient": c["orient"], "insecure": c["insecure"],
                            "has_pass": int(bool(c["pass"])),
                            "has_key": int(bool(c["key"])), "lan": int(self.mode == "lan"),
-                           "bt": self.bt()},
+                           "phrases": c["phrases"], "bt": self.bt()},
                           separators=(",", ":")).encode()
 
     def try_pin(self, given) -> tuple:
@@ -394,6 +408,14 @@ class Handler(BaseHTTPRequestHandler):
         for k, msg in too_long:
             if f[k] is False:
                 return self.text(400, msg)
+        phrases = [f[f"ph{i}"] for i in range(PHRASES_MAX)]  # core/phrases.c: phrases_from_form()
+        tidied = [t for t in (tidy(v) for v in phrases if v) if t]
+        need = sum(len(t.encode()) for t in tidied) + max(0, len(tidied) - 1)
+        if any(v is False for v in phrases):
+            return self.text(400, "The phrases are too long together. Shorten them to save.")
+        if need > PHRASES_BYTES_MAX:
+            pct = (need * 100 + PHRASES_BYTES_MAX - 1) // PHRASES_BYTES_MAX
+            return self.text(400, f"The phrases take {pct}% of their space. Shorten them to save.")
         url, model, lang = f["url"] or "", f["model"] or "", f["lang"] or ""
         if not f["ssid"]:
             return self.text(400, "Enter the name of the Wi-Fi network.")
@@ -420,6 +442,11 @@ class Handler(BaseHTTPRequestHandler):
         old = d.cfg
         new["pass"] = f["pass"] or (old["pass"] if new["ssid"] == old["ssid"] else "")
         new["key"] = f["key"] or ("" if f["clearkey"] else old["key"])
+        # None of the fields: a page without phrases, and the stored ones stay.
+        if all(v is None for v in phrases):
+            new["phrases"] = old["phrases"]
+        else:
+            new["phrases"] = tidied
         changed = new["ssid"] != old["ssid"] or new["pass"] != old["pass"]
         d.cfg = new
         shown = {k: ("•" * len(v) if k in ("pass", "key") and v else v) for k, v in new.items()}

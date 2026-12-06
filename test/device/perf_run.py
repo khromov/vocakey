@@ -543,12 +543,12 @@ def frames(dev, settle):
         def settings_toggle():  # the gear, then back, every 1.5 s
             if time.monotonic() - phase["at"] < 1.5:
                 return
-            dev.send("back" if phase["open"] else "tap 184 362")
+            dev.send("back" if phase["open"] else "tap 104 362")
             phase["open"], phase["at"] = not phase["open"], time.monotonic()
 
         def settings_settled():  # `bench` draws what is up: the list, at rest
             if not phase["open"]:
-                dev.send("tap 184 362")
+                dev.send("tap 104 362")
                 phase["open"], phase["at"] = True, time.monotonic()
             dev.pump(max(0.0, 1.5 - (time.monotonic() - phase["at"])))
 
@@ -680,7 +680,7 @@ SHOTS = [
     ("ready", []),
     ("listening", ["ui state listening", "ui level 60", "ui clip 4200"]),
     ("transcribing", ["ui level off", "ui clip auto", "ui state transcribing"]),
-    ("settings", ["ui state ready", "step 60", "tap 184 362"]),
+    ("settings", ["ui state ready", "step 60", "tap 104 362"]),
     ("settings-wifi", ["tap 184 188"]),
     ("layout-picker", ["back", "step 60", "drag 184 330 184 200 350", "step 60", "tap 184 282"]),
     ("pwr-countdown", ["back", "step 60", "back", "step 60", "pwr long"]),

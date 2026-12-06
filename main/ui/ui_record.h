@@ -8,8 +8,9 @@
 //                                                above it; Undo and Send act on what was typed since the last Send
 //                                                (Undo a dictation at a time, newest first) and are dimmed when
 //                                                there is none
-//                (   gear   )                    Settings (Wi-Fi, with the settings page's address and PIN, is its
-//                                                first row)
+//          ( gear )   ( phrases )                Settings (Wi-Fi, with the settings page's address and PIN, is its
+//                                                first row), and Phrases: the stored phrases, one tap types one and
+//                                                strikes the Send key (ui_phrases.h)
 //
 //   * the big button is a circle at rest and a wave of 10 lobes while recording, slowly turning, its lobes as deep
 //     as the microphone is loud; pressing any of the three buttons squeezes it into a pill;
@@ -30,19 +31,22 @@
 #define RC_TEXT_HW 164.0f  // area, this far either side of the middle
 #define RC_SIDE_H 108.0f
 #define RC_SIDE_PAD 30.0f  // a side capsule is its cell minus this
-#define RC_SET_Y 362.0f  // the Settings button: alone under the row, in the middle, and big enough to hit without
-#define RC_SET_W 156.0f  // aiming — it is the way to everything that is not dictating
+#define RC_SET_Y 362.0f  // Settings and Phrases: a pair under the row, either side of the middle, each big enough to
+#define RC_SET_W 140.0f  // hit without aiming — Settings is the way to everything that is not dictating
 #define RC_SET_H 76.0f
+#define RC_SET_DX 80.0f  // each one's middle from the screen's: 20 px between them
 #define RC_RING_HW 4.0f
 #define RC_FILL_MIN_DEG 12.0f  // the ring's red stroke at the start of a recording, before it has grown at all
 #define RC_WARN_MS 15000   // the ring turns amber this long before the recording's cap
 #define C_NOT_READY 0x23453A     // the big button when a press would be refused
 #define C_ON_NOT_READY 0x7FA898
 
-static Press rc_grp[3], rc_center, rc_set;
+static Press rc_grp[3], rc_center, rc_low[2];
 static int rc_armed = -1, rc_last = 1;
-static bool rc_set_armed;  // the finger came down on Settings
-static float rc_set_mid;   // the gear's middle in the 32 px icon font (halo_text_mid)
+static int rc_low_armed = -1;  // the finger came down on Settings (0) or Phrases (1)
+// Their icons, the gear and a speech bubble, and each one's middle in the 32 px icon font (halo_text_mid)
+static const char *const RC_LOW_IC[2] = {"\uf013", "\uf4ad"};
+static float rc_low_mid[2];
 static bool rc_active;   // the screen is up this frame (record_update ran)
 static bool rc_talking;  // the on-screen button is holding a recording open
 static float rc_rot, rc_spin;
@@ -132,7 +136,7 @@ static void record_tick(float dt) {
   const bool held = f.down && rc_active;
   for (int i = 0; i < 3; i++) press_update(rc_grp[i], held && rc_armed == i && !(i == 1 && rec), dt, K_GROUP_PRESS);
   press_update(rc_center, held && rc_armed >= 0 && !rec, dt, K_GROUP_PRESS);
-  press_update(rc_set, held && rc_set_armed, dt);
+  for (int i = 0; i < 2; i++) press_update(rc_low[i], held && rc_low_armed == i, dt);
   rc_active = false;  // record_update sets it again while the screen is up
 
   if (rc_wave.x > 0.01f && rc_center.s.x < 0.001f) {  // the wave turns: −36° in 3 s (the shape repeats every 36°)
@@ -214,8 +218,11 @@ static void record_update(float dt) {
     // "Ready" and the line under it are the big button as well: the words say what a press will do, and a thumb
     // reaching for the button from above lands on them as often as on it. The status icons over them are not
     if (f.y0 >= RC_TEXT_TOP && f.y0 < CY - 80 && fabsf(f.x0 - CX) < RC_TEXT_HW) rc_armed = 1;
-    // Settings takes a touch a little outside its pill as well: nothing else is near it
-    rc_set_armed = fabsf(f.x0 - CX) < RC_SET_W / 2 + 14 && fabsf(f.y0 - RC_SET_Y) < RC_SET_H / 2 + 12;
+    // Settings and Phrases take a touch a little outside their pills as well: nothing else is near them, and the gap
+    // between the two goes half to each
+    rc_low_armed = fabsf(f.y0 - RC_SET_Y) < RC_SET_H / 2 + 12 && fabsf(f.x0 - CX) < RC_SET_DX + RC_SET_W / 2 + 14
+                       ? (f.x0 < CX ? 0 : 1)
+                       : -1;
     if (rc_armed == 1) {
       // Hold-to-talk: the recording starts the moment the finger lands, not when it lifts. The tone is bound to the
       // button, not to what the state machine makes of the press: a refused press still clicks (and then gets the
@@ -234,15 +241,16 @@ static void record_update(float dt) {
   if (rc_talking) {
     halo_finger_claim(&rc_talking);  // not a gesture, however far the finger moves; record_tick ends it
   } else {
-    if (f.dragging) rc_armed = -1, rc_set_armed = false;
+    if (f.dragging) rc_armed = -1, rc_low_armed = -1;
     if (f.tap && (rc_armed == 0 || rc_armed == 2)) {
       TONE(BEEP_PRESS);
       SM_POST(rc_armed == 0 ? EV_UNDO : EV_SEND);
     }
-    if (f.tap && rc_set_armed) halo_nav_open(SETTINGS);
+    if (f.tap && rc_low_armed == 0) halo_nav_open(SETTINGS);
+    if (f.tap && rc_low_armed == 1) halo_nav_open(PHRASES);
   }
   if (rc_armed >= 0) rc_last = rc_armed;
-  if (!f.down) rc_armed = -1, rc_set_armed = false;
+  if (!f.down) rc_armed = -1, rc_low_armed = -1;
 }
 
 // ---------- Layout and drawing ----------
@@ -252,7 +260,7 @@ static struct {
   float cx, cy, r_in, r_out, b_in, b_out;
   uint32_t c_btn;
 } BK;
-static Item rc_side[2], rc_side_ic[2], rc_big_ic, rc_set_bg, rc_set_ic, rc_st[4];
+static Item rc_side[2], rc_side_ic[2], rc_big_ic, rc_low_bg[2], rc_low_ic[2], rc_st[4];
 struct RcDmg {
   uint32_t h;
   float r[4];
@@ -383,15 +391,15 @@ static void record_layout(const HaloView &v0) {
   text_mid(rc_big_ic, ic56, "\uf130", MID_IC56, x[1], CY, 1, c_ic, 1, nullptr);  // the microphone, on the wave
   halo_view_commit(rc_big_ic, v);
 
-  // Settings: a pill, its corners squeezing from round to 18 while it is pressed
-  {
-    const float p = halo_clamp01(rc_set.s.x);
-    HaloItem &b = rc_set_bg;
-    b.kind = HI_RRECT, b.x = CX, b.y = RC_SET_Y, b.w = RC_SET_W, b.h = RC_SET_H, b.scale = 1;
+  // Settings and Phrases: pills, their corners squeezing from round to 18 while pressed
+  for (int i = 0; i < 2; i++) {
+    const float p = halo_clamp01(rc_low[i].s.x), x = CX + (i ? RC_SET_DX : -RC_SET_DX);
+    HaloItem &b = rc_low_bg[i];
+    b.kind = HI_RRECT, b.x = x, b.y = RC_SET_Y, b.w = RC_SET_W, b.h = RC_SET_H, b.scale = 1;
     b.r = RC_SET_H / 2 + (18 - RC_SET_H / 2) * p, b.color = C_SMALL, b.alpha = 1, b.on_black = true;
     halo_view_commit(b, v);
-    text_mid(rc_set_ic, ic32, "\uf013", rc_set_mid, CX, RC_SET_Y, 1, C_ON_SURFACE, 1, &b);
-    halo_view_commit(rc_set_ic, v);
+    text_mid(rc_low_ic[i], ic32, RC_LOW_IC[i], rc_low_mid[i], x, RC_SET_Y, 1, C_ON_SURFACE, 1, &b);
+    halo_view_commit(rc_low_ic[i], v);
   }
   if (rc_wave.x > 0.01f || rc_title.t < 0.4f || rc_sub.t < 0.4f) halo_subpixel = true;
 }
@@ -404,17 +412,17 @@ static void record_draw() {
   shape_draw(BK.cx, BK.cy, BK.kr, BK.r_in, BK.r_out, 0, &BK.rk);
   shape_draw(BK.cx, BK.cy, BK.kb, BK.b_in, BK.b_out, BK.c_btn, nullptr);
   halo_item_draw(rc_big_ic);
-  halo_item_draw(rc_set_bg), halo_item_draw(rc_set_ic);
+  for (int i = 0; i < 2; i++) halo_item_draw(rc_low_bg[i]), halo_item_draw(rc_low_ic[i]);
 }
 
 static void record_enter() {
-  rc_armed = -1, rc_set_armed = false;
+  rc_armed = -1, rc_low_armed = -1;
 }
 
 static const HaloScreen RECORD = {record_enter, record_update, record_layout, record_draw, false, 0};
 
 static void record_build() {
-  rc_set_mid = halo_text_mid(ic32, "\uf013");
+  for (int i = 0; i < 2; i++) rc_low_mid[i] = halo_text_mid(ic32, RC_LOW_IC[i]);
   line_set(rc_title, "Starting", t_title, C_ON_SURFACE);
   rc_title.t = rc_sub.t = 9;
 }

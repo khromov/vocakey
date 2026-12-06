@@ -18,7 +18,7 @@ typedef enum {
     ST_RECORDING,
     ST_UPLOADING,
     ST_TYPING,
-    ST_SENDING,   /* firing the Send chord or the Undo backspaces */
+    ST_SENDING,   /* firing the Send chord or the Undo backspaces, or typing a phrase and its Send chord */
     ST_NOT_READY, /* was ready, lost a precondition */
     ST_ERROR,
     ST_COUNT,
@@ -62,6 +62,10 @@ typedef enum {
      * only once it is held past a tap does BOOT post EV_BTN_PRESS, and with
      * it the "not ready" hint. */
     EV_BTN_PRESS_QUIET,
+    /* A phrase chosen on the Phrases screen (app_sm_phrase() says which):
+     * type it, then strike the Send key. It needs a computer to type into,
+     * not the network. */
+    EV_PHRASE,
     EV_COUNT,
 } app_event_t;
 
@@ -97,6 +101,7 @@ enum {
     ACT_UNDO           = 1u << 16, /* backspace the newest unsent dictation away */
     ACT_CONFIG_RELOAD  = 1u << 17, /* re-read the stored settings and apply them */
     ACT_WIFI_RESTART   = 1u << 18, /* stop the station and rejoin with the reloaded settings */
+    ACT_PHRASE         = 1u << 19, /* type the chosen phrase, then strike the Send chord */
 };
 
 typedef struct {

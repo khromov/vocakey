@@ -15,7 +15,9 @@ form.html is the page as the browser gets it, written a line at a time:
 Inside <script>, write non-ASCII as \\uXXXX: the page is served without a charset header.
 
 The endpoint and model fields' value attributes, and the summary line above them, must be the firmware's defaults
-in main/config_store.h: their reset buttons put those values back. Either mode fails while they differ.
+in main/config_store.h: their reset buttons put those values back. The phrase fields must be PHRASES_MAX of them,
+each with maxlength PHRASES_BYTES_MAX, their shared space (components/core/include/core/phrases.h), which the page's
+script reads for its bar. Either mode fails while they differ.
 """
 import re
 import sys
@@ -26,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 HTML = ROOT / "tools/portal/form.html"
 C_FILE = ROOT / "main/provisioning.c"
 DEFAULTS = ROOT / "main/config_store.h"
+PHRASES = ROOT / "components/core/include/core/phrases.h"
 NAME = "PAGE_FORM"
 HEX = set("0123456789abcdefABCDEF")
 
@@ -84,6 +87,20 @@ def stale_defaults(html: str) -> list:
     return bad
 
 
+def stale_phrases(html: str) -> list:
+    """Where the page's phrase fields differ from components/core/include/core/phrases.h: PHRASES_MAX of them,
+    ph0 up, each with their shared space, PHRASES_BYTES_MAX, as its maxlength (the script's bar reads it there)."""
+    h = PHRASES.read_text(encoding="utf-8")
+    want = {k: int(re.search(rf"#define\s+{k}\s+(\d+)", h)[1]) for k in ("PHRASES_MAX", "PHRASES_BYTES_MAX")}
+    fields = re.findall(r"<input id=(ph\d+) name=(ph\d+) maxlength=(\d+)", html)
+    bad = []
+    if [f[0] for f in fields] != [f"ph{i}" for i in range(want["PHRASES_MAX"])]:
+        bad.append(f"{len(fields)} phrase fields, not ph0..ph{want['PHRASES_MAX'] - 1}")
+    bad += [f"{i} has maxlength={m}, not {want['PHRASES_BYTES_MAX']}" for i, n, m in fields
+            if i != n or int(m) != want["PHRASES_BYTES_MAX"]]
+    return bad
+
+
 def main() -> int:
     check = sys.argv[1:] == ["--check"]
     if sys.argv[1:] and not check:
@@ -95,6 +112,10 @@ def main() -> int:
     stale = stale_defaults(HTML.read_text(encoding="utf-8"))
     if stale:
         sys.exit(f"{HTML.relative_to(ROOT)} disagrees with {DEFAULTS.relative_to(ROOT)} on the service defaults:\n  "
+                 + "\n  ".join(stale))
+    stale = stale_phrases(HTML.read_text(encoding="utf-8"))
+    if stale:
+        sys.exit(f"{HTML.relative_to(ROOT)} disagrees with {PHRASES.relative_to(ROOT)} on the phrase fields:\n  "
                  + "\n  ".join(stale))
     src = C_FILE.read_text(encoding="utf-8")
     pattern = re.compile(

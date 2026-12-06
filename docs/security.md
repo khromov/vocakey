@@ -31,8 +31,12 @@ That is not a bug. It is the consequence of a deliberate choice:
   leave it in a shared office, or sell it without erasing first.
 - **Use "Erase stored credentials"** on the settings page before the board
   leaves your hands. It clears the whole NVS namespace (credentials, endpoint,
-  settings PIN, the device's own preferences) and forgets every paired
-  Bluetooth computer.
+  settings PIN, phrases, the device's own preferences) and forgets every
+  paired Bluetooth computer.
+- **Phrases are not secret either.** They are stored in plaintext beside the
+  settings, the settings page hands them back to whoever may see the settings,
+  and the device shows their start on screen. A phrase is typed and then sent,
+  which is exactly how a password is entered: do not keep one as a phrase.
 - **Never distribute a firmware binary built from a tree containing
   `main/secrets.h`.** That file is gitignored, and `config_store.c` only reads
   it to seed NVS on a development build, but a binary built with it has your

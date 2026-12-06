@@ -6,6 +6,7 @@
 #include "ble_kbd.h"
 #include "core/keymap.h"
 #include "core/pace.h"
+#include "core/phrases.h"
 #include "core/typeplan.h"
 #include "core/textnorm.h"
 #include "esp_check.h"
@@ -18,20 +19,21 @@
 
 static const char *TAG = "hid";
 
-/* Sized from the transcript cap so a max-length dictation is never cut here;
+/* Sized from the transcript cap so a max-length dictation is never cut here,
+ * or from the phrases' space, which one phrase may fill, whichever is larger;
  * lives in PSRAM because internal RAM is the scarce resource. */
-#define TYPE_CAP STT_TRANSCRIPT_CAP
+#define TYPE_CAP (STT_TRANSCRIPT_CAP > PHRASES_BYTES_MAX + 1 ? STT_TRANSCRIPT_CAP : PHRASES_BYTES_MAX + 1)
 
-/* The typing task does one of three things per wake-up. s_op says which; it is
+/* The typing task does one of four things per wake-up. s_op says which; it is
  * set before the notify and read once at the top of the loop, so a single
  * writer at a time is guaranteed by the state machine that drives it. */
-typedef enum { OP_TYPE, OP_SEND, OP_UNDO } hid_op_t;
+typedef enum { OP_TYPE, OP_SEND, OP_UNDO, OP_PHRASE } hid_op_t;
 
-static char *s_text; /* TYPE_CAP bytes, allocated on first hid_kbd_type() */
+static char *s_text; /* TYPE_CAP bytes, allocated on first use (text_buf()) */
 static TaskHandle_t s_task;
 static volatile bool s_abort;
 static volatile hid_op_t s_op;
-static uint8_t s_send_mod, s_send_key; /* the chord OP_SEND strikes */
+static uint8_t s_send_mod, s_send_key; /* the chord OP_SEND and OP_PHRASE strike */
 static int s_undo_chars;               /* the Backspaces OP_UNDO strikes */
 
 /* What the last OP_TYPE put on screen, and over which link: written by the
@@ -386,18 +388,20 @@ static bool emit(uint32_t codepoint, size_t *skipped)
     return true;
 }
 
-static void type_out(const char *s)
+/* Types `s` a character at a time into the operation's host. False if it was
+ * cut short (an abort, the host gone, a report that did not go out); the
+ * caller reports that. *chars: the codepoints read, *skipped: those the
+ * layout cannot type, which typed nothing. */
+static bool type_chars(const char *s, size_t *chars, size_t *skipped)
 {
     const size_t len = strlen(s);
-    size_t i = 0, skipped = 0, chars = 0;
-
-    s_last_typed_units = 0; /* until it has all landed */
+    size_t i = 0;
+    *chars = *skipped = 0;
 
     while (i < len) {
         if (s_abort || !host_up(s_host)) {
             ESP_LOGW(TAG, "typing aborted at byte %u/%u", (unsigned)i, (unsigned)len);
-            app_sm_post(EV_TYPE_ABORT);
-            return;
+            return false;
         }
 
         uint32_t cp;
@@ -406,12 +410,24 @@ static void type_out(const char *s)
             break;
         }
         i += used;
-        chars++;
+        (*chars)++;
 
-        if (!emit(cp, &skipped)) {
-            app_sm_post(EV_TYPE_ABORT);
-            return;
+        if (!emit(cp, skipped)) {
+            return false;
         }
+    }
+    return true;
+}
+
+static void type_out(const char *s)
+{
+    size_t skipped = 0, chars = 0;
+
+    s_last_typed_units = 0; /* until it has all landed */
+
+    if (!type_chars(s, &chars, &skipped)) {
+        app_sm_post(EV_TYPE_ABORT);
+        return;
     }
 
     /* One backspace undoes one grapheme, so Undo counts characters that landed
@@ -439,7 +455,7 @@ static void type_out(const char *s)
         ESP_LOGW(TAG, "%u characters could not be typed on the %s layout", (unsigned)skipped,
                  s_layout->name);
     }
-    ESP_LOGI(TAG, "typed %u bytes (%u undoable characters) over %s", (unsigned)len,
+    ESP_LOGI(TAG, "typed %u bytes (%u undoable characters) over %s", (unsigned)strlen(s),
              (unsigned)units, host_name(s_host));
     app_sm_post(EV_TYPE_DONE);
 }
@@ -457,6 +473,27 @@ static void send_chord(uint8_t mod, uint8_t key)
     }
     ESP_LOGI(TAG, "sent chord mod=0x%02x key=0x%02x", mod, key);
     app_sm_post(EV_TYPE_DONE);
+}
+
+/* A phrase: its text, then the Send chord, over the one host the operation
+ * picked, and reported back once, as a Send is. It is not Undo's: the chord
+ * submits it, so what the last dictation left for Send and Undo
+ * (s_last_typed_units, s_last_typed_link) is not touched -- the state machine
+ * forgets that stack itself. No trailing space either: the chord follows. */
+static void type_phrase(const char *s)
+{
+    size_t skipped = 0, chars = 0;
+    if (!type_chars(s, &chars, &skipped)) {
+        app_sm_post(EV_TYPE_ABORT);
+        return;
+    }
+    if (skipped > 0) {
+        ESP_LOGW(TAG, "%u characters of the phrase could not be typed on the %s layout",
+                 (unsigned)skipped, s_layout->name);
+    }
+    ESP_LOGI(TAG, "typed a phrase (%u characters) over %s", (unsigned)(chars - skipped),
+             host_name(s_host));
+    send_chord(s_send_mod, s_send_key);
 }
 
 /* Cut short between a press and its release, a key stays down on the host,
@@ -520,6 +557,12 @@ static void type_task(void *arg)
                 app_sm_post(EV_TYPE_DONE);
                 continue;
             }
+            if (s_op == OP_PHRASE) {
+                ESP_LOGW(TAG, "no host; would have typed the phrase \"%s\", then mod=0x%02x key=0x%02x",
+                         s_text, s_send_mod, s_send_key);
+                app_sm_post(EV_TYPE_DONE);
+                continue;
+            }
 #endif
             ESP_LOGW(TAG, "no host to type into");
             app_sm_post(EV_TYPE_ABORT);
@@ -546,6 +589,7 @@ static void type_task(void *arg)
         switch (s_op) {
         case OP_SEND: send_chord(s_send_mod, s_send_key); break;
         case OP_UNDO: undo_backspaces(); break;
+        case OP_PHRASE: type_phrase(s_text); break;
         case OP_TYPE:
         default:      type_out(s_text); break;
         }
@@ -581,16 +625,24 @@ void hid_kbd_set_layout(const char *name)
     ESP_LOGI(TAG, "typing with the %s layout", s_layout->name);
 }
 
+/* The text the typing task types, TYPE_CAP bytes of PSRAM, made on first use.
+ * Only from the state machine's task, which never starts an operation while
+ * one is running. */
+static char *text_buf(void)
+{
+    if (s_text == NULL) {
+        s_text = heap_caps_malloc(TYPE_CAP, MALLOC_CAP_SPIRAM);
+    }
+    return s_text;
+}
+
 esp_err_t hid_kbd_type(const char *utf8)
 {
     if (s_task == NULL || utf8 == NULL) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (s_text == NULL) {
-        s_text = heap_caps_malloc(TYPE_CAP, MALLOC_CAP_SPIRAM);
-        if (s_text == NULL) {
-            return ESP_ERR_NO_MEM;
-        }
+    if (text_buf() == NULL) {
+        return ESP_ERR_NO_MEM;
     }
     snprintf(s_text, TYPE_CAP, "%s", utf8);
     /* Zero now, not when the typing task gets to it: a late EV_TYPE_DONE from
@@ -613,6 +665,28 @@ esp_err_t hid_kbd_send(uint8_t mod, uint8_t key)
     s_abort    = false;
     xTaskNotifyGive(s_task);
     return ESP_OK;
+}
+
+esp_err_t hid_kbd_phrase(const char *utf8, uint8_t mod, uint8_t key)
+{
+    if (s_task == NULL || utf8 == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (text_buf() == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    snprintf(s_text, TYPE_CAP, "%s", utf8);
+    s_send_mod = mod;
+    s_send_key = key;
+    s_op       = OP_PHRASE;
+    s_abort    = false;
+    xTaskNotifyGive(s_task);
+    return ESP_OK;
+}
+
+bool hid_kbd_can_type(const char *utf8)
+{
+    return phrase_typeable(s_layout, utf8);
 }
 
 int hid_kbd_last_typed(hid_link_t *link)

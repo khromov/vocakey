@@ -70,6 +70,19 @@ esp_err_t hid_kbd_type(const char *utf8);
  * Send submits a dictation -- typically Enter, or a modifier + Enter. */
 esp_err_t hid_kbd_send(uint8_t mod, uint8_t key);
 
+/* Types `utf8` (a stored phrase, already tidied: core/phrases.h) and then
+ * strikes the chord, as hid_kbd_send() does, over one host, on the typing
+ * task; reports back once, with EV_TYPE_DONE or EV_TYPE_ABORT. Unlike
+ * hid_kbd_type() it adds no trailing space and leaves hid_kbd_last_typed()
+ * as it was: the chord has submitted the phrase, and there is nothing of it
+ * for Send or Undo. */
+esp_err_t hid_kbd_phrase(const char *utf8, uint8_t mod, uint8_t key);
+
+/* True if the layout typing goes out with now can type every character of
+ * `utf8` (phrase_typeable(), core/phrases.h). From the state machine's task,
+ * which is also what changes the layout. */
+bool hid_kbd_can_type(const char *utf8);
+
 /* What the last hid_kbd_type() put on screen: the characters that advanced
  * the cursor, including any trailing space, so that this many Backspaces take
  * it back exactly. *link (may be NULL) is the link it went over. Read it after

@@ -1,5 +1,6 @@
 #include "app_sm.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "audio_capture.h"
@@ -11,6 +12,7 @@
 #include "core/undo.h"
 #include "stt_client.h"
 #include "config_store.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -58,7 +60,23 @@ static hid_link_t s_undo_link = HID_LINK_NONE;
  * take three dictations back. Never more than the stack still holds. Written
  * only by the sm task. */
 static int s_undo_queued;
-static bool s_undoing; /* ST_SENDING is running an Undo, not a Send */
+static bool s_undoing; /* ST_SENDING is running an Undo, not a Send or a phrase */
+
+/* The phrase the next EV_PHRASE types: which one the screen asked for, and
+ * from which list (app_sm_phrase(), from any task, under s_phrase_mux; -1 once
+ * taken), and its text, read from the store by this task as it takes the
+ * event. One phrase may be all of PHRASES_BYTES_MAX, so the text has its room
+ * from the PSRAM heap, for that one turn of the loop (phrase_drop()). */
+static portMUX_TYPE s_phrase_mux = portMUX_INITIALIZER_UNLOCKED;
+static int s_phrase_index = -1;
+static uint32_t s_phrase_gen;
+static char *s_phrase;
+
+static void phrase_drop(void)
+{
+    free(s_phrase);
+    s_phrase = NULL;
+}
 
 static void forget_all(void)
 {
@@ -138,6 +156,30 @@ static void forget_if_link_changed(void)
         forget_all();
         ui_set_pending(false);
     }
+}
+
+void app_sm_phrase(int index, uint32_t gen)
+{
+    if (index < 0) {
+        return;
+    }
+    taskENTER_CRITICAL(&s_phrase_mux);
+    s_phrase_index = index;
+    s_phrase_gen   = gen;
+    taskEXIT_CRITICAL(&s_phrase_mux);
+    app_sm_post(EV_PHRASE);
+}
+
+/* Takes the phrase asked for: -1 if it was taken already (an EV_PHRASE for a
+ * request a later one replaced). */
+static int take_phrase(uint32_t *gen)
+{
+    taskENTER_CRITICAL(&s_phrase_mux);
+    const int k = s_phrase_index;
+    *gen = s_phrase_gen;
+    s_phrase_index = -1;
+    taskEXIT_CRITICAL(&s_phrase_mux);
+    return k;
 }
 
 app_state_t app_sm_state(void) { return s_state; }
@@ -332,6 +374,20 @@ static void run_actions(uint32_t actions)
             app_sm_post(EV_TYPE_ABORT);
         }
     }
+    if (actions & ACT_PHRASE) {
+        /* The Send chord at its end submits everything typed so far, as Send
+         * does: none of it is Undo's now. A new thing done also clears what
+         * went wrong last time, as a new recording does. */
+        forget_all();
+        s_undoing = false;
+        clear_msg();
+        uint8_t mod, key;
+        send_key_chord(s_cfg.send_key, &mod, &key);
+        /* The typing task takes a copy: the room goes at the end of this turn. */
+        if (s_phrase == NULL || hid_kbd_phrase(s_phrase, mod, key) != ESP_OK) {
+            app_sm_post(EV_TYPE_ABORT);
+        }
+    }
     if (actions & ACT_UNDO) {
         /* The newest dictation, and only that one: the next Undo takes the
          * one before it. */
@@ -473,6 +529,38 @@ static void sm_task(void *arg)
 
         forget_if_link_changed(); /* before the guards: has_pending is about the link of now */
 
+        /* A phrase is read from the store before the machine is asked. The
+         * screen named it by its place in the list it showed; if the list has
+         * been saved again since, that place may hold another phrase, which
+         * would be typed and sent: so nothing goes, and only a word on the
+         * screen changes. Nor does a phrase that the layout cannot type
+         * whole: with the Send key after it, what was left out would be
+         * missing from what is sent, or nothing but the Send key would be. A
+         * request taken already, or one the machine is too busy for, is
+         * dropped (the screen offers phrases only when quiet). */
+        if (ev == EV_PHRASE) {
+            uint32_t gen;
+            const int k = take_phrase(&gen);
+            if (k < 0 || !sm_is_quiet(s_state)) {
+                continue;
+            }
+            s_phrase = heap_caps_malloc(PHRASES_BYTES_MAX + 1, MALLOC_CAP_SPIRAM);
+            const esp_err_t got = s_phrase == NULL ? ESP_ERR_NO_MEM
+                                : config_load_phrase(k, gen, s_phrase, PHRASES_BYTES_MAX + 1);
+            const char *why = got == ESP_ERR_INVALID_STATE ? "Phrases changed, pick again"
+                            : got == ESP_ERR_NO_MEM         ? "Out of memory"
+                            : got != ESP_OK                 ? "Phrase not found"
+                            : !hid_kbd_can_type(s_phrase)   ? "This layout can't type that phrase"
+                                                            : NULL;
+            if (why != NULL) {
+                ESP_LOGW(TAG, "phrase %d not typed: %s", k + 1, why);
+                phrase_drop();
+                beeper_play(BEEP_ERROR);
+                show_error(why);
+                continue;
+            }
+        }
+
         /* Another Undo while one is still backspacing: queue it rather than
          * drop it, and run it when this one is done (below). */
         if (ev == EV_UNDO && s_state == ST_SENDING) {
@@ -543,6 +631,7 @@ static void sm_task(void *arg)
         }
 
         run_actions(out.actions);
+        phrase_drop(); /* typed (the typing task has its copy), or not taken */
         ui_set_pending(undo_depth(&s_undo) > 0); /* after run_actions: Send and Undo take from it */
 
         /* A hint is true only while the thing it names is missing. The moment

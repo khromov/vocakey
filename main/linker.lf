@@ -7,7 +7,8 @@
 #   ui            the screens' items, strings and state (about 16 KB): Halo's frame task and the UI worker
 #   beeper        the three tones' samples (5.8 KB): the beeper task, and i2s_channel_write copies them into the
 #                 driver's own DMA buffers
-#   provisioning  the settings page's form body, config copies and Wi-Fi scan list (4.7 KB): the httpd and dns tasks
+#   provisioning  the settings page's config copies and Wi-Fi scan list (2.4 KB): the httpd and dns tasks (a save's form
+#                 body and the phrases come from the PSRAM heap, for as long as the request runs)
 #   config_store  config_update's copy of the settings (NVS writes from PSRAM go through esp_flash's bounce buffer)
 #   app_sm        the state machine's copy of the settings and its Undo stack: the sm task, read by other tasks
 # board.c (written in the I2S receive interrupt) and audio_capture.c (the recorder's chunk buffers) stay internal.
