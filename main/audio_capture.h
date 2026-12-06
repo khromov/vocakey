@@ -62,10 +62,13 @@ void audio_record_cut(int64_t at_us);
 
 /* Levels the finished clip for the transcriber (CONFIG_VOCAKEY_AUDIO_LEVEL,
  * core/cleanup.h), in place: the samples only, never the length or the WAV
- * header. Only for a clip that is about to be uploaded: it costs about 5 ms
- * per second of audio, which a clip that is dropped (a tap, Wi-Fi lost
- * mid-dictation) should not pay. After audio_record_end(); app_sm.c runs it
- * while the upload connects (stt_body_ready()). */
+ * header. Its first pass (the high-pass and the frames) ran as the clip was
+ * recorded; this is the rest: the level, the gain, the limiter, the fades,
+ * about 3 ms per second of audio (5 beside the Transcribing screen's
+ * animation). Only for a clip that is about to be uploaded, which a clip that
+ * is dropped (a tap, Wi-Fi lost mid-dictation) should not pay. After
+ * audio_record_end(); app_sm.c runs it while the upload connects
+ * (stt_body_ready()). Once per recording. */
 void audio_clip_level(void);
 
 /* True once a completed clip is long enough and loud enough to be worth
@@ -90,7 +93,18 @@ void audio_clip_discard(void);
 #if PERF_HARNESS
 /* For `stt bench` (perf_bench.c), bring-up builds only: makes the clip `n`
  * samples that fill() writes, as audio_record_end() would leave a recording
- * of them, so that the upload path levels and sends them like a dictation.
- * Refused (false) while a recording runs, or past AUDIO_MAX_SECONDS. */
+ * of them, so that the upload path levels and sends them like a dictation:
+ * fed to the level stage's first pass as the capture task feeds a recording,
+ * timed and logged, so that audio_clip_level() does what a release does.
+ * Refused (false) while a recording runs, or past AUDIO_MAX_SECONDS, and
+ * given up (false) if a press comes while it loads. On true the bench holds
+ * the clip and the level stage until audio_clip_unload(): a recording's
+ * start waits for that, so the bench levels it, and starts its upload, before
+ * letting go. */
 bool audio_clip_load(void (*fill)(int16_t *pcm, size_t n), size_t n);
+
+/* Lets go of the clip after audio_clip_load(). False if a press has been
+ * waiting for it: that recording starts now, over the clip, so an upload of
+ * it still running is not the clip loaded. */
+bool audio_clip_unload(void);
 #endif

@@ -455,6 +455,8 @@ def parse_stt(lines):
         if m:
             cur.update(connect_ms=int(m.group(1)), waited_ms=int(m.group(2)), body_ms=int(m.group(3)),
                        kbps=int(m.group(4)), answer_ms=int(m.group(5)), total_ms=int(m.group(6)))
+        if re.search(r"bench: stt \d+/\d+: .*not a measurement", t):
+            cur["void"] = True  # a press came while the run levelled: its recording went over the upload
         m = BENCH.search(t)
         if m:
             cur.update(run=int(m.group(1)), runs=int(m.group(2)), secs=int(m.group(3)), result=m.group(4))
@@ -606,7 +608,7 @@ def cmd_run(a):
                 for r in runs:
                     print(f"  {r.get('secs')} s: {r.get('result')} connect {r.get('connect_ms')} body {r.get('body_ms')}"
                           f" ({r.get('kbps')} KB/s) answer {r.get('answer_ms')} end-to-end {r.get('end_to_end_ms')} ms")
-                refused = [t for _, t in dev.lines[i:j + 1] if "refused" in t]
+                refused = [t for _, t in dev.lines[i:j + 1] if "refused" in t or "not a measurement" in t]
                 if refused:
                     print("  " + refused[0], file=sys.stderr)
             hosts = {r.get("host") for r in res["stt"] if r.get("host")}
@@ -830,7 +832,7 @@ def metrics(run):
         m["stt: cpu MHz, Transcribing up"] = run["stt_cpu_mhz"]
     for secs in sorted({r.get("secs") for r in stt if r.get("secs")}):
         rs = [r for r in stt if r.get("secs") == secs]
-        ok = [r for r in rs if r.get("result") == "OK"]
+        ok = [r for r in rs if r.get("result") == "OK" and not r.get("void")]
         m[f"stt {secs:>2} s: ok of runs"] = f"{len(ok)}/{len(rs)}"
         for k in ("level_ms", "connect_ms", "waited_ms", "body_ms", "kbps", "answer_ms", "total_ms",
                   "end_to_end_ms", "limited"):

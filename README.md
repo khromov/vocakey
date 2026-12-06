@@ -393,7 +393,8 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   orient.c         upright, upside down, or picked by the QMI8658 accelerometer
   config_store.c   settings in NVS, plaintext (see docs/security.md)
   provisioning.c   the settings page: SoftAP + captive portal, and on the LAN
-  audio_capture.c  16 kHz mono into one static PSRAM clip
+  audio_capture.c  16 kHz mono into one static PSRAM clip, high-passed as it is
+                   recorded; levelled at the release (core/cleanup.c)
   stt_client.c     streams multipart straight out of PSRAM; never copies the WAV;
                    resumes the last upload's TLS session
   hid_kbd.c        composite CDC + HID, so installing HID does not blind the console

@@ -31,7 +31,12 @@ CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 # option ESP-IDF raises the receive ones from 10 and makes the send ones
 # static). The display's DMA buffers (two bands of 11.8 KB, components/halo)
 # must be internal too, and internal RAM is the pool this board runs out of
-# first.
+# first. 8 send buffers would give 13.9 KB of it back, but with the send
+# buffer below they slow the upload: measured 2026-12-05 on a quiet network,
+# 8 to 10 % less KB/s, a 30 s clip's transcript 0.2 s later. A frame that
+# finds every send buffer busy waits in the driver's queue of 32 (lwIP's own
+# buffers, PSRAM): with 16, one in five to seven of an upload's frames does,
+# and none has been refused.
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 
 # TCP send buffer: how much of a clip's upload lwIP holds unacknowledged.
@@ -39,11 +44,12 @@ CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 # request may write again only once half the buffer is free, so about 4 KB
 # went out per round trip, and over this board's Wi-Fi a round trip to the
 # endpoint takes 25 ms and often 60 (a laptop on the same network: 4 ms).
-# 32 KB, as in Espressif's ESP32-S3 + PSRAM throughput profiles, sends about
-# 280 KB/s: a 30 s clip's transcript comes 2.8 s sooner. lwIP allocates the
-# queued segments from PSRAM (the option above); the internal heap's low
-# point does not move.
-CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
+# 64 KB (65535: the most lwIP takes without window scaling) sends about
+# 460 KB/s to OpenAI, against 320 at 32 KB: a 30 s clip's transcript comes
+# 0.7 s sooner (and 32 KB had already made it 2.8 s sooner than 5.7). lwIP
+# allocates the queued segments from PSRAM (the option above); the internal
+# heap's low point does not move.
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=65535
 
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 

@@ -19,7 +19,7 @@ session with the owner (typing, buttons, touch, power).
 | Internal heap free (largest block): at Ready / after the first upload | 82 KB (31) / 82 KB (31) | 159 KB (86) / 158 KB (72) |
 | Internal heap, lowest point after uploads | 38 KB | 104–110 KB |
 | TLS connect, later dictations | 1.3–1.4 s | 27–60 ms (session tickets) |
-| Upload rate, Bluetooth connected / off | ~156 / ~380–410 KB/s | ~280–330 / ~500–560 KB/s |
+| Upload rate as written to the socket, Bluetooth connected / off | ~156 / ~380–410 KB/s | ~280–330 / ~500–560 KB/s |
 | 5 s dictation, release → transcript (later dictations) | ~2.7 s | ~1.4–1.6 s |
 | Bluetooth typing (`kbd type`, macOS) | 25.3 ms/char | 17.6 ms/char on a dimmed screen (80 MHz); 16.8 lit, as a dictation types (a test build, reports zeroed) |
 | USB typing / Undo (real dictations, macOS) | 12.06 / 12.01 ms/char | 7.98 / 7.93 ms/char |
@@ -39,7 +39,7 @@ In the acceptance session, every text typed matched exactly. Recordings still st
 | C1–C4 | Done. The Bluetooth descriptor change ships without a migration path (owner's decision) | `c59d34a` |
 | R1–R7 | Done: +41.6 KB internal (R5 gave 2.9 KB, not 3.6) | `993e0bb` |
 | L1 | Done: the levelling time comes off release → upload | `8218045` |
-| L2 | Done: 1.8× upload rate; 30 s clip −2.8 s, 60 s clip −5.6 s | `b0f59a9` |
+| L2 | Done: 1.8× upload rate; 30 s clip −2.8 s, 60 s clip −5.6 s. Then 64 KB instead of 32: 1.46× again to OpenAI as written to the socket (318 → 464 KB/s; about 1.4× delivered, since the timing's body ends with up to the send buffer still queued), a 30 s clip −0.7 s end to end; 1.3× to a LAN server | `b0f59a9`, `perf-followups` |
 | L4 | Done: answer −68 to −107 ms (fixed-delay server; OpenAI's spread hides it) | `5edc0ed` |
 | T1 | Done: USB 12 → 8 ms/char, confirmed in acceptance | `3b59142` |
 | S1+S2 | Done: +26 KB; 32-minute flash-write soak clean | `f1d8779` |
@@ -51,22 +51,24 @@ In the acceptance session, every text typed matched exactly. Recordings still st
 | T2 | Done: Bluetooth 25 → 17 ms/char. Also fixes a back-pressure check that counted the wrong mbuf pool, which could abort typing with a key held | `6190b32` |
 | L6 | Done: bit-exact; loud clips level in half the time | `252c977` |
 | #16 idle CPU (owner) | Done: dimmed or dark, Halo computes a frame on every 4th refresh | `b53f97f` |
-| W1 | **Not done.** The buffers are internal (66.7 KB); TX 16 → 8 would free 13.9 KB, but uploads couldn't be measured on the congested network and leaned worse. Docs corrected | `8467959` |
+| W1 | **Not done.** The buffers are internal (66.7 KB); TX 16 → 8 would free 13.9 KB. Measured on a quiet network (7 interleaved boots of each combination): neutral with the 32 KB send buffer, but with 64 KB uploads run 8–10 % slower (a 30 s clip +0.2 s). Left at 16 | `8467959`, `perf-followups` |
 | #17 association (owner) | Done. A reset leaves a stale PMF association, and the driver then blacklisted the AP. Now it retries at once, and a PWR power-off leaves Wi-Fi cleanly | `1aa49d7` |
 | P3 panel Sleep In (owner) | Done, when Always On is off | `02cfd8e` |
 | 80 MHz while dimmed or dark (owner) | Done; 190-minute soak clean | `a9a01ef` |
 | #18 PIE (owner) | Band clear and 180° turn 3× faster; nothing else here can use it. Safe in tasks, never in ISRs | `f052de1` |
 | Always On touch (owner) | Done: a touch on the dimmed screen acts at once; a black screen's first touch only wakes | `cf516d2` |
+| L7 (follow-up) | Done, byte-exact: the high-pass and the frame energies run on the capture task as the clip is recorded (about 0.5 % of core 1 while recording, 8 KB PSRAM, 80 B internal). With a resumed TLS session, a 15 s clip waits 33 ms for levelling instead of 114 (5 s: 2 instead of 38); the release's part of levelling is 40–50 % shorter, and what is left is the gain pass over the clip in PSRAM | `perf-followups` |
 | Two reviews of the branch | Fixed: a Bluetooth release given up on behind a stalled link left a key repeating on the host; a PWR hold's Wi-Fi leave hid the drop from the state machine and a failed rejoin was never retried; a brightness command went to the sleeping panel; Send and Undo let the screen dim and sleep at 80 MHz; the harness benched uploads at 80 MHz on a dimmed screen (since `a9a01ef`: TLS 3.4 s instead of 1.4). The clock switch's timing is now stated as a residual risk | `775a519`, `a1485a0`, `f05c10b`; the harness with this row |
 
 **Not done, and worth knowing:**
 
 - **Deferred (owner's call):** the DHCP ARP check (1–2.5 s per join), the PSRAM memtest (433 ms per boot), dropping
-  release reports, the ECC tables (mostly moot now that TLS resumes), and streaming the high-pass into capture.
-  The last one matters more now: with TLS resuming in ~30 ms, levelling a real voice (200–260 ms, limiter engaged) is
-  back on the critical path, about 120–185 ms waited in the acceptance session.
-- **W1 TX = 8**, and a 64 KB TCP send buffer (408–421 KB/s in a diagnostic run, against 281 KB/s for 32 KB): try both
-  on a quiet network, together, since more data in flight needs more TX slots.
+  release reports, and the ECC tables (mostly moot now that TLS resumes). Streaming the high-pass into capture (L7)
+  was done afterwards, because with TLS resuming in ~30 ms levelling was back on the critical path (120–185 ms waited
+  in the acceptance session). What is left of it at the release, about 5 ms per second of audio beside the
+  Transcribing screen, is the gain pass, which could only go further by applying the gain as the body is sent.
+- **W1 TX = 8**: with the 64 KB send buffer, 13.9 KB of internal RAM costs 8–10 % of the upload rate. Worth it only
+  if internal RAM runs short again; 12 buffers were not tried.
 - **Not tested:**
   - Windows and Linux hosts (USB pacing, Bluetooth interval pacing, the connection-parameter request);
   - an SPI peripheral, if one is ever added (R4 would need turning back on);
@@ -74,6 +76,8 @@ In the acceptance session, every text typed matched exactly. Recordings still st
 - C2's slow-trickle client can still hold the settings server for content-length × 5 s; there is no total deadline.
 - The 80 ↔ 240 MHz switch comes whenever the screen dims or lights, not only when both cores are idle as ESP-IDF's
   own scaling does: a busy-wait under way then ends early or late (`docs/hardware.md`). No fault seen.
+- With the 64 KB send buffer, a TCP retransmission timeout resends up to 64 KB of unacknowledged data instead of 32,
+  so on a congested network the gain could shrink. Untested.
 
 ## How this was made
 

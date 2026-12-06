@@ -57,8 +57,21 @@ static int16_t s_chunk[CHUNK_SAMPLES];
 static int16_t s_kept[CHUNK_SAMPLES];
 
 #if CONFIG_VOCAKEY_AUDIO_LEVEL
-/* cleanup_run()'s frame levels for the longest clip, in PSRAM: 48 KB. */
+/* The level stage (core/cleanup.h) as the clip is recorded: the capture task
+ * high-passes each chunk it keeps and measures its frames, the release does
+ * the rest (audio_clip_level()). Its state is ~100 bytes here; its scratch,
+ * the frames' levels for the longest clip (48 KB) and the last
+ * CLEANUP_RECENT samples' peaks (8 KB), is PSRAM. */
+#define MAX_SAMPLES (AUDIO_MAX_PCM_BYTES / sizeof(int16_t))
+static cleanup_stream_t s_level;
 static float *s_scratch;
+
+static void level_begin(void)
+{
+    const size_t frames = cleanup_frames(MAX_SAMPLES, AUDIO_SAMPLE_RATE);
+    (void)cleanup_stream_begin(&s_level, AUDIO_SAMPLE_RATE, &CLEANUP_DEFAULTS, s_scratch, MAX_SAMPLES,
+                               s_scratch + 2 * frames);
+}
 #endif
 
 static int peak_of(const int16_t *s, size_t n)
@@ -141,6 +154,13 @@ static void capture_task(void *arg)
             const size_t bytes = kept * sizeof(int16_t);
             const size_t room  = AUDIO_MAX_PCM_BYTES - s_cursor;
             const size_t n     = room < bytes ? room : bytes;
+#if CONFIG_VOCAKEY_AUDIO_LEVEL
+            /* High-passed in place here, in internal RAM, as it goes into
+             * the clip: the release then has only the level to work out and
+             * the gain to apply. Exactly what levelling the whole clip at the
+             * release did, cut or not (core/cleanup.h). */
+            cleanup_stream_feed(&s_level, s_kept, n / sizeof(int16_t));
+#endif
             memcpy(s_clip + WAV_HEADER_SIZE + s_cursor, s_kept, n);
             /* With the cut's arithmetic (kept_bytes()) reading both on another
              * task: 64-bit, so a torn read is possible without the lock. */
@@ -169,8 +189,7 @@ esp_err_t audio_capture_start(void)
     s_clip = heap_caps_malloc(WAV_HEADER_SIZE + AUDIO_MAX_PCM_BYTES, MALLOC_CAP_SPIRAM);
 #if CONFIG_VOCAKEY_AUDIO_LEVEL
     s_scratch = heap_caps_malloc(
-        2 * cleanup_frames(AUDIO_MAX_PCM_BYTES / sizeof(int16_t), AUDIO_SAMPLE_RATE) * sizeof(float),
-        MALLOC_CAP_SPIRAM);
+        (2 * cleanup_frames(MAX_SAMPLES, AUDIO_SAMPLE_RATE) + CLEANUP_RECENT) * sizeof(float), MALLOC_CAP_SPIRAM);
     ESP_RETURN_ON_FALSE(s_scratch != NULL, ESP_ERR_NO_MEM, TAG, "no PSRAM for the clean-up");
 #endif
     ESP_RETURN_ON_FALSE(s_clip != NULL, ESP_ERR_NO_MEM, TAG, "no PSRAM for %u byte clip",
@@ -222,8 +241,32 @@ void audio_record_cut(int64_t at_us)
     portEXIT_CRITICAL(&s_gate_lock);
 }
 
+#if PERF_HARNESS
+/* The bench's hold on the clip, from audio_clip_load() to
+ * audio_clip_unload(), and a recording's start exclude each other: both
+ * write s_clip, s_cursor and the level stage, and the bench's task runs at
+ * the state machine's priority on its core, so the two would take turns. A
+ * press that comes while the bench holds the clip waits: while the bench
+ * loads it, until its next chunk, where it gives up; while it levels it,
+ * until that is done. Under s_gate_lock. Bring-up builds only. */
+static bool s_bench_holds;
+static volatile bool s_press_waiting; /* from a press's start until s_recording is set */
+#endif
+
 void audio_record_begin(void)
 {
+#if PERF_HARNESS
+    for (;;) {
+        portENTER_CRITICAL(&s_gate_lock);
+        s_press_waiting = true;
+        const bool held = s_bench_holds;
+        portEXIT_CRITICAL(&s_gate_lock);
+        if (!held) {
+            break;
+        }
+        vTaskDelay(1);
+    }
+#endif
     s_cursor    = 0;
     s_clip_ms   = 0;
     s_clip_peak = 0;
@@ -233,11 +276,19 @@ void audio_record_begin(void)
      * only after the press tone, and until then it would show the last
      * clip's length. */
     ui_set_clip(0, 0);
+#if CONFIG_VOCAKEY_AUDIO_LEVEL
+    level_begin(); /* before the capture task appends: it does so only once s_recording is set */
+#endif
     portENTER_CRITICAL(&s_gate_lock);
     s_open_us  = esp_timer_get_time();
     s_close_us = TONEGATE_NEVER;
     portEXIT_CRITICAL(&s_gate_lock);
     s_recording = true;
+#if PERF_HARNESS
+    portENTER_CRITICAL(&s_gate_lock);
+    s_press_waiting = false;
+    portEXIT_CRITICAL(&s_gate_lock);
+#endif
     ESP_LOGI(TAG, "record: begin");
 }
 
@@ -297,11 +348,12 @@ void audio_clip_level(void)
     /* In place, before anything reads the samples: the upload, which
      * connects meanwhile, reads them only after stt_body_ready(), and that is
      * where the listening-test tap copies them too. The length and the
-     * header stay as they are. */
+     * header stay as they are. The samples were high-passed as they were
+     * recorded; the cut, if any, took the end off since. */
     const int64_t t0 = esp_timer_get_time();
     cleanup_report_t r;
-    if (s_cursor > 0 && cleanup_run((int16_t *)(s_clip + WAV_HEADER_SIZE), s_cursor / sizeof(int16_t),
-                                    AUDIO_SAMPLE_RATE, &CLEANUP_DEFAULTS, s_scratch, &r)) {
+    if (s_cursor > 0 && cleanup_stream_finish(&s_level, (int16_t *)(s_clip + WAV_HEADER_SIZE),
+                                              s_cursor / sizeof(int16_t), &r)) {
         ESP_LOGI(TAG, "levelled in %d ms: speech %.1f dBFS, floor %.1f dBFS, %+.1f dB%s; limiter on %u samples, at most %.1f dB",
                  (int)((esp_timer_get_time() - t0) / 1000), r.speech_dbfs, r.noise_dbfs, r.gain_db,
                  r.speech ? "" : " (no speech found)", (unsigned)r.limited, r.max_reduction_db);
@@ -341,11 +393,35 @@ void audio_clip_discard(void)
 #if PERF_HARNESS
 bool audio_clip_load(void (*fill)(int16_t *pcm, size_t n), size_t n)
 {
-    if (s_recording || s_clip == NULL || n * sizeof(int16_t) > AUDIO_MAX_PCM_BYTES) {
+    if (s_clip == NULL || n * sizeof(int16_t) > AUDIO_MAX_PCM_BYTES) {
+        return false;
+    }
+    portENTER_CRITICAL(&s_gate_lock);
+    const bool ok = !s_recording && !s_press_waiting;
+    s_bench_holds = ok;
+    portEXIT_CRITICAL(&s_gate_lock);
+    if (!ok) {
         return false;
     }
     int16_t *pcm = (int16_t *)(s_clip + WAV_HEADER_SIZE);
     fill(pcm, n);
+#if CONFIG_VOCAKEY_AUDIO_LEVEL
+    /* Fed to the level stage as the capture task feeds a recording, chunk by
+     * chunk, so that audio_clip_level() then does what a release does. Here
+     * all at once, timed: a recording spreads it over its length. */
+    const int64_t t0 = esp_timer_get_time();
+    level_begin();
+    for (size_t i = 0; i < n; i += CHUNK_SAMPLES) {
+        if (s_press_waiting) {
+            ESP_LOGW(TAG, "bench clip given up: a recording is starting");
+            (void)audio_clip_unload();
+            return false;
+        }
+        cleanup_stream_feed(&s_level, pcm + i, n - i < CHUNK_SAMPLES ? n - i : CHUNK_SAMPLES);
+    }
+    ESP_LOGI(TAG, "bench clip high-passed and measured in %d ms (a recording does this as it goes)",
+             (int)((esp_timer_get_time() - t0) / 1000));
+#endif
     s_cursor    = n * sizeof(int16_t);
     s_clip_ms   = ms_of(s_cursor);
     s_clip_peak = peak_of(pcm, n);
@@ -353,5 +429,14 @@ bool audio_clip_load(void (*fill)(int16_t *pcm, size_t n), size_t n)
     wav_write_header(s_clip, WAV_HEADER_SIZE, (uint32_t)s_cursor, AUDIO_SAMPLE_RATE, AUDIO_BITS,
                      AUDIO_CHANNELS);
     return true;
+}
+
+bool audio_clip_unload(void)
+{
+    portENTER_CRITICAL(&s_gate_lock);
+    const bool alone = !s_press_waiting;
+    s_bench_holds    = false;
+    portEXIT_CRITICAL(&s_gate_lock);
+    return alone;
 }
 #endif

@@ -201,7 +201,11 @@ SRAM. What keeps it in hand:
 - **lwIP's buffers and Wi-Fi's dynamic ones in PSRAM**
   (`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`). Wi-Fi's static DMA buffers are not:
   `esp_wifi_init()` takes 65 KB of internal RAM, most of it 16 receive and 16
-  send buffers of 1.7 KB.
+  send buffers of 1.7 KB. Eight send buffers would give 13.9 KB back, but with
+  the 64 KB TCP send buffer an upload then runs 8–10 % slower (measured on a
+  quiet network, `sdkconfig.defaults`), so they stay at 16. The receive ones
+  stay too: with PSRAM the block-ack window must be at least 16, and the static
+  receive buffers at least the window.
 - **Task stacks in PSRAM** for the tasks that never touch flash: Halo's frame
   and touch tasks (`components/halo/patches/0008`), and `hid_type`, `button`,
   `orient`, `diag` and `beeper` (`main/psram_task.h`): 25.5 KB. A flash operation

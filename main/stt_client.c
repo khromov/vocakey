@@ -339,7 +339,7 @@ static void stt_task(void *arg)
 
     /* Where the time goes, for the log (test/device/README.md): DNS, TCP and
      * TLS; then the wait for the levelling, which runs meanwhile; then the
-     * body, with its rate; then from the last byte sent to the answer read. */
+     * body as handed to lwIP, with its rate; then from there to the answer. */
     const int64_t t_open = esp_timer_get_time();
     esp_err_t err = esp_http_client_open(c, (int)mp.content_length);
     const int64_t t_conn = esp_timer_get_time();

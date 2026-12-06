@@ -18,7 +18,16 @@
  *
  * `make equiv-clips` runs the second form on scripts/audio-tap/clips/ when
  * that directory exists. Those are the owner's voice: they never leave this
- * computer, and nothing about them is printed beyond counts. */
+ * computer, and nothing about them is printed beyond counts.
+ *
+ * Every case also goes through the stream (cleanup_stream_*), as the
+ * recorder feeds it (PERF_REPORT.md L7): in runs of 1, 77, 80, 160 and 320
+ * samples and of random lengths, followed by a tail of up to 2,000 more
+ * samples that the clip then ends before (what audio_record_cut() takes
+ * off), quiet or loud, which must not count. The same bytes and report as
+ * cleanup_ref.c's on the clip, and the same peak as a stream fed only the
+ * clip. `make equiv-mutants` checks that these catch a stream that gets any
+ * of that wrong. */
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -42,9 +51,9 @@ extern const cleanup_params_t CLEANUP_DEFAULTS_REF;
 #endif
 #define MAX_N ((size_t)16000 * 130)
 
-static int16_t *src, *a, *b;
-static float *sa, *sb;
-static size_t cases, limited_cases, speech_cases, refused_cases;
+static int16_t *src, *a, *b, *c, *tails;
+static float *sa, *sb, *sc, *recent;
+static size_t cases, limited_cases, speech_cases, refused_cases, streamed, streamed_cut, streamed_deep, upper_cases;
 
 static uint32_t rng = 1;
 static uint32_t next_u32(void) /* xorshift32 */
@@ -55,6 +64,16 @@ static uint32_t next_u32(void) /* xorshift32 */
     return rng;
 }
 static double uni(void) { return (double)(next_u32() >> 8) / 16777216.0; } /* 0..1 */
+/* The stream's own choices (run lengths, cuts), so the clips are the ones
+ * they were before the stream was tested. */
+static uint32_t srng = 7;
+static uint32_t stream_u32(void)
+{
+    srng ^= srng << 13;
+    srng ^= srng >> 17;
+    srng ^= srng << 5;
+    return srng;
+}
 static double bipolar(void) { return 2.0 * uni() - 1.0; }
 
 static int16_t sat(double v)
@@ -64,7 +83,115 @@ static int16_t sat(double v)
 
 static bool same_float(float x, float y) { return memcmp(&x, &y, sizeof(float)) == 0; }
 
-/* One case: the same input through both, everything compared. */
+static bool same_report(const cleanup_report_t *x, const cleanup_report_t *y)
+{
+    return x->speech == y->speech && same_float(x->speech_dbfs, y->speech_dbfs) &&
+           same_float(x->noise_dbfs, y->noise_dbfs) && same_float(x->gain_db, y->gain_db) &&
+           x->limited == y->limited && same_float(x->max_reduction_db, y->max_reduction_db);
+}
+
+/* Feeds pcm[0..total) in runs of `run` samples (0: random lengths, 1..700). */
+static void feed_runs(cleanup_stream_t *s, int16_t *pcm, size_t total, size_t run)
+{
+    for (size_t at = 0; at < total;) {
+        size_t k = run ? run : 1 + stream_u32() % 700;
+        k        = k < total - at ? k : total - at;
+        cleanup_stream_feed(s, pcm + at, k);
+        at += k;
+    }
+}
+
+/* The tails a stream is fed past the clip's end: a loud one (full-scale
+ * clicks in loud noise, louder than any clip here: counted, it would move
+ * the peak, the frames and the level), silence, and a quiet hiss. */
+#define TAIL_MAX 24000
+static const int16_t *tail_of(int kind)
+{
+    return tails + (size_t)(kind % 3) * TAIL_MAX;
+}
+
+/* The case once more through the stream, in runs of `run`, with `cut` more
+ * samples of a tail fed after it, against what cleanup_ref.c made of it (b,
+ * rb, okb). recent as the recorder has it, or NULL. */
+static void stream_case_tail(const int16_t *in, size_t n, uint32_t rate, const cleanup_params_t *p, bool okb,
+                             const cleanup_report_t *rb, size_t run, size_t cut, const int16_t *after, int tail,
+                             bool with_recent, const char *what)
+{
+    memcpy(c, in, n * sizeof(int16_t));
+    memcpy(c + n, after, cut * sizeof(int16_t));
+    cleanup_stream_t s;
+    memset(&s, 0x5A, sizeof(s));
+    const bool begun = cleanup_stream_begin(&s, rate, p, sc, MAX_N, with_recent ? recent : NULL);
+    feed_runs(&s, c, n + cut, run);
+    /* The peak finish takes: the clip's own, as a stream fed only the clip has
+     * it, while what came after is within CLEANUP_RECENT; never less. */
+    if (begun) {
+        cleanup_stream_t only;
+        static int16_t *d;
+        if (d == NULL && (d = malloc(MAX_N * sizeof(int16_t))) == NULL) exit(2);
+        memcpy(d, in, n * sizeof(int16_t));
+        CHECK(cleanup_stream_begin(&only, rate, p, sb, MAX_N, NULL));
+        cleanup_stream_feed(&only, d, n);
+        const float want = cleanup_stream_peak(&only, n), got = cleanup_stream_peak(&s, n);
+        if (with_recent && cut <= CLEANUP_RECENT) {
+            CHECK(same_float(got, want));
+        } else {
+            CHECK(got >= want);
+        }
+        /* A peak larger than the clip's that sends it through the limiter,
+         * though its own would not: the case apply() argues is the same. */
+        const float gain = powf(10.0f, rb->gain_db / 20.0f), ceiling = 32768.0f * powf(10.0f, p->ceiling_dbfs / 20.0f);
+        upper_cases += okb && (got + 1.0f) * gain > ceiling && !((want + 1.0f) * gain > ceiling);
+    }
+    cleanup_report_t rc;
+    memset(&rc, 0xA5, sizeof(rc));
+    const bool okc = cleanup_stream_finish(&s, c, n, &rc);
+    streamed++;
+    streamed_cut += cut > 0;
+    streamed_deep += cut > CLEANUP_RECENT || (!with_recent && cut > 0);
+    CHECK_EQ_INT(okc, okb);
+    CHECK_EQ_INT(begun, okb);
+    const bool pcm_same = memcmp(c, b, n * sizeof(int16_t)) == 0;
+    CHECK(pcm_same);
+    const bool rep_same = !okc || same_report(&rc, rb);
+    CHECK(rep_same);
+    if (!pcm_same || !rep_same) {
+        size_t first = 0;
+        while (first < n && c[first] == b[first]) first++;
+        fprintf(stderr, "    streamed: %s, n %zu, rate %u, runs of %zu, cut %zu (tail %d%s): first differing sample %zu\n",
+                what, n, (unsigned)rate, run, cut, tail % 3, with_recent ? "" : ", no recent", first);
+    }
+    CHECK(!cleanup_stream_finish(&s, c, n, &rc)); /* once */
+}
+
+static void stream_case(const int16_t *in, size_t n, uint32_t rate, const cleanup_params_t *p, bool okb,
+                        const cleanup_report_t *rb, size_t run, size_t cut, int tail, bool with_recent,
+                        const char *what)
+{
+    stream_case_tail(in, n, rate, p, okb, rb, run, cut, tail_of(tail), tail, with_recent, what);
+}
+
+/* Which runs and cuts each case gets: every run length in turn, two per
+ * case, and the cuts around a frame's edges, CLEANUP_RECENT's, and at
+ * random up to 2,000. */
+static const size_t RUNS[] = {1, 77, 80, 160, 320, 0};
+static const size_t CUTS[] = {0,   1,   2,   31,  159, 160, 161,  319,  320,  321,
+                              640, 961, 999, 1000, 1601, 1999, 2000, 2047, 2048, 0};
+static size_t turn;
+
+static void stream_cases(const int16_t *in, size_t n, uint32_t rate, const cleanup_params_t *p, bool okb,
+                         const cleanup_report_t *rb, const char *what)
+{
+    for (int k = 0; k < 2; k++, turn++) {
+        const size_t run = RUNS[turn % 6];
+        size_t cut       = CUTS[turn % (sizeof(CUTS) / sizeof(CUTS[0]))];
+        cut              = turn % 7 == 3 ? stream_u32() % 2001 : cut;
+        stream_case(in, n, rate, p, okb, rb, run, cut, (int)(turn / 6), true, what);
+    }
+}
+
+/* One case: the same input through both, everything compared; and through
+ * the stream. */
 static void run_case(const int16_t *in, size_t n, uint32_t rate, const cleanup_params_t *p, const char *what)
 {
     memcpy(a, in, n * sizeof(int16_t));
@@ -84,11 +211,10 @@ static void run_case(const int16_t *in, size_t n, uint32_t rate, const cleanup_p
         if (!pcm_same) {
             fprintf(stderr, "    in: %s, n %zu, rate %u (refused)\n", what, n, (unsigned)rate);
         }
+        stream_cases(in, n, rate, p, okb, &rb, what);
         return;
     }
-    const bool rep_same = ra.speech == rb.speech && same_float(ra.speech_dbfs, rb.speech_dbfs) &&
-                          same_float(ra.noise_dbfs, rb.noise_dbfs) && same_float(ra.gain_db, rb.gain_db) &&
-                          ra.limited == rb.limited && same_float(ra.max_reduction_db, rb.max_reduction_db);
+    const bool rep_same = same_report(&ra, &rb);
     CHECK(rep_same);
     if (!pcm_same || !rep_same) {
         size_t first = 0;
@@ -98,6 +224,7 @@ static void run_case(const int16_t *in, size_t n, uint32_t rate, const cleanup_p
     }
     limited_cases += ra.limited > 0;
     speech_cases += ra.speech;
+    stream_cases(in, n, rate, p, okb, &rb, what);
 }
 
 /* With the device's settings, then with a few others that reach other paths:
@@ -192,9 +319,17 @@ static void scaled(int16_t *out, const int16_t *in, size_t n, double db)
  * at various points (the BOOT button's click comes off the end). */
 static void tail_cuts(const int16_t *in, size_t n, uint32_t rate, const char *what, int count, size_t most)
 {
-    for (int c = 0; c < count; c++) {
-        const size_t cut = count > 1 ? most * (size_t)c / (size_t)(count - 1) : 0;
-        if (cut < n) run_params(in, n - cut, rate, what, false);
+    for (int k = 0; k < count; k++) {
+        const size_t cut = count > 1 ? most * (size_t)k / (size_t)(count - 1) : 0;
+        if (cut >= n) continue;
+        run_params(in, n - cut, rate, what, false);
+        /* And the stream fed the whole recording, as the recorder feeds it,
+         * the clip then ending before its last `cut` samples. */
+        memcpy(b, in, (n - cut) * sizeof(int16_t));
+        cleanup_report_t rb;
+        const bool okb = cleanup_run_ref(b, n - cut, rate, &CLEANUP_DEFAULTS, sb, &rb);
+        stream_case_tail(in, n - cut, rate, &CLEANUP_DEFAULTS, okb, &rb, RUNS[(size_t)k % 6], cut, in + n - cut, 0,
+                         true, what);
     }
 }
 
@@ -407,6 +542,56 @@ static void limiter_edges(void)
     }
 }
 
+/* The stream on its own, every run length against every cut up to 2,000 on
+ * a few clips; then cuts deeper than CLEANUP_RECENT, and streams with no
+ * recent at all, where finish has only an upper bound of the peak: with the
+ * loud tail that sends clips through the limiter which nothing in them
+ * reaches (apply()). */
+static void stream_matrix(void)
+{
+    static const struct {
+        double secs, level;
+        bool loud;
+    } clip[] = {{3.1, 1500.0, false}, {2.3, 20000.0, true}, {0.6, 300.0, false}};
+    static const size_t deep[] = {2049, 2050, 2500, 4096, 9000, 16001, 24000};
+    for (size_t k = 0; k < sizeof(clip) / sizeof(clip[0]); k++) {
+        const size_t n = (size_t)(clip[k].secs * 16000);
+        make_speech(src, n, 16000, clip[k].level, 3.0, 0.0);
+        if (clip[k].loud) src[n / 2] = 32767;
+        memcpy(b, src, n * sizeof(int16_t));
+        cleanup_report_t rb;
+        const bool okb = cleanup_run_ref(b, n, 16000, &CLEANUP_DEFAULTS, sb, &rb);
+        for (size_t r = 0; r < 6; r++) {
+            for (size_t cut = 0; cut <= 2000; cut += 1 + cut / 4 + (r == 5 ? stream_u32() % 50 : 0)) {
+                stream_case(src, n, 16000, &CLEANUP_DEFAULTS, okb, &rb, RUNS[r], cut, (int)(cut % 3), true,
+                            "matrix");
+            }
+        }
+        for (size_t d = 0; d < sizeof(deep) / sizeof(deep[0]); d++) {
+            for (int t = 0; t < 3; t++) {
+                stream_case(src, n, 16000, &CLEANUP_DEFAULTS, okb, &rb, RUNS[d % 6], deep[d], t, true, "deep cut");
+                stream_case(src, n, 16000, &CLEANUP_DEFAULTS, okb, &rb, RUNS[(d + 1) % 6], deep[d] - 2040, t,
+                            false, "no recent");
+            }
+        }
+    }
+    /* Quiet speech whose gain the loud tail's peak would push over the
+     * ceiling: the upper bound at work, with every parameter set. */
+    for (int k = 0; k < 40; k++) {
+        const size_t n = (size_t)(16000 * (0.4 + 2.0 * uni()));
+        make_speech(src, n, 16000, 100.0 + 3000.0 * uni(), 2.0, 0.0);
+        cleanup_params_t p = CLEANUP_DEFAULTS;
+        p.highpass_hz      = k % 3 == 1 ? 0.0f : p.highpass_hz;
+        p.ceiling_dbfs     = k % 5 == 2 ? -12.0f : p.ceiling_dbfs;
+        memcpy(b, src, n * sizeof(int16_t));
+        cleanup_report_t rb;
+        const bool okb = cleanup_run_ref(b, n, 16000, &p, sb, &rb);
+        stream_case(src, n, 16000, &p, okb, &rb, RUNS[k % 6], 2049 + stream_u32() % 20000, 0, true, "deep, loud");
+        stream_case(src, n, 16000, &p, okb, &rb, RUNS[(k + 2) % 6], 1 + stream_u32() % 2000, 0, false,
+                    "no recent, loud");
+    }
+}
+
 /* ---------- Real clips, opt-in (make equiv-clips) ---------- */
 
 static uint32_t rd32(const unsigned char *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -475,21 +660,35 @@ int main(int argc, char **argv)
     src = malloc(MAX_N * sizeof(int16_t));
     a = malloc(MAX_N * sizeof(int16_t));
     b = malloc(MAX_N * sizeof(int16_t));
+    c = malloc((MAX_N + TAIL_MAX) * sizeof(int16_t));
+    tails = malloc(3 * TAIL_MAX * sizeof(int16_t));
     sa = malloc(2 * (MAX_N / 80 + 2) * sizeof(float)); /* two floats a frame; a 20 ms frame is >= 160 samples */
     sb = malloc(2 * (MAX_N / 80 + 2) * sizeof(float));
-    if (!src || !a || !b || !sa || !sb) return 2;
+    sc = malloc(2 * (MAX_N / 80 + 2) * sizeof(float));
+    recent = malloc(CLEANUP_RECENT * sizeof(float));
+    if (!src || !a || !b || !c || !tails || !sa || !sb || !sc || !recent) return 2;
+    for (size_t i = 0; i < TAIL_MAX; i++) {
+        const double u = (double)(stream_u32() >> 8) / 8388608.0 - 1.0; /* -1..1, not from the clips' generator */
+        tails[i]                = i % 97 < 3 ? (i % 2 ? 32767 : -32768) : sat(20000.0 * u);
+        tails[TAIL_MAX + i]     = 0;
+        tails[2 * TAIL_MAX + i] = sat(4.0 * u);
+    }
 
     generated();
     limiter_edges();
+    stream_matrix();
     if (argc > 1) clips(argc, argv);
 
     /* Proof the cases reach the paths that matter, not only that they agree. */
     CHECK(limited_cases >= 20);
     CHECK(speech_cases >= 50);
     CHECK(refused_cases >= 20);
+    CHECK(streamed >= 2 * cases && streamed_cut >= cases && streamed_deep >= 100);
+    CHECK(upper_cases >= 20);
     if (tests_failed == 0) {
-        printf("PASS %-14s %3d checks (%zu clips: %zu limited, %zu speech, %zu refused)\n", NAME,
-               tests_run, cases, limited_cases, speech_cases, refused_cases);
+        printf("PASS %-14s %3d checks (%zu clips: %zu limited, %zu speech, %zu refused; streamed %zu, %zu cut, "
+               "%zu deep, %zu on an upper bound)\n", NAME, tests_run, cases, limited_cases, speech_cases,
+               refused_cases, streamed, streamed_cut, streamed_deep, upper_cases);
         return 0;
     }
     printf("FAIL %-14s %d/%d checks failed\n", NAME, tests_failed, tests_run);
