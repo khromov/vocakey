@@ -195,10 +195,6 @@ static const char PAGE_FORM[] =
     ".ub i{display:block;height:100%;width:0;border-radius:4px;background:#34D399;transition:width .15s}"
     ".ub.over i{background:#FF5449}"
     ".h.warn{color:#FFB95C}"
-    /* And its Phrases button beside it: a solid speech bubble with three dots
-     * cut out. */
-    ".wb .fb{fill:#FFF8EE;stroke:none}"
-    ".wb .fd{fill:#373C39;stroke:none}"
     "@media(min-width:600px){body{padding-top:72px}}"
     "</style>"
     "<main>"
@@ -245,7 +241,6 @@ static const char PAGE_FORM[] =
     " autocomplete=current-password autocapitalize=off autocorrect=off spellcheck=false>"
     "<label for=pass>Password</label>"
     "<button type=button class=t id=tp aria-label='Show password' aria-pressed=false>Show</button></div>"
-    "<p class=h id=ph hidden>Leave it blank to keep the stored password.</p>"
     "<h2><i class=d aria-hidden=true style='background:#34D399'><svg viewBox='0 0 24 24'>"
     "<rect x=9 y=3 width=6 height=11 rx=3 />"
     "<path d='M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21'/></svg></i>Transcription</h2>"
@@ -263,8 +258,7 @@ static const char PAGE_FORM[] =
     "<button type=button class=rb id=ru aria-label='Reset the endpoint to the default'>"
     "<svg viewBox='0 0 24 24'><path d='M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9M4.5 4.5V9H9'/></svg>"
     "</button></div>"
-    "<p class=h>A <code>/v1/audio/transcriptions</code> URL. Use plain HTTP only on a network you"
-    " trust.</p>"
+    "<p class=h>A <code>/v1/audio/transcriptions</code> URL.</p>"
     "<div class=f><input id=model name=model maxlength=63 required placeholder=' ' autocapitalize=off"
     " autocorrect=off spellcheck=false value='gpt-transcribe'>"
     "<label for=model>Model</label>"
@@ -275,12 +269,11 @@ static const char PAGE_FORM[] =
     " autocapitalize=off autocorrect=off spellcheck=false>"
     "<label for=lang>Language</label></div>"
     "<p class=h>Optional: a code such as en or pt.</p>"
-    /* The key never comes back from the device, only whether one is stored. When
-     * one is, the script puts a stand-in in the field (KS below): left as it is,
-     * nothing is sent and the device keeps the key; cleared, the script asks the
-     * device to delete it (clearkey); anything else replaces it. The stand-in is
-     * not ASCII, which the device refuses as a key. Without the script the field
-     * starts empty, and empty keeps the stored key. */
+    /* The device sends the stored key with the other settings, and the script
+     * fills it in: Show shows it. Saved as it is, it stays; changed, it is
+     * replaced; emptied, the script asks the device to delete it (clearkey).
+     * Without the script the field starts empty, and empty keeps the stored key,
+     * as it does for a page cached from older firmware. */
     "<div class='f w'><input id=key name=key type=password maxlength=255 placeholder='sk-\xe2\x80\xa6'"
     " autocomplete=off autocapitalize=off autocorrect=off spellcheck=false>"
     "<label for=key>API key</label>"
@@ -297,8 +290,7 @@ static const char PAGE_FORM[] =
      * off. */
     "<label class=o id=ib>Accept any certificate<input type=checkbox id=ins name=insecure value=1>"
     "</label>"
-    "<p class=h>For your own https:// server with a self-signed certificate. The device then"
-    " cannot tell that server from an impostor, so use it only on a network you trust.</p>"
+    "<p class=h>For your own https:// server with a self-signed certificate.</p>"
     "</div>"
     "<h2><i class=d aria-hidden=true style='background:#FDD663'><svg viewBox='0 0 24 24'>"
     "<rect x=2 y=6 width=20 height=12 rx=3 />"
@@ -403,12 +395,6 @@ static const char PAGE_FORM[] =
     "<path d='M7 7l10 10M17 7L7 17'/></svg></button></div>"
     "</div>"
     "<button type=button class='b q' id=pa hidden>Add phrase</button>"
-    "<p class=h>Up to ten, sharing the space above. On the device, tap"
-    " <i class=wb role=img aria-label='the Phrases button'><svg viewBox='0 0 24 24'>"
-    "<path class=fb d='M5 3.5h14a2.5 2.5 0 0 1 2.5 2.5v9a2.5 2.5 0 0 1-2.5 2.5h-8l-5 4v-4H5A2.5 2.5 0 0 1 2.5 15V6A2.5 2.5 0 0 1 5 3.5z'/>"
-    "<circle class=fd cx=7.5 cy=10.5 r=1.6 /><circle class=fd cx=12 cy=10.5 r=1.6 />"
-    "<circle class=fd cx=16.5 cy=10.5 r=1.6 /></svg></i> to pick one: it is typed, then sent with the"
-    " Send key.</p>"
     /* The device's own Bluetooth screen: the switch, what the link is doing,
      * pairing, forgetting. None of it belongs to the form (no names): each
      * control acts at once through /bt, as its twin on the device does. Hidden
@@ -434,7 +420,6 @@ static const char PAGE_FORM[] =
     "<option value=1>Upside down</option>"
     "<option value=4>Automatic</option>"
     "</select><label for=orient>Rotation</label></div>"
-    "<p class=h>Automatic turns the screen to match how the device is held.</p>"
     "<p class=err id=se role=alert></p>"
     "<button class=b id=sb>Save and connect</button></form>"
     "<form id=ef method=POST action=/erase>"
@@ -470,9 +455,17 @@ static const char PAGE_FORM[] =
     "function tog(b,i){b.onclick=function(){var p=i.type=='password';i.type=p?'text':'password';"
     "b.textContent=p?'Hide':'Show';b.setAttribute('aria-pressed',p)}}"
     "tog($('tp'),$('pass'));tog($('tk'),$('key'));"
-    /* The stored password is kept only for the stored network, so the "leave
-     * blank" offer must appear and disappear as the SSID field changes. */
-    "function ph(){$('ph').hidden=!(sc&&sc.has_pass&&ssid.value==sc.ssid)}"
+    /* The device sends the stored Wi-Fi password with the other settings, as it
+     * does the key, and the script fills it in: Show shows it. It belongs to the
+     * stored network: another name in the network field takes it out of the
+     * password field (if it is still there), so a new password is not typed
+     * after it unseen, and the stored name puts it back into an empty one.
+     * Emptied for the stored network, the script asks the device to delete it
+     * (clearpass: an open network now). Without the script the field starts
+     * empty, and empty keeps it. */
+    "var pw=$('pass');"
+    "function ph(){if(!sc||!sc.has_pass)return;var same=ssid.value==sc.ssid;"
+    "if(!same&&pw.value==sc.pass)pw.value='';else if(same&&!pw.value)pw.value=sc.pass||''}"
     "ssid.oninput=ph;"
     /* The ch mark on each field that differs from its default. The certificate
      * switch is only for https://, the server's own test. It vouches for one
@@ -487,10 +480,7 @@ static const char PAGE_FORM[] =
     "$('url').oninput=$('model').oninput=ins.onchange=sv;"
     "function adv(){$('advs').hidden=!$('adv').checked}"
     "$('adv').onchange=adv;$('ao').hidden=false;adv();"
-    /* The stored key's stand-in: focused, it is selected whole, so that typing
-     * replaces it. */
-    "var KS='\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022',key=$('key');"
-    "key.onfocus=function(){if(key.value==KS)setTimeout(function(){key.select()},0)};"
+    "var key=$('key');"
     /* defaultValue is the markup's value attribute, which nothing here writes:
      * the default. A reset is an edit like any other and takes Save to keep. The
      * button then hides, so if it had the focus, the focus goes to its field
@@ -508,7 +498,8 @@ static const char PAGE_FORM[] =
     "'ssid url model lang layout sendkey orient'.split(' ').forEach(function(k){if(c[k])$(k).value=c[k]});"
     "if(Array.isArray(c.phrases)){PH.forEach(function(p,i){p.disabled=false;p.value=c.phrases[i]||''});"
     "phn=Math.min(c.phrases.length,PH.length)}phs();"
-    "if(c.has_key){key.value=KS;$('kh').textContent='A key is stored. Clear the field to delete it.'}"
+    "if(c.has_key){key.value=c.key||'';$('kh').textContent='Clear the field to delete the stored key.'}"
+    "if(c.has_pass)pw.value=c.pass||'';"
     "uh=tls();ins.checked=!!c.insecure;ph();sv();if(c.insecure){$('adv').checked=true;adv()}bt(c.bt)}"
     /* Phrases: the first phn fields show, the stored phrases to begin with, and
      * no empty one; Add phrase opens the next, up to ten. Every field that shows
@@ -574,13 +565,15 @@ static const char PAGE_FORM[] =
      * goes back to the PIN step, the form kept as it was. */
     "function back(r){clearTimeout(bw);put('');C.remove('in');gm(r);pi.value='';boxes();scrollTo(0,0);"
     "pi.focus()}"
-    /* The key goes as described where its field is: its stand-in not at all, an
-     * emptied field as clearkey. And trimmed: a key copied with a space or a
-     * line break around it is still the key (the device refuses one with either
-     * in it). */
+    /* The key and the Wi-Fi password go as described where their fields are:
+     * emptied, as clearkey and clearpass. And the key trimmed: one copied with a
+     * space or a line break around it is still the key (the device refuses one
+     * with either in it). A password is not: a space at either end of one is
+     * part of it. */
     "function send(f,b,t,idle,err){try{var a=[],e=f.elements,i,x,v;"
-    "for(i=0;i<e.length;i++){x=e[i];v=x.value;if(x==key){if(v==KS)continue;"
+    "for(i=0;i<e.length;i++){x=e[i];v=x.value;if(x==key){"
     "v=v.replace(/^\\s+|\\s+$/g,'');if(!v&&sc&&sc.has_key)a.push('clearkey=1')}"
+    "if(x==pw&&!v&&sc&&sc.has_pass&&ssid.value==sc.ssid)a.push('clearpass=1');"
     "if(x.name&&!x.disabled&&(x.type!='checkbox'||x.checked))"
     "a.push(encodeURIComponent(x.name)+'='+encodeURIComponent(v))}"
     "if(lan)a.push('pin='+PIN);b.disabled=true;b.textContent=t;err.textContent='';"
@@ -599,7 +592,7 @@ static const char PAGE_FORM[] =
     "function bt(b){if(!b||b.on==null)return;BT=b;var on=b.on,c=b.st==2,p=b.st==1;"
     "$('bt').hidden=false;bo.checked=!!on;"
     "$('bs').textContent=!on?'Off. Typing goes over USB.':c?"
-    "'Connected. All typing goes here, with or without a USB cable.':b.bonded?p?"
+    "'Connected.':b.bonded?p?"
     "'Pairing is open: another computer can pair now.':"
     "'The paired computer is away, or has Bluetooth off.':p?"
     "'Ready to pair. Find VocaKey Keyboard in your computer\\u2019s Bluetooth settings.':"
@@ -867,17 +860,25 @@ static app_config_t s_stored;
 
 /* One "key":"value", pair. A value that cannot be escaped into the buffer
  * becomes "", which the page treats the same as nothing-stored. */
+#define CFG_ESC_SLICE 64
 static void send_cfg_field(httpd_req_t *req, const char *key, const char *val)
 {
-    /* Sized for the worst legal case: a 255-byte URL of nothing but
-     * backslashes doubles; a 32-byte SSID of control bytes grows sixfold. */
-    char esc[CONFIG_STT_URL_CAP * 2 + 1];
-    if (json_escape(val, strlen(val), esc, sizeof(esc)) < 0) {
-        esc[0] = '\0';
+    /* Escaped a slice at a time, as the phrases are (send_phrases): json_escape
+     * maps every byte on its own, so nothing can fail to fit and go as "" --
+     * which for the key would be worse than wrong: a page that saved it back
+     * would delete the key. The slice is wiped after: it held the key. */
+    char esc[CFG_ESC_SLICE * 6 + 1];
+    httpd_resp_sendstr_chunk(req, "\"");
+    httpd_resp_sendstr_chunk(req, key);
+    httpd_resp_sendstr_chunk(req, "\":\"");
+    for (size_t at = 0, len = strlen(val); at < len; at += CFG_ESC_SLICE) {
+        const size_t n = len - at < CFG_ESC_SLICE ? len - at : CFG_ESC_SLICE;
+        if (json_escape(val + at, n, esc, sizeof(esc)) >= 0) {
+            httpd_resp_sendstr_chunk(req, esc);
+        }
     }
-    char item[sizeof(esc) + 24];
-    snprintf(item, sizeof(item), "\"%s\":\"%s\",", key, esc);
-    httpd_resp_sendstr_chunk(req, item);
+    httpd_resp_sendstr_chunk(req, "\",");
+    memset(esc, 0, sizeof(esc));
 }
 
 #if CONFIG_VOCAKEY_ENABLE_BLE
@@ -931,10 +932,11 @@ static void send_phrases(httpd_req_t *req, phrases_t *ph)
 }
 
 /* Stored values for the form to prefill, so reconfiguring one field does not
- * silently reset the rest to compiled-in defaults. Non-secrets only: the
- * Wi-Fi password and API key never leave the device. The page learns just
- * whether they exist, to offer "leave blank to keep". Every value was typed
- * by a user once, so it is escaped like the off-the-air SSIDs in /scan.
+ * silently reset the rest to compiled-in defaults. The API key and the Wi-Fi
+ * password among them, so the page can show them (the owner's choice): whoever
+ * may have these could in any case point the endpoint at a server of their own
+ * and receive the key with the next dictation. Every value was typed by a user
+ * once, so it is escaped like the off-the-air SSIDs in /scan.
  *
  * Who may have them: anyone on the setup hotspot (its password, shown only on
  * the device, was the gate), and on the home network whoever sends /unlock
@@ -961,6 +963,8 @@ static esp_err_t send_config(httpd_req_t *req)
     send_cfg_field(req, "model", s_stored.stt_model);
     send_cfg_field(req, "lang", s_stored.stt_language);
     send_cfg_field(req, "layout", s_stored.kbd_layout);
+    send_cfg_field(req, "key", s_stored.api_key);
+    send_cfg_field(req, "pass", s_stored.wifi_pass);
     char flags[96];
     snprintf(flags, sizeof(flags),
              "\"sendkey\":%d,\"orient\":%d,\"insecure\":%d,\"has_pass\":%d,\"has_key\":%d,"
@@ -1374,6 +1378,7 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     const int nlayout = form_get(body, len, "layout", cfg.kbd_layout, sizeof(cfg.kbd_layout));
     char clearv[8];
     const int nclear = form_get(body, len, "clearkey", clearv, sizeof(clearv));
+    const int nclearpass = form_get(body, len, "clearpass", clearv, sizeof(clearv));
     /* "Accept any certificate": there only when switched on, as a checkbox
      * is. Absent -- switched off, or a page cached from older firmware --
      * means certificates are checked. */
@@ -1431,7 +1436,8 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
         refused = "The model name is too long.";
     } else if (nlang == FORMDEC_BAD) {
         refused = "The language code is too long.";
-    } else if (nlayout == FORMDEC_BAD || nclear == FORMDEC_BAD || nins == FORMDEC_BAD) {
+    } else if (nlayout == FORMDEC_BAD || nclear == FORMDEC_BAD || nclearpass == FORMDEC_BAD ||
+               nins == FORMDEC_BAD) {
         refused = "The form arrived malformed.";
     } else if (nph == PHRASES_TOO_LONG) {
         /* The page refuses this itself, with the same bar; what gets here is
@@ -1468,16 +1474,17 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
         return ESP_OK;
     }
 
-    /* The form never echoes secrets back, so an empty secret field means
-     * "keep what is stored", with two deliberate exceptions:
+    /* The page fills in the stored key and password, but a page without its
+     * script, or one cached from firmware that never sent them, leaves them
+     * empty: so an empty secret field means "keep what is stored", and the
+     * page says "delete it" with clearkey / clearpass. Two rules on top:
      *  - a Wi-Fi password belongs to its network. If the SSID changed, empty
      *    means an open network, not the old network's password;
      *  - the API key survives endpoint changes (one key often serves several
-     *    OpenAI-compatible URLs). Ticking "forget the stored API key" is the
-     *    explicit way to drop it. */
+     *    OpenAI-compatible URLs). */
     memset(&s_stored, 0, sizeof(s_stored));
     (void)config_load(&s_stored);
-    if (npass <= 0 && strcmp(cfg.wifi_ssid, s_stored.wifi_ssid) == 0) {
+    if (npass <= 0 && nclearpass <= 0 && strcmp(cfg.wifi_ssid, s_stored.wifi_ssid) == 0) {
         memcpy(cfg.wifi_pass, s_stored.wifi_pass, sizeof(cfg.wifi_pass));
     }
     if (nkey <= 0 && nclear <= 0) {

@@ -132,7 +132,7 @@ FIELD_CAP = {"ssid": define(CAPS, "CONFIG_SSID_CAP"), "pass": define(CAPS, "CONF
              "key": define(CAPS, "CONFIG_API_KEY_CAP"), "url": define(CAPS, "CONFIG_STT_URL_CAP"),
              "model": define(CAPS, "CONFIG_STT_MODEL_CAP"),
              "lang": define(CAPS, "CONFIG_STT_LANGUAGE_CAP"),
-             "layout": define(CAPS, "CONFIG_KBD_LAYOUT_CAP"), "clearkey": 8, "insecure": 8,
+             "layout": define(CAPS, "CONFIG_KBD_LAYOUT_CAP"), "clearkey": 8, "clearpass": 8, "insecure": 8,
              "sendkey": 8, "orient": 8, "pin": 8,
              **{f"ph{i}": PHRASES_BYTES_MAX + 1 for i in range(PHRASES_MAX)}}
 
@@ -226,7 +226,8 @@ class Device:
                            "lang": c["lang"], "layout": c["layout"], "sendkey": c["sendkey"],
                            "orient": c["orient"], "insecure": c["insecure"],
                            "has_pass": int(bool(c["pass"])),
-                           "has_key": int(bool(c["key"])), "lan": int(self.mode == "lan"),
+                           "has_key": int(bool(c["key"])), "key": c["key"], "pass": c["pass"],
+                           "lan": int(self.mode == "lan"),
                            "phrases": c["phrases"], "bt": self.bt()},
                           separators=(",", ":")).encode()
 
@@ -404,6 +405,7 @@ class Handler(BaseHTTPRequestHandler):
                     ("model", "The model name is too long."),
                     ("lang", "The language code is too long."),
                     ("layout", "The form arrived malformed."), ("clearkey", "The form arrived malformed."),
+                    ("clearpass", "The form arrived malformed."),
                     ("insecure", "The form arrived malformed.")]
         for k, msg in too_long:
             if f[k] is False:
@@ -442,7 +444,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             pass
         old = d.cfg
-        new["pass"] = f["pass"] or (old["pass"] if new["ssid"] == old["ssid"] else "")
+        new["pass"] = f["pass"] or (old["pass"] if new["ssid"] == old["ssid"] and not f["clearpass"] else "")
         new["key"] = f["key"] or ("" if f["clearkey"] else old["key"])
         # None of the fields: a page without phrases, and the stored ones stay.
         if all(v is None for v in phrases):
