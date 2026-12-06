@@ -9,13 +9,18 @@
 #include "core/phrases.h"
 #include "core/typeplan.h"
 #include "core/textnorm.h"
+#include "core/updreq.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "psram_task.h"
+#include "soc/rtc_cntl_reg.h"
+#include "soc/rtc_cntl_struct.h"
 #include "stt_client.h"
+#include "ui.h"
 
 static const char *TAG = "hid";
 
@@ -96,6 +101,29 @@ static void usb_event(tinyusb_event_t *event, void *arg)
     (void)arg;
     if (event->id == TINYUSB_EVENT_ATTACHED || event->id == TINYUSB_EVENT_DETACHED) {
         s_usb_mounts++;
+    }
+}
+
+/* What the computer writes to the console. The log goes out there, but nothing
+ * that comes in is read as a command (whatever computer the keyboard is plugged
+ * into could write it), except the one line core/updreq.h knows: a request to
+ * restart into the bootloader, which the screen then puts to the person at the
+ * device (ui_ask_update). Everything else is read and dropped. On the TinyUSB
+ * task. */
+static updreq_t s_updreq;
+
+static void console_rx(int itf, cdcacm_event_t *event)
+{
+    (void)event;
+    uint8_t buf[64];
+    size_t n = 0;
+    bool asked = false;
+    while (tinyusb_cdcacm_read((tinyusb_cdcacm_itf_t)itf, buf, sizeof(buf), &n) == ESP_OK && n > 0) {
+        asked |= updreq_feed(&s_updreq, buf, n);
+    }
+    if (asked) {
+        ESP_LOGI(TAG, "the computer asks to restart into the bootloader; the screen asks first");
+        ui_ask_update();
     }
 }
 
@@ -248,7 +276,8 @@ esp_err_t hid_kbd_start(void)
     };
     ESP_RETURN_ON_ERROR(tinyusb_driver_install(&cfg), TAG, "tinyusb install");
 
-    const tinyusb_config_cdcacm_t acm = {.cdc_port = TINYUSB_CDC_ACM_0};
+    updreq_init(&s_updreq);
+    const tinyusb_config_cdcacm_t acm = {.cdc_port = TINYUSB_CDC_ACM_0, .callback_rx = console_rx};
     ESP_RETURN_ON_ERROR(tinyusb_cdcacm_init(&acm), TAG, "cdc init");
 
     /* From here the log comes out of the composite CDC interface, not the
@@ -265,12 +294,38 @@ esp_err_t hid_kbd_start(void)
     return ESP_OK;
 }
 
+/* The S3 has one USB PHY, and TinyUSB took it for its own controller (USB-OTG)
+ * by setting two bits in the RTC domain, which a restart does not clear. The
+ * ROM bootloader talks over the other controller, USB-Serial-JTAG: so the
+ * keyboard leaves the bus first (the computer sees it unplugged, cleanly), the
+ * PHY goes back to hardware control, which gives it to USB-Serial-JTAG, and
+ * the bootloader then comes up exactly as after BOOT held through a power-on. */
+void hid_kbd_restart_to_bootloader(void)
+{
+    ESP_LOGW(TAG, "restarting into the ROM bootloader, to be flashed");
+    tud_disconnect();
+    vTaskDelay(pdMS_TO_TICKS(100));
+    RTCCNTL.usb_conf.sw_usb_phy_sel    = 0;
+    RTCCNTL.usb_conf.sw_hw_usb_phy_sel = 0;
+    REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+    esp_restart();
+}
+
 #else /* !CONFIG_VOCAKEY_ENABLE_HID */
 
 /* Bring-up build: no TinyUSB, so the USB-Serial-JTAG console survives. Only
  * Bluetooth (if enabled) can type; with no host at all, transcripts are logged. */
 static bool usb_up(void) { return false; }
 static bool usb_send(uint8_t mod, uint8_t key) { (void)mod; (void)key; return false; }
+
+/* Bring-up build: USB-Serial-JTAG has the PHY all along, and flashing it needs
+ * no buttons anyway. Here for the screen's `ui ask update` (ui_debug.h). */
+void hid_kbd_restart_to_bootloader(void)
+{
+    ESP_LOGW(TAG, "restarting into the ROM bootloader, to be flashed");
+    REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+    esp_restart();
+}
 
 esp_err_t hid_kbd_start(void)
 {

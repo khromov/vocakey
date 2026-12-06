@@ -333,23 +333,37 @@ composite CDC interface, because `tinyusb_console_init()` redirects it. The
 device re-enumerates at that moment, so your monitor will drop; reattach it to
 the new port. This is why TinyUSB is the *last* thing boot does.
 
-**Reflashing needs the buttons.** esptool can no longer reset the board into
-the ROM bootloader over USB, because the port it would talk to is a keyboard,
-and there is no RESET button — `CHIP_PU` is driven by the AXP2101's `PWROK`. To
-force the ROM bootloader:
+**Reflashing asks the device.** esptool can no longer reset the board into the
+ROM bootloader over USB, because the port it would talk to is a keyboard, and
+there is no RESET button — `CHIP_PU` is driven by the AXP2101's `PWROK`. So
+`tools/flash.sh` (through `tools/update_mode.py`) writes one line to the
+keyboard's console, `vocakey update` (`core/updreq.h`). The device asks on its
+screen (`main/ui/ui_update.h`), and only a tap on **Restart** acts on it: the
+UI worker leaves Wi-Fi, then `hid_kbd_restart_to_bootloader()` takes the
+keyboard off the bus, gives the USB PHY back to USB-Serial-JTAG (TinyUSB had
+switched it to USB-OTG with `sw_usb_phy_sel` and `sw_hw_usb_phy_sel` in
+`RTC_CNTL_USB_CONF_REG`, which a restart leaves as they are), sets
+`RTC_CNTL_FORCE_DOWNLOAD_BOOT` in `RTC_CNTL_OPTION1_REG` and restarts. The ROM
+bootloader then comes up as `303a:1001`, as if BOOT had been held.
+
+The computer can only ask, on purpose: a computer allowed to restart its
+keyboard into the bootloader could flash it with firmware that types whatever
+it likes into the next computer it is plugged into. With firmware from before
+the question, or a board that does not start, force the ROM bootloader:
 
     hold BOOT, tap PWR (or unplug/replug USB-C), release BOOT
 
-Then flash. This applies to the browser installer too. `tools/flash.sh` passes
+Then flash. The browser installer needs the buttons too. `tools/flash.sh` passes
 `--after watchdog-reset`: a USB-Serial-JTAG reset is only a *core* reset and
 does not re-sample the strapping pins, so without it the chip can get stuck in
 download mode.
 
-**The shipping build takes no console input.** Halo has commands for taps,
-swipes and screenshots, but on the shipping build the console is the
-keyboard's own CDC interface, and any computer it is plugged into could drive
-the screen and read it, the settings PIN included. So input there is ignored
-(`halo_serial_in` in `main/ui/ui.cpp`).
+**The shipping build takes no console input** but the one line above. Halo has
+commands for taps, swipes and screenshots, but on the shipping build the
+console is the keyboard's own CDC interface, and any computer it is plugged
+into could drive the screen and read it, the settings PIN included. So input
+there is ignored (`halo_serial_in` in `main/ui/ui.cpp`); `hid_kbd.c` reads it
+only for the request, and drops the rest.
 
 **The bring-up build** skips all of this. `sdkconfig.bringup` leaves the USB
 keyboard out, so the USB-Serial-JTAG console survives the whole run: esptool
@@ -377,7 +391,3 @@ after that is a normal one again
 (`0003-safe-mode-one-start.patch`: `tools/flash.sh` restarts the board with a
 watchdog reset, which Halo counts as a crash, so without it a fixed firmware
 would keep starting in safe mode until the power was cut).
-
-A possible mitigation for the button ritual, not implemented: an on-screen
-"Firmware Update" button that writes `RTC_CNTL_FORCE_DOWNLOAD_BOOT` in
-`RTC_CNTL_OPTION1_REG` and reboots straight into download mode.

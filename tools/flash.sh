@@ -7,9 +7,13 @@
 #   tools/flash.sh                 # auto-detect the port
 #   tools/flash.sh /dev/cu.usbmodem101
 #
-# If no port appears, the board is not in download mode. This board has NO
-# RESET button — CHIP_PU is driven by the AXP2101. To force the ROM bootloader:
-#   hold BOOT, tap PWR (or unplug/replug USB-C), release BOOT.
+# Without a port, tools/update_mode.py finds the board by its USB id. A
+# bring-up build (or the bootloader itself) is flashed as it is. A shipping
+# build is asked to restart into its bootloader: the device asks on its screen,
+# and a tap on Restart lets the flash go on (main/ui/ui_update.h). If neither
+# shows up: this board has NO RESET button — CHIP_PU is driven by the AXP2101.
+# To force the ROM bootloader: hold BOOT, tap PWR (or unplug/replug USB-C),
+# release BOOT.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,6 +26,12 @@ command -v esptool.py >/dev/null 2>&1 || python3 -m esptool version >/dev/null 2
   exit 1
 }
 ESPTOOL=$(command -v esptool.py >/dev/null 2>&1 && echo "esptool.py" || echo "python3 -m esptool")
+# The Python that has esptool has pyserial too: esptool.py's own (a pipx or uv install), or python3.
+PY=python3
+if command -v esptool.py >/dev/null 2>&1; then
+  shebang=$(head -1 "$(command -v esptool.py)")
+  case "${shebang}" in '#!'*python*) PY=${shebang#\#!} ;; esac
+fi
 
 for f in bootloader/bootloader.bin partition_table/partition-table.bin ota_data_initial.bin vocakey.bin; do
   [ -f "${BUILD}/${f}" ] || { echo "error: ${BUILD}/${f} missing. Run tools/idf.sh build first." >&2; exit 1; }
@@ -29,8 +39,7 @@ done
 
 PORT="${1:-}"
 if [ -z "${PORT}" ]; then
-  PORT=$(ls /dev/cu.usbmodem* 2>/dev/null | head -1 || true)
-  [ -n "${PORT}" ] || { echo "error: no /dev/cu.usbmodem* found. Hold BOOT, tap PWR, retry." >&2; exit 1; }
+  PORT=$(${PY} "${REPO_ROOT}/tools/update_mode.py") || exit 1
 fi
 echo "flashing via ${PORT}"
 

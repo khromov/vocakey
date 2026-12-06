@@ -8,6 +8,8 @@
 //   ui_phrases.h   Phrases: the stored phrases, one tap types one
 //   ui_record.h    the main screen
 //   ui_setup.h     the setup hotspot's screen
+//   ui_off.h       PWR held: the countdown to the power going off
+//   ui_update.h    the computer asks to flash new firmware: Restart into the bootloader, or not
 //   ui_power.h     brightness and dimming
 //   ui_debug.h     bring-up builds only: the `ui` console command
 //
@@ -172,6 +174,7 @@ enum : uint32_t {
   JOB_INFO = 1 << 5,        // look again now
   JOB_BLE_SWITCH = 1 << 6,  // Bluetooth was switched on or off (prefs.bluetooth)
   JOB_PHRASES = 1 << 7,     // read the phrases again
+  JOB_BOOTLOADER = 1 << 8,  // restart into the ROM bootloader, to be flashed (ui_update.h: the person said yes)
 };
 static volatile uint32_t jobs;
 static volatile int job_layout = -1, job_send_key = -1, job_orient = -1;  // a stored setting to change (−1 — none)
@@ -265,10 +268,12 @@ struct Item : HaloItem {
 
 #include "ui_off.h"
 
+#include "ui_update.h"
+
 #include "ui_power.h"
 
 // ---------- The frame ----------
-enum { FR_NAV, FR_SETUP, FR_DARK, FR_OFF };
+enum { FR_NAV, FR_SETUP, FR_DARK, FR_OFF, FR_UPDATE };
 static int fr_mode = FR_NAV;  // what draw() draws: set at the end of update, so both see the same frame
 
 // A press could not start a dictation for want of a computer (ui_show_bluetooth): the Bluetooth screen, over whatever
@@ -323,13 +328,19 @@ static void update(float dt) {
   diag_beat_ui();
   model_take();
   off_tick(dt);     // PWR held down: the countdown to the power chip switching the board off
+  upd_tick(dt);     // the computer asks to flash new firmware
   power_tick(dt);   // dimming and brightness; hides a touch that only woke a black screen
   record_tick(dt);  // the main screen follows the state machine whatever is on top of it
-  const int mode = off_up ? FR_OFF : pw_mode == PW_DARK ? FR_DARK : M.setup ? FR_SETUP : FR_NAV;
+  const int mode = off_up            ? FR_OFF
+                   : pw_mode == PW_DARK ? FR_DARK
+                   : upd_up             ? FR_UPDATE
+                   : M.setup            ? FR_SETUP
+                                        : FR_NAV;
   if (mode != fr_mode) fr_mode = mode, halo_damage_all();  // another layer: everything from scratch
   if (mode == FR_NAV) bt_show_tick();
   switch (mode) {
     case FR_OFF: off_update(); break;
+    case FR_UPDATE: upd_update(dt); break;
     case FR_SETUP: setup_update(dt); break;
     case FR_NAV: halo_nav_update(dt); break;  // transitions, the top screen's update, the screens' layout
   }
@@ -341,6 +352,7 @@ static void update(float dt) {
 static void draw() {  // for each band with changes, on a black background
   switch (fr_mode) {
     case FR_OFF: off_draw(); break;
+    case FR_UPDATE: upd_draw(); break;
     case FR_SETUP: setup_draw(); break;
     case FR_NAV: halo_nav_draw(); break;
   }
@@ -522,6 +534,13 @@ static void worker_task(void *) {
       job(JOB_BLE_SWITCH | JOB_INFO);
     }
     const uint32_t todo = __atomic_exchange_n(&jobs, 0, __ATOMIC_RELAXED);
+    // Restart, on the question the computer's request raised: leave the network first, as switching off does, so
+    // that the access point lets the device straight back in after the flash (net_wifi.c), then go. Never returns
+    if (todo & JOB_BOOTLOADER) {
+      net_wifi_leave();
+      vTaskDelay(pdMS_TO_TICKS(500));
+      hid_kbd_restart_to_bootloader();
+    }
     if (todo & (JOB_PIN | JOB_PIN_NEW)) {
       char pin[8] = "";
       if (todo & JOB_PIN_NEW) provisioning_new_pin(pin, sizeof(pin));
@@ -685,6 +704,11 @@ extern "C" void ui_set_clip(uint32_t ms, int peak) {
 
 extern "C" void ui_note_hw_button(void) {
   model_hw_button = true;
+  halo_frame_wake();
+}
+
+extern "C" void ui_ask_update(void) {
+  __atomic_fetch_add(&upd_asked, 1, __ATOMIC_RELAXED);  // its own counter, not the model: demo mode shows it too
   halo_frame_wake();
 }
 

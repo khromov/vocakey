@@ -93,6 +93,13 @@ void ui_set_bluetooth(bool on);
  * screen reads them again. */
 void ui_phrases_changed(void);
 
+/* The computer asked over the keyboard's console to restart into the
+ * bootloader, to flash it (core/updreq.h, tools/flash.sh). The screen asks the
+ * person at the device, over whatever is open, and lights if it was dark;
+ * only their tap restarts it (hid_kbd_restart_to_bootloader). Unanswered, the
+ * question goes away after half a minute. */
+void ui_ask_update(void);
+
 /* Covers everything with the setup screen: how to reach the portal. */
 void ui_show_setup(const prov_info_t *info, bool can_exit);
 
