@@ -58,7 +58,13 @@ static hid_link_t s_undo_link = HID_LINK_NONE;
  * take three dictations back. Never more than the stack still holds. Written
  * only by the sm task. */
 static int s_undo_queued;
-static bool s_undoing; /* ST_SENDING is running an Undo, not a Send */
+static bool s_undoing; /* ST_SENDING is running an Undo, not a Send or a phrase */
+
+/* The phrase the next EV_PHRASE types: which one the screen asked for
+ * (app_sm_phrase(), from any task), and its text, read from the store by this
+ * task as it takes the event (in PSRAM: linker.lf). */
+static volatile int s_phrase_index = -1;
+static char s_phrase[PHRASE_CAP];
 
 static void forget_all(void)
 {
@@ -138,6 +144,12 @@ static void forget_if_link_changed(void)
         forget_all();
         ui_set_pending(false);
     }
+}
+
+void app_sm_phrase(int index)
+{
+    s_phrase_index = index;
+    app_sm_post(EV_PHRASE);
 }
 
 app_state_t app_sm_state(void) { return s_state; }
@@ -332,6 +344,20 @@ static void run_actions(uint32_t actions)
             app_sm_post(EV_TYPE_ABORT);
         }
     }
+    if (actions & ACT_PHRASE) {
+        /* The Send chord at its end submits everything typed so far, as Send
+         * does: none of it is Undo's now. A new thing done also clears what
+         * went wrong last time, as a new recording does. */
+        forget_all();
+        s_undoing = false;
+        clear_msg();
+        uint8_t mod, key;
+        send_key_chord(s_cfg.send_key, &mod, &key);
+        if (s_phrase[0] == '\0' || hid_kbd_phrase(s_phrase, mod, key) != ESP_OK) {
+            app_sm_post(EV_TYPE_ABORT);
+        }
+        s_phrase[0] = '\0';
+    }
     if (actions & ACT_UNDO) {
         /* The newest dictation, and only that one: the next Undo takes the
          * one before it. */
@@ -472,6 +498,23 @@ static void sm_task(void *arg)
         if (ev == EV_USB_UNMOUNT) s_usb = false;
 
         forget_if_link_changed(); /* before the guards: has_pending is about the link of now */
+
+        /* A phrase is read from the store before the machine is asked: the
+         * screen named it by its place in the list, and one deleted from the
+         * settings page since (the list has moved up) is not typed. Then only
+         * a word on the screen changes. */
+        if (ev == EV_PHRASE) {
+            const int k = __atomic_exchange_n(&s_phrase_index, -1, __ATOMIC_RELAXED);
+            if (k < 0 || config_load_phrase(k, s_phrase, sizeof(s_phrase)) != ESP_OK) {
+                s_phrase[0] = '\0';
+                ESP_LOGW(TAG, "phrase %d is not stored (any more)", k + 1);
+                if (sm_is_quiet(s_state)) {
+                    beeper_play(BEEP_ERROR);
+                    show_error("Phrase not found");
+                }
+                continue;
+            }
+        }
 
         /* Another Undo while one is still backspacing: queue it rather than
          * drop it, and run it when this one is done (below). */

@@ -14,6 +14,13 @@ void app_sm_start(const app_config_t *cfg);
  * queue is full rather than blocking a caller that may be drawing a frame. */
 void app_sm_post(app_event_t event);
 
+/* The Phrases screen's tap: type stored phrase `index` (its place in
+ * config_load_phrases()'s list), then strike the Send key, if the machine is
+ * in a state that takes it (EV_PHRASE in core/sm.c). The phrase is read from
+ * the store when the machine gets to it. Safe from any task; a second call
+ * before the machine has taken the first replaces it. */
+void app_sm_phrase(int index);
+
 /* Snapshot for the UI. Cheap; no lock needed, single writer, word-sized. */
 app_state_t app_sm_state(void);
 

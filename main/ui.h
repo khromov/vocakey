@@ -89,6 +89,10 @@ void ui_show_bluetooth(void);
  * happens in demo mode. */
 void ui_set_bluetooth(bool on);
 
+/* The stored phrases changed (a save from the settings page): the Phrases
+ * screen reads them again. */
+void ui_phrases_changed(void);
+
 /* Covers everything with the setup screen: how to reach the portal. */
 void ui_show_setup(const prov_info_t *info, bool can_exit);
 

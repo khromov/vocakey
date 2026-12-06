@@ -1,5 +1,6 @@
 #include "config_store.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -32,6 +33,8 @@ static const char *TAG = "config";
 #define K_UI_DIM "ui_dim_s"
 #define K_UI_BT "ui_bt"
 #define K_UI_BEEP "ui_beep_vol"
+/* The phrases: "phrase0" .. "phrase9", in their order. */
+#define K_PHRASE "phrase%d"
 
 /* Optional developer convenience: if main/secrets.h exists it seeds NVS on
  * first boot, so a bench build skips the portal. It is gitignored and must
@@ -328,6 +331,122 @@ esp_err_t config_save_ui_prefs(const ui_prefs_t *prefs, uint32_t erase_count)
     ESP_RETURN_ON_ERROR(err, TAG, "save ui prefs");
     ESP_LOGI(TAG, "ui prefs saved: brightness %u, always on %u, dim after %u s, beep %u%%, bluetooth %u",
              p.brightness, p.always_on, p.dim_s, p.beep_volume, p.bluetooth);
+    return ESP_OK;
+}
+
+/* -------------------------------------------------------------- phrases */
+
+static void phrase_key(char key[NVS_KEY_NAME_MAX_SIZE], int i)
+{
+    snprintf(key, NVS_KEY_NAME_MAX_SIZE, K_PHRASE, i);
+}
+
+esp_err_t config_each_phrase(config_phrase_fn fn, void *arg)
+{
+    /* One phrase at a time, under the lock: in PSRAM (linker.lf). */
+    static char text[PHRASE_CAP];
+    lock();
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READONLY, &h);
+    if (err == ESP_OK) {
+        for (int i = 0, k = 0; i < PHRASES_MAX; i++) {
+            char key[NVS_KEY_NAME_MAX_SIZE];
+            phrase_key(key, i);
+            size_t len = sizeof(text);
+            const esp_err_t e = nvs_get_str(h, key, text, &len);
+            if (e == ESP_OK && text[0] != '\0') {
+                fn(k++, text, arg);
+            } else if (e != ESP_OK && e != ESP_ERR_NVS_NOT_FOUND) {
+                /* One this firmware cannot hold (longer than PHRASE_CAP), or
+                 * unreadable: left out, and the list closes over it. */
+                ESP_LOGW(TAG, "%s not read: %s", key, esp_err_to_name(e));
+            }
+        }
+        nvs_close(h);
+    }
+    unlock();
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        return ESP_OK; /* nothing stored yet: no phrases */
+    }
+    ESP_RETURN_ON_ERROR(err, TAG, "open phrases");
+    return ESP_OK;
+}
+
+static void phrase_into_list(int k, const char *text, void *arg)
+{
+    phrases_t *out = arg;
+    if (k < PHRASES_MAX) {
+        strlcpy(out->text[k], text, sizeof(out->text[k]));
+        out->count = k + 1;
+    }
+}
+
+esp_err_t config_load_phrases(phrases_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    const esp_err_t err = config_each_phrase(phrase_into_list, out);
+    if (err != ESP_OK) {
+        memset(out, 0, sizeof(*out));
+    }
+    return err;
+}
+
+struct phrase_pick {
+    int want;
+    char *out;
+    size_t cap;
+    bool found;
+};
+
+static void phrase_pick(int k, const char *text, void *arg)
+{
+    struct phrase_pick *p = arg;
+    if (k == p->want) {
+        strlcpy(p->out, text, p->cap);
+        p->found = true;
+    }
+}
+
+esp_err_t config_load_phrase(int k, char *out, size_t cap)
+{
+    if (cap == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    out[0] = '\0';
+    struct phrase_pick p = {.want = k, .out = out, .cap = cap, .found = false};
+    const esp_err_t err = config_each_phrase(phrase_pick, &p);
+    if (err != ESP_OK) {
+        out[0] = '\0';
+        return err;
+    }
+    return p.found ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
+esp_err_t config_save_phrases(const phrases_t *phrases)
+{
+    const int n = phrases->count < 0 ? 0 : phrases->count > PHRASES_MAX ? PHRASES_MAX : phrases->count;
+    lock();
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        for (int i = 0; err == ESP_OK && i < PHRASES_MAX; i++) {
+            char key[NVS_KEY_NAME_MAX_SIZE];
+            phrase_key(key, i);
+            if (i < n) {
+                err = nvs_set_str(h, key, phrases->text[i]);
+            } else {
+                err = nvs_erase_key(h, key);
+                if (err == ESP_ERR_NVS_NOT_FOUND) {
+                    err = ESP_OK;
+                }
+            }
+        }
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+    }
+    unlock();
+    ESP_RETURN_ON_ERROR(err, TAG, "save phrases");
+    ESP_LOGI(TAG, "%d phrase(s) saved", n);
     return ESP_OK;
 }
 

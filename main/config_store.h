@@ -18,6 +18,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/phrases.h"
 #include "esp_err.h"
 
 #ifdef __cplusplus
@@ -155,6 +156,28 @@ esp_err_t config_load_ui_prefs(ui_prefs_t *out);
  * they are preferences of the device as it was before the erase, nothing is
  * written, and the answer is ESP_ERR_INVALID_STATE. */
 esp_err_t config_save_ui_prefs(const ui_prefs_t *prefs, uint32_t erase_count);
+
+/* The phrases (core/phrases.h), written on the settings page. Kept apart from
+ * app_config_t, whose copies (the state machine's, the settings page's, the
+ * UI's) would otherwise each carry 4 KB of them, and in the same namespace, so
+ * an erase takes them.
+ *
+ * The list: in its stored order, with no empty ones. Missing keys (or no
+ * namespace yet) are no phrases, and a key that cannot be read is left out,
+ * so a phrase's place in the list (k, from 0) is the same for every reader.
+ *
+ * config_each_phrase() hands them over one at a time, so that a reader that
+ * wants only one, or only the start of each, needs no room for all ten: fn
+ * gets each phrase in turn, `text` valid only during the call, and runs with
+ * the store's lock held, so it must not call into config_*. */
+typedef void (*config_phrase_fn)(int k, const char *text, void *arg);
+esp_err_t config_each_phrase(config_phrase_fn fn, void *arg);
+esp_err_t config_load_phrases(phrases_t *out);
+/* Phrase k of the list into out (at least PHRASE_CAP bytes for any phrase to
+ * fit): ESP_ERR_NOT_FOUND if the list is shorter. */
+esp_err_t config_load_phrase(int k, char *out, size_t cap);
+/* The whole list, replacing the stored one. */
+esp_err_t config_save_phrases(const phrases_t *phrases);
 
 /* The LAN settings page's PIN. Kept in the same namespace as everything else,
  * so erasing the credentials takes it too. Load returns ESP_ERR_NOT_FOUND

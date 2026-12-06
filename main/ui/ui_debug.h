@@ -41,6 +41,8 @@
 //                      (0 upright, 1 upside down, 2 automatic), bright (0..8), alwayson (0|1), dim (seconds, 0 never),
 //                      volume (0..100), bluetooth (0|1)
 //   ui hotspot SSID PASS   demo mode only — the setup screen's network and its QR code (show it with ui setup 3)
+//   ui phrases N       demo mode only — the Phrases list: the first N of its made-up phrases (0 — none, the empty
+//                      list; −1 — all of them, as demo mode starts). The stored ones never show in demo mode
 //
 // Frames to the computer, exact and lossless (tools/video/capture.py). With Halo's clock paused, `step 1` computes one
 // frame; while grabbing is on, the frame task then renders that frame whole (the same bands and draw() as Halo's
@@ -114,6 +116,7 @@ static struct {
   volatile uint32_t set_bits = 0;   // `ui set` values waiting for the frame task
   volatile int set_val[SET_N] = {};
   volatile uint32_t hotspot = 0;    // a demo hotspot was made (how many so far)
+  volatile int phrases = -1;        // demo mode: how many made-up phrases the Phrases list shows (−1 — all)
   volatile uint32_t frames = 0;     // frames computed since power-on (updates)
   // The frame task's own
   int level_now = 0;                // the microphone as this frame sees it
@@ -185,6 +188,20 @@ static void dbg_post(app_event_t e) {
 static void dbg_tone(beep_t t) {
   if (!demo) beeper_play(t);
 }
+static void dbg_phrase(int k) {
+  if (!demo) app_sm_phrase(k);
+}
+
+// Demo mode's phrases: made up, so that a recording never shows the stored ones
+static const char *const DEMO_PHRASES[] = {
+    "On my way!",
+    "Sounds good, thanks!",
+    "Running five minutes late, sorry",
+    "Can we move this to tomorrow?",
+    "Looks good to me, merging now",
+    "Thanks for the quick review!",
+};
+#define N_DEMO_PHRASES (int)(sizeof(DEMO_PHRASES) / sizeof(DEMO_PHRASES[0]))
 
 // ---------- Frames to the computer ----------
 // The frame task does the work as it renders: each band is drawn into internal RAM (as Halo draws one for the panel and
@@ -520,6 +537,9 @@ static void dbg_command(const char *a) {
     if (!dbg.want_demo) LOG("ui set: demo mode only (ui demo 1)\n");
     else if (k == SET_N) LOG("ui set layout|sendkey|rotation|bright|alwayson|dim|volume|bluetooth N\n");
     else dbg.set_val[k] = val, __atomic_fetch_or(&dbg.set_bits, 1u << k, __ATOMIC_RELEASE);
+  } else if (!strcmp(key, "phrases")) {
+    if (!dbg.want_demo) LOG("ui phrases N: demo mode only (ui demo 1)\n");
+    else dbg.phrases = !strncmp(rest, "all", 3) ? -1 : v;
   } else if (!strcmp(key, "hotspot")) {
     prov_info_t p = {};
     if (!dbg.want_demo || sscanf(rest, "%23s %15s", p.ssid, p.pass) != 2) {
@@ -555,7 +575,7 @@ static void dbg_command(const char *a) {
     else LOG("ui model state NAME | clip MS\n");
   } else {
     LOG("ui [state|setup|pending|wifi|ble|bonded|host|usb|level|voice|clip|batt|error|status|ssid|ip|pin|dim|off|"
-        "demo|set|hotspot|grab|pmic|show|model] ... (main/ui/ui_debug.h)\n");
+        "demo|set|hotspot|phrases|grab|pmic|show|model] ... (main/ui/ui_debug.h)\n");
   }
   halo_frame_wake();  // an override shows at the next refresh, on a still screen too (ui_power.h)
 }
@@ -577,9 +597,10 @@ static void dbg_latch() {
     dbg.save_pending = prefs_save_at != 0;
     prefs_save_at = 0;
     dbg.batt_real = halo_battery();
-  } else {  // the real ones back; the model and the worker's findings are taken afresh
+  } else {  // the real ones back; the model, the worker's findings and the phrases are taken afresh
     prefs = dbg.prefs;
     info_seen = info_gen - 1;
+    phrase_seen = phrase_gen - 1;
   }
   demo = want;
   if (!want && dbg.save_pending) prefs_changed();
@@ -620,6 +641,10 @@ static void dbg_apply() {
     memcpy(M.error, dbg.m0.error, sizeof(M.error)), memcpy(M.status, dbg.m0.status, sizeof(M.status));
     I.sta = dbg.i0.sta, I.ble_bonded = dbg.i0.ble_bonded, I.host = dbg.i0.host;
     memcpy(I.ssid, dbg.i0.ssid, sizeof(I.ssid)), memcpy(I.ip, dbg.i0.ip, sizeof(I.ip));
+    const int np = dbg.phrases < 0 || dbg.phrases > N_DEMO_PHRASES ? N_DEMO_PHRASES : (int)dbg.phrases;
+    memset(&P, 0, sizeof(P));
+    P.n = np;
+    for (int k = 0; k < np; k++) strlcpy(P.s[k], DEMO_PHRASES[k], sizeof(P.s[k]));
   }
   if (dbg.state >= 0 && dbg.state < ST_COUNT) M.state = (app_state_t)(int)dbg.state;
   if (dbg.setup >= 0) M.setup = dbg.setup & 1, M.setup_exit = dbg.setup > 1 ? true : M.setup_exit;  // 3 — with Back

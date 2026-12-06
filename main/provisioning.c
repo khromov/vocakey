@@ -9,9 +9,11 @@
 #include "core/formdec.h"
 #include "core/jsonesc.h"
 #include "core/keymap.h"
+#include "core/phrases.h"
 #include "ble_kbd.h"
 #include "esp_app_desc.h"
 #include "esp_check.h"
+#include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -32,8 +34,11 @@ static const char *TAG = "prov";
 #define AP_IP "192.168.4.1"
 #define DNS_PORT 53
 /* Every form value may expand to %XX. The endpoint and provider key are the
- * largest fields, so leave enough room to reject overlong values cleanly. */
-#define MAX_BODY 2300
+ * largest of the settings, so leave enough room to reject overlong values
+ * cleanly; then the phrases, each "&phN=" and up to PHRASE_CAP - 1 bytes of
+ * %XX: 14 KB in all, taken from PSRAM only while a save is read (post_save). */
+#define MAX_BODY_SETTINGS 2300
+#define MAX_BODY (MAX_BODY_SETTINGS + PHRASES_MAX * (6 + 3 * (PHRASE_CAP - 1)))
 
 static httpd_handle_t s_httpd;
 
@@ -175,6 +180,10 @@ static const char PAGE_FORM[] =
     ".wb{display:inline-block;width:52px;height:26px;margin:0 2px;border-radius:13px;"
     "background:#373C39;vertical-align:middle;text-align:center;line-height:0}"
     ".wb svg{display:inline;width:16px;height:16px;margin-top:5px;stroke:#FFF8EE;stroke-width:2.8}"
+    /* And its Phrases button beside it: a solid speech bubble with three dots
+     * cut out. */
+    ".wb .fb{fill:#FFF8EE;stroke:none}"
+    ".wb .fd{fill:#373C39;stroke:none}"
     "@media(min-width:600px){body{padding-top:72px}}"
     "</style>"
     "<main>"
@@ -315,6 +324,45 @@ static const char PAGE_FORM[] =
     "<option value=3>Shift + Enter</option>"
     "</select><label for=sendkey>Send key</label></div>"
     "<p class=h>What the device's Send button types.</p>"
+    /* Phrases, typed from the device's own list (the button beside Settings),
+     * each then sent with the Send key above. All ten fields are in the markup,
+     * so the form works without the script, which shows only those in use and
+     * one empty one. The device tidies each as it does a transcript (no line
+     * breaks, spaces collapsed, ends trimmed) and closes the gaps. 200
+     * characters a field: what the device holds of the two-byte letters
+     * (PHRASE_CAP in components/core/include/core/phrases.h). */
+    "<h2><i class=d aria-hidden=true style='background:#C58AF9'><svg viewBox='0 0 24 24'>"
+    "<path d='M5 4.5h14a2 2 0 0 1 2 2V15a2 2 0 0 1-2 2h-8l-4 3.5V17H5a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2z'/>"
+    "<circle class=k cx=8 cy=10.8 r=1.3 /><circle class=k cx=12 cy=10.8 r=1.3 />"
+    "<circle class=k cx=16 cy=10.8 r=1.3 /></svg></i>Phrases</h2>"
+    "<div id=phs>"
+    "<div class=f><input id=ph0 name=ph0 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<label for=ph0>Phrase 1</label></div>"
+    "<div class=f><input id=ph1 name=ph1 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<label for=ph1>Phrase 2</label></div>"
+    "<div class=f><input id=ph2 name=ph2 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<label for=ph2>Phrase 3</label></div>"
+    "<div class=f><input id=ph3 name=ph3 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<label for=ph3>Phrase 4</label></div>"
+    "<div class=f><input id=ph4 name=ph4 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<label for=ph4>Phrase 5</label></div>"
+    "<div class=f><input id=ph5 name=ph5 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<label for=ph5>Phrase 6</label></div>"
+    "<div class=f><input id=ph6 name=ph6 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<label for=ph6>Phrase 7</label></div>"
+    "<div class=f><input id=ph7 name=ph7 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<label for=ph7>Phrase 8</label></div>"
+    "<div class=f><input id=ph8 name=ph8 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<label for=ph8>Phrase 9</label></div>"
+    "<div class=f><input id=ph9 name=ph9 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<label for=ph9>Phrase 10</label></div>"
+    "</div>"
+    "<p class=h>Up to ten. On the device, tap"
+    " <i class=wb role=img aria-label='the Phrases button'><svg viewBox='0 0 24 24'>"
+    "<path class=fb d='M5 3.5h14a2.5 2.5 0 0 1 2.5 2.5v9a2.5 2.5 0 0 1-2.5 2.5h-8l-5 4v-4H5A2.5 2.5 0 0 1 2.5 15V6A2.5 2.5 0 0 1 5 3.5z'/>"
+    "<circle class=fd cx=7.5 cy=10.5 r=1.6 /><circle class=fd cx=12 cy=10.5 r=1.6 />"
+    "<circle class=fd cx=16.5 cy=10.5 r=1.6 /></svg></i> to pick one: it is typed, then sent with the"
+    " Send key.</p>"
     /* The device's own Bluetooth screen: the switch, what the link is doing,
      * pairing, forgetting. None of it belongs to the form (no names): each
      * control acts at once through /bt, as its twin on the device does. Hidden
@@ -409,8 +457,16 @@ static const char PAGE_FORM[] =
      * send chord to Enter. */
     "function fill(c){sc=c;if(c.fw)$('fw').textContent='Firmware '+c.fw;"
     "'ssid url model lang layout sendkey orient'.split(' ').forEach(function(k){if(c[k])$(k).value=c[k]});"
+    "PH.forEach(function(p,i){p.value=c.phrases&&c.phrases[i]||''});phs();"
     "if(c.has_key){$('ck').hidden=false;$('kh').textContent='Leave it blank to keep the stored key.'}"
     "uh=tls();ins.checked=!!c.insecure;ph();sv();bt(c.bt)}"
+    /* Phrases: the fields in use and the first empty one, up to ten. The one
+     * being typed in stays, so a field emptied while typing does not vanish
+     * under the cursor; the device closes the gaps. */
+    "var PH=[];for(var i=0;i<10;i++)PH.push($('ph'+i));"
+    "function phs(){var e=0;PH.forEach(function(p){p.parentNode.hidden=!/\\S/.test(p.value)&&e++>0&&"
+    "D.activeElement!=p})}"
+    "PH.forEach(function(p){p.oninput=p.onblur=phs});phs();"
     /* A field the browser refuses to submit may sit in the folded service
      * section: open it. */
     "$('sf').addEventListener('invalid',function(e){if($('svc').contains(e.target))$('svc').open=true},"
@@ -754,6 +810,39 @@ static void bt_json(char *out, size_t cap, int on)
 }
 #endif
 
+/* What /config and /save need of PSRAM for as long as they run, and no
+ * longer: the stored phrases (4 KB), and the form's body. */
+static void *scratch(size_t size)
+{
+    return heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
+}
+
+/* "phrases":["...",...] -- each escaped like every other value. A slice at
+ * a time: json_escape() maps every byte on its own (a UTF-8 letter's bytes
+ * pass through as they are), so a phrase escapes in pieces exactly as it
+ * would whole, and no buffer has to hold the worst a whole one can grow to
+ * (C0 bytes as \u00XX: none survive the tidying on save, but the store is
+ * not the place to trust that). */
+#define PHRASE_ESC_SLICE 64
+static void send_phrases(httpd_req_t *req, phrases_t *ph)
+{
+    (void)config_load_phrases(ph); /* failure leaves none: "nothing stored" */
+    httpd_resp_sendstr_chunk(req, ",\"phrases\":[");
+    for (int i = 0; i < ph->count; i++) {
+        const char *t = ph->text[i];
+        httpd_resp_sendstr_chunk(req, i ? ",\"" : "\"");
+        for (size_t at = 0, len = strlen(t); at < len; at += PHRASE_ESC_SLICE) {
+            char esc[PHRASE_ESC_SLICE * 6 + 1];
+            const size_t n = len - at < PHRASE_ESC_SLICE ? len - at : PHRASE_ESC_SLICE;
+            if (json_escape(t + at, n, esc, sizeof(esc)) >= 0) {
+                httpd_resp_sendstr_chunk(req, esc);
+            }
+        }
+        httpd_resp_sendstr_chunk(req, "\"");
+    }
+    httpd_resp_sendstr_chunk(req, "]");
+}
+
 /* Stored values for the form to prefill, so reconfiguring one field does not
  * silently reset the rest to compiled-in defaults. Non-secrets only: the
  * Wi-Fi password and API key never leave the device. The page learns just
@@ -765,6 +854,13 @@ static void bt_json(char *out, size_t cap, int on)
  * the PIN. */
 static esp_err_t send_config(httpd_req_t *req)
 {
+    /* Before a byte goes out. Without it the answer would have to leave the
+     * phrases out, and a page that then saved would delete them. */
+    phrases_t *ph = scratch(sizeof(*ph));
+    if (ph == NULL) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "The device is out of memory. Try again.");
+        return ESP_OK;
+    }
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
 
@@ -786,6 +882,8 @@ static esp_err_t send_config(httpd_req_t *req)
              s_stored.wifi_pass[0] ? 1 : 0, s_stored.api_key[0] ? 1 : 0, s_lan ? 1 : 0);
     memset(&s_stored, 0, sizeof(s_stored));
     httpd_resp_sendstr_chunk(req, flags);
+    send_phrases(req, ph);
+    free(ph);
 #if CONFIG_VOCAKEY_ENABLE_BLE
     /* The page shows its Bluetooth section only when this is here. */
     char bt[BT_JSON_CAP];
@@ -1133,22 +1231,45 @@ static esp_err_t post_bt(httpd_req_t *req)
     return ESP_OK;
 }
 
+/* A save's body, and the phrases read from it. */
+typedef struct {
+    char body[MAX_BODY];
+    phrases_t phrases;
+} save_scratch_t;
+
+static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc);
+
 static esp_err_t post_save(httpd_req_t *req)
 {
-    /* static, not on the stack: 2.3 KB of body plus a ~700-byte config below
-     * overflow the httpd task stack and reset the board on Save. The AP serves
-     * one client and httpd handles requests serially, so a single shared buffer
-     * is safe. */
-    static char body[MAX_BODY];
+    /* Not on the stack: 14 KB of body (2.3 KB was already too much, with the
+     * config below: it overflowed the httpd task stack and reset the board on
+     * Save). Nor resident, as 2.3 KB once was: saves are rare, so the room
+     * is PSRAM's only while one is read. */
+    save_scratch_t *sc = scratch(sizeof(*sc));
+    if (sc == NULL) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "The device is out of memory. Try again.");
+        return ESP_OK;
+    }
+    const esp_err_t ret = save_form(req, sc);
+    memset(sc, 0, sizeof(*sc)); /* the body held both passwords, until save_form wiped it */
+    free(sc);
+    return ret;
+}
+
+static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
+{
+    /* static, not on the stack: a ~700-byte config. The AP serves one client
+     * and httpd handles requests serially, so a single shared copy is safe. */
     static app_config_t cfg;
+    char *const body = sc->body;
     size_t len = 0;
-    const esp_err_t got = read_body(req, body, sizeof(body), &len);
+    const esp_err_t got = read_body(req, body, MAX_BODY, &len);
     if (got != ESP_OK) {
         return body_refused(req, got);
     }
 
     if (s_lan && !pin_check(req, body, len)) {
-        memset(body, 0, sizeof(body));
+        memset(body, 0, MAX_BODY);
         return ESP_OK;
     }
 
@@ -1178,9 +1299,12 @@ static esp_err_t post_save(httpd_req_t *req)
     const int nsk = form_get(body, len, "sendkey", skbuf, sizeof(skbuf));
     char orbuf[8] = {0};
     const int nor = form_get(body, len, "orient", orbuf, sizeof(orbuf));
+    /* ph0..ph9: tidied, the gaps closed (core/phrases.c). None of them at all
+     * is a page from firmware without phrases: what is stored stays. */
+    const int nph = phrases_from_form(body, len, &sc->phrases);
 
     /* Wipe the body: it held both passwords in plaintext. */
-    memset(body, 0, sizeof(body));
+    memset(body, 0, MAX_BODY);
 
     if (nsk > 0) {
         const int v = atoi(skbuf);
@@ -1219,6 +1343,13 @@ static esp_err_t post_save(httpd_req_t *req)
         refused = "The language code is too long.";
     } else if (nlayout == FORMDEC_BAD || nclear == FORMDEC_BAD || nins == FORMDEC_BAD) {
         refused = "The form arrived malformed.";
+    } else if (nph > 0) {
+        /* In practice, too long: the page lets 200 characters in, and only
+         * letters of three or four bytes each make that more than a phrase
+         * holds. */
+        static char msg[48];
+        snprintf(msg, sizeof(msg), "Phrase %d is too long.", nph);
+        refused = msg;
     } else if (nssid <= 0) {
         refused = "Enter the name of the Wi-Fi network.";
     } else if (nurl <= 0 || !valid_stt_url(cfg.stt_url)) {
@@ -1258,6 +1389,18 @@ static esp_err_t post_save(httpd_req_t *req)
     const bool wifi_changed = strcmp(cfg.wifi_ssid, s_stored.wifi_ssid) != 0 ||
                               strcmp(cfg.wifi_pass, s_stored.wifi_pass) != 0;
     memset(&s_stored, 0, sizeof(s_stored));
+
+    /* The phrases first: they are read when one is typed, so storing them
+     * changes nothing else, and a refusal here leaves the rest as it was. */
+    if (nph == PHRASES_OK) {
+        if (config_save_phrases(&sc->phrases) != ESP_OK) {
+            memset(&cfg, 0, sizeof(cfg));
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                                "The device could not store the phrases. Try again.");
+            return ESP_OK;
+        }
+        ui_phrases_changed();
+    }
 
     if (config_save(&cfg) != ESP_OK) {
         memset(&cfg, 0, sizeof(cfg));
@@ -1333,7 +1476,7 @@ static esp_err_t start_http_server(void)
     cfg.max_uri_handlers = 7; /* exactly the seven registered below */
     cfg.lru_purge_enable = true;
     cfg.uri_match_fn     = httpd_uri_match_wildcard;
-    /* The default 4 KB is not enough for post_save with MAX_BODY at 2.3 KB and
+    /* The default 4 KB is not enough for post_save with a 2.3 KB body and
      * app_config_t past 700 bytes: the handler frame overflows the task stack
      * and the board resets on Save (looks like a power-off). Give it real
      * headroom; the buffers are also off the stack (see post_save), but a
