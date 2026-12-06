@@ -432,6 +432,6 @@ web/               the installer page, published to GitHub Pages
 
 ## License
 
-Original source is [CC0](LICENSE) — public domain. Binaries built from this repo
+Original source is under the [MIT License](LICENSE). Binaries built from this repo
 statically link Apache-2.0 and MIT components, and carry glyphs from fonts under
 the SIL Open Font License and icons under CC BY 4.0; see [NOTICE](NOTICE).
