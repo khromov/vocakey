@@ -11,6 +11,16 @@ static bool ready_to_record(const sm_guards_t *g)
     return g->wifi_up && g->usb_mounted;
 }
 
+/* A phrase, from a state with nothing in flight. It is typed and sent like a
+ * dictation and a Send in one go, through ST_SENDING (whose return to idle
+ * puts nothing on Undo's stack: the Send chord at its end has submitted it),
+ * and it needs only somewhere to type: no Wi-Fi, no dictation waiting. With
+ * no computer, the error tone and why, as a press gets. */
+static sm_out_t phrase(app_state_t state, const sm_guards_t *g)
+{
+    return g->usb_mounted ? out(ST_SENDING, ACT_PHRASE) : out(state, ACT_HINT_NOT_READY);
+}
+
 /* States with nothing in flight: no clip, no upload, no keystrokes. Settings
  * saved from the LAN apply only here; app_sm.c holds them back until then, so a
  * new endpoint or layout never lands halfway through a dictation. */
@@ -98,6 +108,7 @@ sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
         if (event == EV_UNDO) {
             return (g->has_pending && g->usb_mounted) ? out(ST_SENDING, ACT_UNDO) : ignore;
         }
+        if (event == EV_PHRASE) return phrase(state, g);
         if (event == EV_ENTER_SETUP) return out(ST_PROVISIONING, ACT_PROV_START);
         if (event == EV_WIFI_DOWN || event == EV_USB_UNMOUNT) {
             return out(ST_NOT_READY, ACT_NONE);
@@ -119,6 +130,10 @@ sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
         }
         if (event == EV_ENTER_SETUP) return out(ST_PROVISIONING, ACT_PROV_START);
         if (event == EV_BTN_PRESS) return out(ST_NOT_READY, ACT_HINT_NOT_READY);
+        /* Without Wi-Fi a phrase still types: it needs nothing from the
+         * network. Typed, it lands in idle like a Send, where the loss of
+         * the network is still being retried (EV_RETRY). */
+        if (event == EV_PHRASE) return phrase(state, g);
         /* The same as in idle: the network went, so try it again. */
         if (event == EV_RETRY) {
             return (!g->wifi_up && g->provisioned) ? out(ST_NOT_READY, ACT_WIFI_RETRY) : ignore;
@@ -166,10 +181,10 @@ sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
         return ignore;
 
     case ST_SENDING:
-        /* Send (one chord) and Undo (a run of backspaces) both go out on the
-         * typing task and report back with the same TYPE_DONE / TYPE_ABORT
-         * events. There is no clip to discard, so a clean finish just returns
-         * to idle. */
+        /* Send (one chord), Undo (a run of backspaces) and a phrase (its text,
+         * then the chord) all go out on the typing task and report back with
+         * the same TYPE_DONE / TYPE_ABORT events. There is no clip to discard,
+         * so a clean finish just returns to idle. */
         if (event == EV_TYPE_DONE)  return out(ST_IDLE_READY, ACT_NONE);
         if (event == EV_TYPE_ABORT) return out(ST_ERROR, ACT_SHOW_ERROR);
         if (event == EV_USB_UNMOUNT) return out(ST_ERROR, ACT_TYPE_ABORT | ACT_SHOW_ERROR);
@@ -188,6 +203,10 @@ sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
             return ready_to_record(g) ? out(ST_RECORDING, ACT_REC_START)
                                       : out(ST_ERROR, ACT_HINT_NOT_READY);
         }
+        /* A phrase as well, for the same reason. Not on an unprovisioned
+         * device: its error screen is where it stays (EV_TIMEOUT below), and
+         * a phrase's return to idle would leave it. */
+        if (event == EV_PHRASE) return g->provisioned ? phrase(state, g) : ignore;
         if (event == EV_RETRY) {
             return g->wifi_up ? out(ST_IDLE_READY, ACT_CLIP_DISCARD)
                               : out(ST_WIFI_CONNECTING, ACT_WIFI_RETRY);
@@ -254,6 +273,7 @@ const char *sm_event_name(app_event_t event)
     case EV_NET_CHANGED: return "NET_CHANGED";
     case EV_REC_CANCEL:  return "REC_CANCEL";
     case EV_BTN_PRESS_QUIET: return "BTN_PRESS_QUIET";
+    case EV_PHRASE:      return "PHRASE";
     case EV_COUNT:
     default:             return "?";
     }

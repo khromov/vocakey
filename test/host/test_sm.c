@@ -405,6 +405,60 @@ TEST_MAIN("sm", {
     CHECK_EQ_INT(o.next, ST_ERROR);
     CHECK(o.actions & ACT_TYPE_ABORT);
 
+    /* --- a phrase from the Phrases screen: typed, then the Send chord --- */
+    /* It goes out like a Send, through ST_SENDING, and needs no dictation
+     * waiting: it is its own text. */
+    g = all_ready();
+    g.has_pending = false;
+    o = sm_step(ST_IDLE_READY, EV_PHRASE, &g);
+    CHECK_EQ_INT(o.next, ST_SENDING);
+    CHECK_EQ_INT(o.actions, ACT_PHRASE);
+    /* Nor the network: without Wi-Fi it still has somewhere to type. */
+    g.wifi_up = false;
+    o = sm_step(ST_IDLE_READY, EV_PHRASE, &g);
+    CHECK_EQ_INT(o.next, ST_SENDING);
+    CHECK_EQ_INT(o.actions, ACT_PHRASE);
+    o = sm_step(ST_NOT_READY, EV_PHRASE, &g);
+    CHECK_EQ_INT(o.next, ST_SENDING);
+    CHECK_EQ_INT(o.actions, ACT_PHRASE);
+    /* From the error screen, as a press records from it. */
+    o = sm_step(ST_ERROR, EV_PHRASE, ready());
+    CHECK_EQ_INT(o.next, ST_SENDING);
+    CHECK_EQ_INT(o.actions, ACT_PHRASE);
+    /* Typed, it lands where a Send does, with nothing on Undo's stack (that is
+     * app_sm.c's, and it pushes only after ST_TYPING). */
+    o = sm_step(ST_SENDING, EV_TYPE_DONE, ready());
+    CHECK_EQ_INT(o.next, ST_IDLE_READY);
+    /* No computer: the error tone and why, and the state stays. */
+    {
+        const app_state_t from[] = {ST_IDLE_READY, ST_NOT_READY, ST_ERROR};
+        for (size_t i = 0; i < sizeof(from) / sizeof(from[0]); i++) {
+            g = all_ready();
+            g.usb_mounted = false;
+            o = sm_step(from[i], EV_PHRASE, &g);
+            CHECK_EQ_INT(o.next, from[i]);
+            CHECK_EQ_INT(o.actions, ACT_HINT_NOT_READY);
+        }
+    }
+    /* An unprovisioned device's error screen keeps it (the error does not
+     * clear itself into an idle with no network to join). */
+    g = all_ready();
+    g.provisioned = false;
+    o = sm_step(ST_ERROR, EV_PHRASE, &g);
+    CHECK_EQ_INT(o.next, ST_ERROR);
+    CHECK_EQ_INT(o.actions, ACT_NONE);
+    /* Anything in flight, or no idle yet: ignored. The screen offers a phrase
+     * only in the three states above. */
+    {
+        const app_state_t busy[] = {ST_PMIC_INIT, ST_PROVISIONING, ST_WIFI_CONNECTING, ST_RECORDING,
+                                    ST_UPLOADING, ST_TYPING,       ST_SENDING};
+        for (size_t i = 0; i < sizeof(busy) / sizeof(busy[0]); i++) {
+            o = sm_step(busy[i], EV_PHRASE, ready());
+            CHECK_EQ_INT(o.next, busy[i]);
+            CHECK_EQ_INT(o.actions, ACT_NONE);
+        }
+    }
+
     /* --- total function: no (state, event) pair may crash or wander --- */
     g = all_ready();
     for (int s = 0; s < ST_COUNT; s++) {
@@ -423,6 +477,8 @@ TEST_MAIN("sm", {
             if ((app_state_t)s == ST_IDLE_READY) {
                 CHECK(!(o.actions & ACT_REC_START));
             }
+            /* No computer, no keystrokes: not a phrase either. */
+            CHECK(!(o.actions & ACT_PHRASE));
             /* The portal must never start a recording or an upload, in any
              * state it can be entered from, under any guard combination. */
             if ((app_state_t)s == ST_PROVISIONING) {
