@@ -57,13 +57,15 @@ static void upd_update(float dt) {
     label(upd_line2, v, t24, MID24, "update mode", 204, TEXT, a);
     label(upd_line3, v, t20, MID20, "The computer flashes it now", 252, DIM, a);
   } else {
-    label(upd_line1, v, t24, MID24, "The computer asks to", 150, TEXT, a);
-    label(upd_line2, v, t24, MID24, "install new firmware", 186, TEXT, a);
-    label(upd_line3, v, t20, MID20, "Only if you started it", 232, DIM, a);
+    label(upd_line1, v, t24, MID24, "The computer asks to", 136, TEXT, a);
+    label(upd_line2, v, t24, MID24, "install new firmware", 172, TEXT, a);
+    label(upd_line3, v, t20, MID20, "Only if you started it", 214, DIM, a);
   }
+  // Well apart: 44 pixels between the pills, and between their touch areas (button_update, 6 beyond each) a band
+  // that is neither. A finger aimed at one lands on the other otherwise (14 apart, it did)
   const float b = asking ? a : 0;
-  button_layout(upd_yes, v, CX, 312, 240, 64, "Restart", C_WARN, UPD_ON_WARN, b);
-  button_layout(upd_no, v, CX, 390, 240, 64, "Not now", CARD_HI, TEXT, b);
+  button_layout(upd_yes, v, CX, 286, 240, 64, "Restart", C_WARN, UPD_ON_WARN, b);
+  button_layout(upd_no, v, CX, 394, 240, 64, "Not now", CARD_HI, TEXT, b);
 }
 
 static void upd_draw() {
