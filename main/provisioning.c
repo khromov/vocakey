@@ -126,6 +126,8 @@ static const char PAGE_FORM[] =
     "border:0;border-radius:22px;background:none}"
     ".ch .rb{display:block}"
     ".rb svg{stroke:#34D399}"
+    /* A phrase's own button removes it: the same place and size, an x in grey. */
+    ".rx svg{stroke:#C4C7C5}"
     ".s:after,.sm:after{content:'';position:absolute;right:28px;top:25px;width:8px;height:8px;"
     "border:solid #34D399;border-width:0 2.5px 2.5px 0;transform:rotate(45deg);pointer-events:none}"
     ".t{position:absolute;right:10px;top:10px;height:44px;min-width:64px;padding:0 14px;border:0;"
@@ -350,25 +352,45 @@ static const char PAGE_FORM[] =
     "<p class=h id=ubt hidden></p>"
     "<div id=phs>"
     "<div class=f><input id=ph0 name=ph0 maxlength=4000 placeholder=' ' autocomplete=off>"
-    "<label for=ph0>Phrase 1</label></div>"
+    "<label for=ph0>Phrase 1</label>"
+    "<button type=button class='rb rx' aria-label='Remove phrase 1'><svg viewBox='0 0 24 24'>"
+    "<path d='M7 7l10 10M17 7L7 17'/></svg></button></div>"
     "<div class=f><input id=ph1 name=ph1 maxlength=4000 placeholder=' ' autocomplete=off>"
-    "<label for=ph1>Phrase 2</label></div>"
+    "<label for=ph1>Phrase 2</label>"
+    "<button type=button class='rb rx' aria-label='Remove phrase 2'><svg viewBox='0 0 24 24'>"
+    "<path d='M7 7l10 10M17 7L7 17'/></svg></button></div>"
     "<div class=f><input id=ph2 name=ph2 maxlength=4000 placeholder=' ' autocomplete=off>"
-    "<label for=ph2>Phrase 3</label></div>"
+    "<label for=ph2>Phrase 3</label>"
+    "<button type=button class='rb rx' aria-label='Remove phrase 3'><svg viewBox='0 0 24 24'>"
+    "<path d='M7 7l10 10M17 7L7 17'/></svg></button></div>"
     "<div class=f><input id=ph3 name=ph3 maxlength=4000 placeholder=' ' autocomplete=off>"
-    "<label for=ph3>Phrase 4</label></div>"
+    "<label for=ph3>Phrase 4</label>"
+    "<button type=button class='rb rx' aria-label='Remove phrase 4'><svg viewBox='0 0 24 24'>"
+    "<path d='M7 7l10 10M17 7L7 17'/></svg></button></div>"
     "<div class=f><input id=ph4 name=ph4 maxlength=4000 placeholder=' ' autocomplete=off>"
-    "<label for=ph4>Phrase 5</label></div>"
+    "<label for=ph4>Phrase 5</label>"
+    "<button type=button class='rb rx' aria-label='Remove phrase 5'><svg viewBox='0 0 24 24'>"
+    "<path d='M7 7l10 10M17 7L7 17'/></svg></button></div>"
     "<div class=f><input id=ph5 name=ph5 maxlength=4000 placeholder=' ' autocomplete=off>"
-    "<label for=ph5>Phrase 6</label></div>"
+    "<label for=ph5>Phrase 6</label>"
+    "<button type=button class='rb rx' aria-label='Remove phrase 6'><svg viewBox='0 0 24 24'>"
+    "<path d='M7 7l10 10M17 7L7 17'/></svg></button></div>"
     "<div class=f><input id=ph6 name=ph6 maxlength=4000 placeholder=' ' autocomplete=off>"
-    "<label for=ph6>Phrase 7</label></div>"
+    "<label for=ph6>Phrase 7</label>"
+    "<button type=button class='rb rx' aria-label='Remove phrase 7'><svg viewBox='0 0 24 24'>"
+    "<path d='M7 7l10 10M17 7L7 17'/></svg></button></div>"
     "<div class=f><input id=ph7 name=ph7 maxlength=4000 placeholder=' ' autocomplete=off>"
-    "<label for=ph7>Phrase 8</label></div>"
+    "<label for=ph7>Phrase 8</label>"
+    "<button type=button class='rb rx' aria-label='Remove phrase 8'><svg viewBox='0 0 24 24'>"
+    "<path d='M7 7l10 10M17 7L7 17'/></svg></button></div>"
     "<div class=f><input id=ph8 name=ph8 maxlength=4000 placeholder=' ' autocomplete=off>"
-    "<label for=ph8>Phrase 9</label></div>"
+    "<label for=ph8>Phrase 9</label>"
+    "<button type=button class='rb rx' aria-label='Remove phrase 9'><svg viewBox='0 0 24 24'>"
+    "<path d='M7 7l10 10M17 7L7 17'/></svg></button></div>"
     "<div class=f><input id=ph9 name=ph9 maxlength=4000 placeholder=' ' autocomplete=off>"
-    "<label for=ph9>Phrase 10</label></div>"
+    "<label for=ph9>Phrase 10</label>"
+    "<button type=button class='rb rx' aria-label='Remove phrase 10'><svg viewBox='0 0 24 24'>"
+    "<path d='M7 7l10 10M17 7L7 17'/></svg></button></div>"
     "</div>"
     "<p class=h>Up to ten, sharing the space above. On the device, tap"
     " <i class=wb role=img aria-label='the Phrases button'><svg viewBox='0 0 24 24'>"
@@ -476,13 +498,23 @@ static const char PAGE_FORM[] =
     "uh=tls();ins.checked=!!c.insecure;ph();sv();bt(c.bt)}"
     /* Phrases: the fields in use and the first empty one, up to ten. The one
      * being typed in stays, so a field emptied while typing does not vanish
-     * under the cursor; the device closes the gaps. They stay disabled, and so
-     * out of a save, until the device's list has arrived (fill): a save after a
-     * failed or garbled load would otherwise store ten empty fields over the
-     * phrases. A form with no phrase fields keeps the stored ones. */
+     * under the cursor; the device closes the gaps. A field with something in it
+     * is marked ch, which shows its x (as the reset buttons show). They stay
+     * disabled, and so out of a save, until the device's list has arrived
+     * (fill): a save after a failed or garbled load would otherwise store ten
+     * empty fields over the phrases. A form with no phrase fields keeps the
+     * stored ones. */
     "var PH=[];for(var i=0;i<10;i++){PH.push($('ph'+i));PH[i].disabled=true}"
-    "function phs(){var e=0;PH.forEach(function(p){p.parentNode.hidden=!/\\S/.test(p.value)&&e++>0&&"
-    "D.activeElement!=p});ubar()}"
+    "function phs(){var e=0;PH.forEach(function(p){var v=/\\S/.test(p.value);p.parentNode.className=v?'f ch':'f';"
+    "p.parentNode.hidden=!v&&e++>0&&D.activeElement!=p});ubar()}"
+    /* The x removes its phrase, and those under it move up one: what Save sends
+     * is then what the device will list, in the same order and with the same
+     * numbers. It takes Save, as every edit here does (reload the page to have
+     * it back). The button may hide (the last phrase gone), so if it had the
+     * focus, the focus goes to its field rather than off the page. */
+    "PH.forEach(function(p,i){var x=p.parentNode.querySelector('.rx');x.onclick=function(){"
+    "for(var j=i;j<PH.length-1;j++)PH[j].value=PH[j+1].value;PH[PH.length-1].value='';"
+    "if(D.activeElement==x)p.focus();phs()}});"
     /* The space they take, counted as the device counts it: each tidied as it
      * will tidy it (control characters out, then whitespace runs one space, the
      * ends trimmed), in bytes of UTF-8, and a byte between each two. A string
