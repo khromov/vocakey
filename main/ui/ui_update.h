@@ -5,8 +5,10 @@
 // Not now, or half a minute without an answer, and nothing happens. Without this, flashing a shipping build takes
 // BOOT held while PWR is tapped. A computer that may simply restart its keyboard into the bootloader could also flash
 // it with firmware that types whatever it likes into the next computer it is plugged into: so a person decides, every
-// time, unless the owner has chosen otherwise. Set to update without asking (Settings, Updates; or the settings page,
-// off by default), the device does not ask: it shows the restart and goes.
+// time, unless the owner has chosen otherwise. (Once the keyboard is up. In the second or two after power-on, before
+// it starts, the port is the chip's own USB-Serial-JTAG, whose reset lines can do it: docs/security.md.)
+// Set to update without asking (Settings, Updates; or the settings page, off by default), the device does not ask:
+// it shows the restart and goes.
 //
 // A layer of its own, over whatever is up, like the setup screen and the power-off countdown; what was open stays as
 // it was underneath. It lights a dark screen and keeps it lit while it is up. In demo mode it shows, and Restart does
@@ -28,7 +30,7 @@ static volatile uint32_t upd_asked;  // goes up with every request, once the wor
 static volatile bool upd_unasked;    // set to update without asking (the worker, before upd_asked): no question
 static uint32_t upd_seen;            // the last request this layer took up
 static uint32_t upd_until;           // halo_ms() at which the question goes away; 0 — not asked
-static uint32_t upd_armed_at;        // halo_ms() from which Restart takes a tap
+static uint32_t upd_armed_at;        // halo_ms() from which Restart takes a tap; 0 — the question not drawn yet
 static uint32_t upd_quiet_until;     // halo_ms() until which requests are not asked about (after Not now); 0 — none
 static bool upd_restarting;          // Restart was tapped: the worker is restarting the device
 static HaloSpring upd_show;          // 0 — not there, 1 — up
@@ -49,7 +51,7 @@ static void upd_tick(float dt) {
       upd_until = (now + UPD_RESTART_MS) | 1;
     } else if (!upd_restarting && !upd_until && !quiet) {  // a new question; one already up stays as it is
       upd_until = (now + UPD_TIMEOUT_MS) | 1;
-      upd_armed_at = (now + UPD_ARM_MS) | 1;
+      upd_armed_at = 0;
       button_reset(upd_yes), button_reset(upd_no);
     }
   }
@@ -63,6 +65,8 @@ static void upd_update(float dt) {
   const HaloView v;
   const float a = halo_clamp01(upd_show.x);
   const bool asking = upd_until && !upd_restarting;
+  // From the first frame the question is drawn, not from when it was asked: the power-off countdown can cover it
+  if (asking && !upd_armed_at) upd_armed_at = (halo_ms() + UPD_ARM_MS) | 1;
   const bool armed = asking && (int32_t)(halo_ms() - upd_armed_at) >= 0;
   if (button_update(upd_yes, dt, armed)) {
     upd_restarting = true;

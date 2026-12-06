@@ -818,8 +818,11 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
      * means certificates are checked. */
     char insv[8];
     const int nins = form_get(body, len, "insecure", insv, sizeof(insv));
-    /* "Update firmware without asking": the same, a checkbox. Absent means the
-     * device asks first, the safe side. */
+    /* "Update firmware without asking": the page sends it only when it was
+     * changed there, "1" or "0", and absent keeps what is stored. Not a
+     * checkbox's absent-is-off: the device changes it too, and a tab opened
+     * before it was switched off on the device would switch it on again with
+     * its next save. */
     char unaskv[8];
     const int nunask = form_get(body, len, "unasked", unaskv, sizeof(unaskv));
 
@@ -906,7 +909,6 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     /* On only as the page sends it, "1", and only for an https:// endpoint:
      * nothing else has a certificate to accept. */
     cfg.stt_insecure = nins > 0 && strcmp(insv, "1") == 0 && strncmp(cfg.stt_url, "https://", 8) == 0;
-    cfg.update_unasked = nunask > 0 && strcmp(unaskv, "1") == 0;
     if (refused != NULL) {
         memset(&cfg, 0, sizeof(cfg)); /* it holds both secrets */
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, refused);
@@ -929,6 +931,7 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     if (nkey <= 0 && nclear <= 0) {
         memcpy(cfg.api_key, s_stored.api_key, sizeof(cfg.api_key));
     }
+    cfg.update_unasked = nunask == FORMDEC_NOT_FOUND ? s_stored.update_unasked : strcmp(unaskv, "1") == 0;
     /* On the LAN, a new network means rejoining; anything else applies in place. */
     const bool wifi_changed = strcmp(cfg.wifi_ssid, s_stored.wifi_ssid) != 0 ||
                               strcmp(cfg.wifi_pass, s_stored.wifi_pass) != 0;
@@ -1238,9 +1241,17 @@ esp_err_t provisioning_start(prov_info_t *info)
     s_started = true;
     s_info    = *info;
 
-    /* The AP password is printed on the screen anyway, and this log only
-     * reaches a serial console. The API key is never logged. */
+    /* The AP password is on the screen, for whoever is at the device. Not in
+     * the log of a shipping build, whose console is a CDC interface of the
+     * keyboard: the computer it is plugged into would read it, join the
+     * hotspot, where the settings page asks for no PIN, and could switch on
+     * "update without asking" there and then flash the device unseen
+     * (docs/security.md). The API key is never logged. */
+#if CONFIG_VOCAKEY_ENABLE_HID
+    ESP_LOGI(TAG, "setup AP up: ssid=%s url=%s", info->ssid, info->url);
+#else
     ESP_LOGI(TAG, "setup AP up: ssid=%s pass=%s url=%s", info->ssid, info->pass, info->url);
+#endif
     return ESP_OK;
 }
 

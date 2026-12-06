@@ -58,14 +58,17 @@ def main():
         sys.exit("no board found: neither its bootloader or bring-up console (303a:1001) nor the VocaKey keyboard "
                  "(303a:4004). Hold BOOT, tap PWR, release BOOT, and try again.")
     keyboard = keyboards[0]
+    print(f"Asking the device to restart into update mode: tap Restart on its screen (waiting {a.wait:.0f} s; "
+          "set to update without asking, it restarts by itself).", file=sys.stderr, flush=True)
+    # Not flushed, and what is left unsent is thrown away: firmware from before the request never reads its console,
+    # and once its receive buffer is full a flush, or the close, would wait for it forever
     try:
         with Serial(keyboard, timeout=1, write_timeout=2) as s:
             s.write(REQUEST)
-            s.flush()
+            time.sleep(0.3)
+            s.reset_output_buffer()
     except SerialException as e:
         sys.exit(f"could not ask the device on {keyboard}: {e}. Close any serial monitor on it and try again.")
-    print(f"Asked the device to restart into update mode: tap Restart on its screen (waiting {a.wait:.0f} s; "
-          "set to update without asking, it restarts by itself).", file=sys.stderr, flush=True)
     end = time.monotonic() + a.wait
     while time.monotonic() < end:
         time.sleep(0.5)

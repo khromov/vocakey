@@ -597,9 +597,9 @@ static void worker_task(void *) {
     // straight back in after the flash (net_wifi.c); the half second is for both. Never returns
     if (todo & JOB_BOOTLOADER) {
       ESP_LOGW(TAG, "restarting into the ROM bootloader, to be flashed");
-      hid_kbd_abort();
       net_wifi_leave();
-      vTaskDelay(pdMS_TO_TICKS(500));
+      // Again and again: a typing job that starts meanwhile clears the flag it finds (hid_kbd.c)
+      for (int i = 0; i < 10; i++) hid_kbd_abort(), vTaskDelay(pdMS_TO_TICKS(50));
       hid_kbd_restart_to_bootloader();
     }
     if (todo & (JOB_PIN | JOB_PIN_NEW)) {

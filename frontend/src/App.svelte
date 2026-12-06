@@ -42,6 +42,10 @@
   let orient = $state('0');
   let insecure = $state(false);
   let unasked = $state(false);
+  // Changed on this page: only then is it sent ("1" or "0"), and the device keeps what it has otherwise. The device
+  // changes it too (Settings, Updates), and a page opened before it was switched off there must not switch it on
+  // again with a save about something else
+  let unaskedChanged = false;
   let advanced = $state(false);
   let phrases = $state<string[]>(Array(DEVICE.phrasesMax).fill(''));
   let phraseCount = $state(0);
@@ -177,6 +181,7 @@
           if (!v && stored?.has_key) body.push('clearkey=1');
         }
         if (x.id == 'pass' && !v && stored?.has_pass && ssid == stored.ssid) body.push('clearpass=1');
+        if (x.id == 'una' && unaskedChanged) body.push('unasked=' + (x.checked ? '1' : '0'));
         if (x.name && !x.disabled && (x.type != 'checkbox' || x.checked))
           body.push(encodeURIComponent(x.name) + '=' + encodeURIComponent(v));
       }
@@ -475,14 +480,14 @@
         >
         <p class="h">For your own https:// server with a self-signed certificate.</p>
         <!-- A computer that wants to flash new firmware asks the device, which asks the person at it to tap Restart
-             (tools/flash.sh). Switched on, it does not ask. The same switch as Settings, Updates on the device. -->
+             (tools/flash.sh). Switched on, it does not ask. The same switch as Settings, Updates on the device. No
+             name: save() sends it only when it was changed here (unaskedChanged). -->
         <label class="o" id="ua"
           >Update firmware without asking<input
             type="checkbox"
             id="una"
-            name="unasked"
-            value="1"
             bind:checked={unasked}
+            onchange={() => (unaskedChanged = true)}
           /></label
         >
         <p class={unasked ? 'h warn' : 'h'} id="uah">

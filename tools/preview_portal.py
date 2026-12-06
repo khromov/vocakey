@@ -202,6 +202,11 @@ def printable(s: str) -> bool:
     return all(0x21 <= ord(c) <= 0x7E for c in s)
 
 
+def old_unasked(d, sent):
+    """post_save(): "unasked" absent keeps what is stored (the page sends it only when changed there)."""
+    return d.cfg.get("unasked", 0) if sent is None else int(sent == "1")
+
+
 def new_pin() -> str:
     return "".join(random.choice("0123456789") for _ in range(6))
 
@@ -457,7 +462,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.text(400, "This firmware does not have that keyboard layout.")
         new = dict(FRESH, ssid=f["ssid"], url=url, model=model, lang=lang, layout=f["layout"] or "",
                    insecure=int(f["insecure"] == "1" and url.startswith("https://")),
-                   unasked=int(f["unasked"] == "1"))
+                   unasked=old_unasked(d, f["unasked"]))
         try:
             sk = int(f["sendkey"] or 0)
             new["sendkey"] = sk if 0 <= sk < 4 else 0

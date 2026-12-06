@@ -282,9 +282,34 @@ describe('hotspot', () => {
     await load();
     expect(await prop<boolean>('#adv', 'checked')).toBe(true);
     expect(await prop<boolean>('#una', 'checked')).toBe(true);
-    // Switched off again, it is not sent, which the device reads as off
+    // Switched off here, it is sent as off
     await page.click('#una');
     posts.length = 0;
+    await page.click('#sb');
+    expect(await posted('/save')).toContain('&unasked=0&');
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).unasked).toBe(0);
+  });
+
+  test('a page opened before the device changed "without asking" does not change it back', async () => {
+    await load();
+    await page.type('#ssid', 'Net');
+    await page.click('#adv');
+    await page.click('#una');
+    await page.click('#sb');
+    await untilText('h1', 'Saved');
+    await load(); // on, as this page shows it
+    expect(await prop<boolean>('#una', 'checked')).toBe(true);
+    // Meanwhile it is switched off elsewhere (the device's own switch; here the mock, as a save would)
+    await fetch(`${AP}/save`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'ssid=Net&url=https%3A%2F%2Fapi.openai.com%2Fv1%2Faudio%2Ftranscriptions&model=gpt-transcribe&unasked=0',
+    });
+    expect((await stored(AP)).unasked).toBe(0);
+    // A save from the old page, about something else, leaves it off: the field is not sent
+    posts.length = 0;
+    await retype('#lang', 'sv');
     await page.click('#sb');
     expect(await posted('/save')).not.toContain('unasked');
     await untilText('h1', 'Saved');

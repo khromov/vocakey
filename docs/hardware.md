@@ -353,7 +353,10 @@ clears `RTC_CNTL_FORCE_DOWNLOAD_BOOT`.
 
 The computer can only ask, on purpose: a computer allowed to restart its
 keyboard into the bootloader could flash it with firmware that types whatever
-it likes into the next computer it is plugged into. The owner can switch the
+it likes into the next computer it is plugged into. (Except at power-on: until
+`hid_kbd_start()` the port is USB-Serial-JTAG, whose reset lines can put the
+chip into the bootloader, as esptool does with a bring-up build. Only an eFuse
+closes that, and it would close this way of flashing too.) The owner can switch the
 question off (**Update firmware without asking**: Settings → Updates, or the
 settings page), and the UI worker then restarts at once; it reads that setting
 from the store for each request, so switching it off is obeyed at once. With
