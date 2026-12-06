@@ -147,14 +147,20 @@ static void stt_runs(void)
         }
         awake(); /* first: loading feeds the clip to the level stage, as a recording does */
         if (!audio_clip_load(fill_clip, n)) {
-            ESP_LOGW(TAG, "stt %d/%d: refused: a recording is running", r, s_runs);
+            ESP_LOGW(TAG, "stt %d/%d: refused: a recording is running or starting", r, s_runs);
             break;
         }
         const int64_t t0 = esp_timer_get_time();
-        if (app_sm_bench_upload() != ESP_OK) {
+        const esp_err_t err = app_sm_bench_upload();
+        const bool alone = audio_clip_unload(); /* the clip is levelled, and the upload started */
+        if (err != ESP_OK) {
             ESP_LOGW(TAG, "stt %d/%d %d s: FAIL to start: %s", r, s_runs, s_secs, stt_error());
             stt_clear_error();
             break;
+        }
+        if (!alone) {
+            ESP_LOGW(TAG, "stt %d/%d: a press came while this run levelled; its recording goes over the clip as it "
+                     "uploads: not a measurement", r, s_runs);
         }
         for (int i = 1; stt_busy() && esp_timer_get_time() - t0 < (int64_t)STT_WAIT_MS * 1000; i++) {
             vTaskDelay(pdMS_TO_TICKS(10));
@@ -209,13 +215,16 @@ static void level_runs(void)
         }
         awake();
         if (!audio_clip_load(fill_clip, n)) {
-            ESP_LOGW(TAG, "level %d/%d: refused: a recording is running", r, s_runs);
+            ESP_LOGW(TAG, "level %d/%d: refused: a recording is running or starting", r, s_runs);
             break;
         }
         audio_clip_level(); /* logs `levelled in`: what is left for the release */
         size_t len;
         const uint8_t *wav = audio_clip_wav(&len);
         ESP_LOGI(TAG, "level %d/%d: levelled clip crc32 %08" PRIx32, r, s_runs, esp_rom_crc32_le(0, wav, len));
+        if (!audio_clip_unload()) {
+            ESP_LOGW(TAG, "level %d/%d: a press waited for this run", r, s_runs);
+        }
         vTaskDelay(pdMS_TO_TICKS(100));
     }
     ESP_LOGI(TAG, "level: done, %d of %d", r - 1, s_runs);

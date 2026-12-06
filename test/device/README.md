@@ -75,9 +75,16 @@ the samples are limited; from 34, 80% and more.
 - The answer goes to the bench, not to the state machine (`stt_bench_start()` in `stt_client.c`, which the bench's
   `upload_clip()` calls where a dictation's calls `stt_start()`): nothing is typed, nothing touches Undo or the
   screen, and the error, if any, is not shown later.
-- It runs only while the device is Ready and no upload is running, checked before each run. A real press during a
-  bench is not blocked: that dictation then fails with "Still finishing the last upload". Don't save settings from
-  the LAN page during a bench either (the bench uploads with the settings the state machine holds).
+- It runs only while the device is Ready and no upload is running, checked before each run. A real press is not
+  blocked, but from loading the clip until its upload has started the bench holds the clip and the level stage
+  (`audio_clip_load()` to `audio_clip_unload()`), and the recording waits for it: a press while the clip loads
+  makes the bench give up at its next 5 ms chunk (`refused: a recording is running or starting`; the press waited
+  0–41 ms on the board, the most while a 60 s clip was being written); one while it levels waits for the levelling
+  (the release part: about 5 ms per second of clip, more for a loud one), and the run then says `not a
+  measurement`, since that recording goes over the clip as it uploads (`perf_run.py` leaves the run out). A press
+  during the upload records over the clip the same way, unannounced. That dictation then fails with "Still finishing
+  the last upload" if the bench's upload is still running. Don't save settings from the LAN page during a bench
+  either (the bench uploads with the settings the state machine holds).
 - Before each run the bench does what a press does: the CPU to 240 MHz, then the screen lit (`ui_full_speed()`,
   `ui_note_hw_button()`), and it lights it again every second while it waits. A dimmed or dark screen runs the CPU at
   80 MHz (`ui_power.h`), which no dictation does: benched on a dimmed screen (before the bench did this), a full TLS
@@ -104,8 +111,9 @@ nowhere: per run, `audio: bench clip high-passed and measured in N ms` (what a r
 `audio: levelled in N ms …` (what the release does) and `bench: level i/N: levelled clip crc32 X`. The stage's time
 without a connection running beside it (in a dictation, and in `stt bench`, it shares PSRAM and the cores with the
 TLS handshake), as many runs as wanted at no upload. Defaults 1, 5, 0. Refused like the bench unless the device is
-Ready with no upload running. At full speed, like the bench; with whatever screen is up (`ui state transcribing` for
-a dictation's).
+Ready with no upload running, and it holds the clip as the bench does, here until the CRC is taken: a press waits
+for that (`bench: level i/N: a press waited for this run`). At full speed, like the bench; with whatever screen is up
+(`ui state transcribing` for a dictation's).
 
 ### `kbd type [ascii|intl]` (bring-up builds) — TYPES INTO THE COMPUTER
 
@@ -231,7 +239,7 @@ What the JSON holds:
 | `idle_diag` | the `diag` line at Ready + 30 s: internal heap and largest block, DMA heap and largest block, PSRAM, beats |
 | `idle_sys` | `sys` at Ready + 40 s: internal free / largest / lowest ever, DMA, PSRAM (KB, rounded down), CPU load per core and per task over 10 s, every task's stack high-water mark (bytes free) |
 | `stt_cpu_mhz` | the CPU's clock with the Transcribing screen up, before the benches: 240, or no benches |
-| `stt` | per upload: `level_ms`, the levelling report, `connect_ms`, `waited_ms`, `body_ms`, `kbps`, `answer_ms`, `total_ms`, `end_to_end_ms` (the bench's T), result, transcript, `clip_crc`, endpoint host and model |
+| `stt` | per upload: `level_ms`, the levelling report, `connect_ms`, `waited_ms`, `body_ms`, `kbps`, `answer_ms`, `total_ms`, `end_to_end_ms` (the bench's T), result, transcript, `clip_crc`, endpoint host and model; `void` on a run a press spoiled (left out of the medians) |
 | `sys_after_stt` | `sys` after the uploads: `internal_lowest_kb` is the dictation path's low point |
 | `frames` | per screen: the fps lines (`frame_ms` average and `frame_max_ms`, `fps`, `behind_pct` of frames drawn behind the scan, `update_ms`, `missed`, `late`) and `bench_ms`, Halo's whole frame drawn on one core |
 | `sys_end` | `sys` at the end; Halo's `bench` has kept 11.8 KB of internal RAM by then |

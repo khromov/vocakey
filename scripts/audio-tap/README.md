@@ -73,10 +73,11 @@ The clip is sent after the transcription finishes, so it never competes with the
 dictation path: a 160-byte copy per 5 ms chunk on the capture task (and a 32 KB PSRAM block taken each second), and
 at the release two PSRAM copies of the clip on the state machine's task, the "before" one just before levelling and
 the uploaded one just after the upload has been told to send it (the `tap: copied` log line gives its time). A clip
-whose upload could not start at all (`not-started`) is copied as it is: high-passed while it was recorded, but not
-levelled, since nothing levels a clip that is not uploaded. Because the hooks attach to function names, a change
-under `main/` that renames or re-signatures one of those seven fails this build, and does not silently stop
-tapping.
+whose upload could not start at all (`not-started`) is copied as recorded, from the blocks: the clip itself was
+high-passed as it was recorded, and nothing levels a clip that is not uploaded. The blocks of a clip that is dropped
+(too short, cancelled, Wi-Fi lost) go back to the heap when the next recording starts. Because the hooks attach to
+function names, a change under `main/` that renames or re-signatures one of those seven fails this build, and does not
+silently stop tapping.
 
 The server's address is compiled in. If this computer's address changes, run `build.sh` again. The page answers
 only `127.0.0.1`, and uploads are accepted from the LAN. If macOS asks whether Python may accept incoming

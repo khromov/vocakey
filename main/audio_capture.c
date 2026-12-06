@@ -241,8 +241,32 @@ void audio_record_cut(int64_t at_us)
     portEXIT_CRITICAL(&s_gate_lock);
 }
 
+#if PERF_HARNESS
+/* The bench's hold on the clip, from audio_clip_load() to
+ * audio_clip_unload(), and a recording's start exclude each other: both
+ * write s_clip, s_cursor and the level stage, and the bench's task runs at
+ * the state machine's priority on its core, so the two would take turns. A
+ * press that comes while the bench holds the clip waits: while the bench
+ * loads it, until its next chunk, where it gives up; while it levels it,
+ * until that is done. Under s_gate_lock. Bring-up builds only. */
+static bool s_bench_holds;
+static volatile bool s_press_waiting; /* from a press's start until s_recording is set */
+#endif
+
 void audio_record_begin(void)
 {
+#if PERF_HARNESS
+    for (;;) {
+        portENTER_CRITICAL(&s_gate_lock);
+        s_press_waiting = true;
+        const bool held = s_bench_holds;
+        portEXIT_CRITICAL(&s_gate_lock);
+        if (!held) {
+            break;
+        }
+        vTaskDelay(1);
+    }
+#endif
     s_cursor    = 0;
     s_clip_ms   = 0;
     s_clip_peak = 0;
@@ -260,6 +284,11 @@ void audio_record_begin(void)
     s_close_us = TONEGATE_NEVER;
     portEXIT_CRITICAL(&s_gate_lock);
     s_recording = true;
+#if PERF_HARNESS
+    portENTER_CRITICAL(&s_gate_lock);
+    s_press_waiting = false;
+    portEXIT_CRITICAL(&s_gate_lock);
+#endif
     ESP_LOGI(TAG, "record: begin");
 }
 
@@ -364,7 +393,14 @@ void audio_clip_discard(void)
 #if PERF_HARNESS
 bool audio_clip_load(void (*fill)(int16_t *pcm, size_t n), size_t n)
 {
-    if (s_recording || s_clip == NULL || n * sizeof(int16_t) > AUDIO_MAX_PCM_BYTES) {
+    if (s_clip == NULL || n * sizeof(int16_t) > AUDIO_MAX_PCM_BYTES) {
+        return false;
+    }
+    portENTER_CRITICAL(&s_gate_lock);
+    const bool ok = !s_recording && !s_press_waiting;
+    s_bench_holds = ok;
+    portEXIT_CRITICAL(&s_gate_lock);
+    if (!ok) {
         return false;
     }
     int16_t *pcm = (int16_t *)(s_clip + WAV_HEADER_SIZE);
@@ -376,6 +412,11 @@ bool audio_clip_load(void (*fill)(int16_t *pcm, size_t n), size_t n)
     const int64_t t0 = esp_timer_get_time();
     level_begin();
     for (size_t i = 0; i < n; i += CHUNK_SAMPLES) {
+        if (s_press_waiting) {
+            ESP_LOGW(TAG, "bench clip given up: a recording is starting");
+            (void)audio_clip_unload();
+            return false;
+        }
         cleanup_stream_feed(&s_level, pcm + i, n - i < CHUNK_SAMPLES ? n - i : CHUNK_SAMPLES);
     }
     ESP_LOGI(TAG, "bench clip high-passed and measured in %d ms (a recording does this as it goes)",
@@ -388,5 +429,14 @@ bool audio_clip_load(void (*fill)(int16_t *pcm, size_t n), size_t n)
     wav_write_header(s_clip, WAV_HEADER_SIZE, (uint32_t)s_cursor, AUDIO_SAMPLE_RATE, AUDIO_BITS,
                      AUDIO_CHANNELS);
     return true;
+}
+
+bool audio_clip_unload(void)
+{
+    portENTER_CRITICAL(&s_gate_lock);
+    const bool alone = !s_press_waiting;
+    s_bench_holds    = false;
+    portEXIT_CRITICAL(&s_gate_lock);
+    return alone;
 }
 #endif

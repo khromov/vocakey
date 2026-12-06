@@ -96,6 +96,15 @@ void audio_clip_discard(void);
  * of them, so that the upload path levels and sends them like a dictation:
  * fed to the level stage's first pass as the capture task feeds a recording,
  * timed and logged, so that audio_clip_level() does what a release does.
- * Refused (false) while a recording runs, or past AUDIO_MAX_SECONDS. */
+ * Refused (false) while a recording runs, or past AUDIO_MAX_SECONDS, and
+ * given up (false) if a press comes while it loads. On true the bench holds
+ * the clip and the level stage until audio_clip_unload(): a recording's
+ * start waits for that, so the bench levels it, and starts its upload, before
+ * letting go. */
 bool audio_clip_load(void (*fill)(int16_t *pcm, size_t n), size_t n);
+
+/* Lets go of the clip after audio_clip_load(). False if a press has been
+ * waiting for it: that recording starts now, over the clip, so an upload of
+ * it still running is not the clip loaded. */
+bool audio_clip_unload(void);
 #endif

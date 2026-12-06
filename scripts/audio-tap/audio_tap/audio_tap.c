@@ -110,15 +110,53 @@ static int s_level_ms = -1;
 /* The samples as recorded, before the level stage high-passes them: copied in
  * cleanup_stream_feed(), on the capture task while a recording runs (or the
  * bench's, loading its clip), into one-second PSRAM blocks taken as they
- * fill. cleanup_stream_begin() starts them again and cleanup_stream_finish()
- * makes them s_raw, both on the state machine's task (or the bench's) while
- * nothing is fed; the capture task runs on the same core at a higher
- * priority, so it never feeds halfway through either. */
+ * fill. cleanup_stream_finish() makes them s_raw, and stt_start() the copy of
+ * a clip whose upload could not start; cleanup_stream_begin() drops what a
+ * clip that got to neither left. All three on the state machine's task (or
+ * the bench's) while nothing is fed; the capture task runs on the same core
+ * at a higher priority, so it never feeds halfway through one. */
 #define RAW_BLOCK  16000 /* samples */
 #define RAW_BLOCKS 121   /* a little over AUDIO_MAX_SECONDS */
 static int16_t *s_raw_block[RAW_BLOCKS];
 static size_t s_raw_fed;
 static bool s_raw_lost;
+
+/* Every block back to the heap, and the count back to none. */
+static void raw_drop(void)
+{
+    for (size_t b = 0; b < RAW_BLOCKS; b++) {
+        heap_caps_free(s_raw_block[b]);
+        s_raw_block[b] = NULL;
+    }
+    s_raw_fed  = 0;
+    s_raw_lost = false;
+}
+
+/* The first n samples fed, as they were, behind the WAV header given
+ * (WAV_HEADER_SIZE bytes): a WAV in PSRAM, or NULL if some were lost or there
+ * is no PSRAM for it. The blocks go back to the heap either way, those past
+ * the n-th sample (a cut took them off) before the WAV is taken, so that it
+ * has their room. */
+static uint8_t *raw_take(const uint8_t *header, size_t n)
+{
+    for (size_t b = (n + RAW_BLOCK - 1) / RAW_BLOCK; b < RAW_BLOCKS; b++) {
+        heap_caps_free(s_raw_block[b]);
+        s_raw_block[b] = NULL;
+    }
+    uint8_t *wav = NULL;
+    if (!s_raw_lost && n <= s_raw_fed) {
+        wav = heap_caps_malloc(WAV_HEADER_SIZE + n * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    }
+    if (wav != NULL) {
+        memcpy(wav, header, WAV_HEADER_SIZE);
+        for (size_t i = 0; i < n; i += RAW_BLOCK) {
+            memcpy(wav + WAV_HEADER_SIZE + i * sizeof(int16_t), s_raw_block[i / RAW_BLOCK],
+                   (n - i < RAW_BLOCK ? n - i : RAW_BLOCK) * sizeof(int16_t));
+        }
+    }
+    raw_drop();
+    return wav;
+}
 
 /* ---- the clip ------------------------------------------------------------ */
 
@@ -468,9 +506,13 @@ esp_err_t __wrap_stt_start(const app_config_t *config, const uint8_t *wav, size_
     const esp_err_t err = __real_stt_start(config, wav, wav_len);
     if (clip != NULL && err != ESP_OK) {
         /* No task was started, so no result event will come, and nothing
-         * levels a clip that is not uploaded: copy it as it is. */
+         * levels a clip that is not uploaded: copy it as it was recorded,
+         * from the blocks (the level stage high-passed the clip itself as it
+         * went). Without the PSRAM for that, as it is. */
         tap_finish("not-started", stt_error(), "");
-        clip_copy(clip, wav, wav_len);
+        uint8_t *raw = raw_take(wav, (wav_len - WAV_HEADER_SIZE) / sizeof(int16_t));
+        clip_copy(clip, raw != NULL ? raw : wav, wav_len);
+        heap_caps_free(raw);
     } else if (clip != NULL) {
         s_filling     = clip;
         s_filling_wav = wav;
@@ -519,8 +561,14 @@ int __wrap_esp_codec_dev_set_in_gain(esp_codec_dev_handle_t codec, float db)
 bool __wrap_cleanup_stream_begin(cleanup_stream_t *st, uint32_t rate, const cleanup_params_t *p, float *scratch,
                                  size_t max_n, float *recent)
 {
-    s_raw_fed  = 0;
-    s_raw_lost = false;
+    /* What the last clip left, if it never got to cleanup_stream_finish()
+     * (a tap too short to keep, a cancel, Wi-Fi lost while recording), or to
+     * stt_body_ready() (the bench's: stt_bench_start() is not tapped): up to
+     * the whole clip's size in blocks, which the next copies need. */
+    raw_drop();
+    heap_caps_free(s_raw);
+    s_raw      = NULL;
+    s_level_ms = -1;
     return __real_cleanup_stream_begin(st, rate, p, scratch, max_n, recent);
 }
 
@@ -554,21 +602,13 @@ bool __wrap_cleanup_stream_finish(cleanup_stream_t *st, int16_t *pcm, size_t n, 
     heap_caps_free(s_raw);
     s_raw     = NULL;
     s_raw_len = WAV_HEADER_SIZE + n * sizeof(int16_t);
-    if (!s_raw_lost && n <= s_raw_fed && st != NULL && st->ok) {
-        s_raw = heap_caps_malloc(s_raw_len, MALLOC_CAP_SPIRAM);
+    if (st != NULL && st->ok) {
+        uint8_t header[WAV_HEADER_SIZE];
+        wav_write_header(header, sizeof(header), (uint32_t)(n * sizeof(int16_t)), st->rate, 16, 1);
+        s_raw = raw_take(header, n);
+    } else {
+        raw_drop();
     }
-    if (s_raw != NULL) {
-        wav_write_header(s_raw, WAV_HEADER_SIZE, (uint32_t)(n * sizeof(int16_t)), st->rate, 16, 1);
-        for (size_t i = 0; i < n; i += RAW_BLOCK) {
-            memcpy(s_raw + WAV_HEADER_SIZE + i * sizeof(int16_t), s_raw_block[i / RAW_BLOCK],
-                   (n - i < RAW_BLOCK ? n - i : RAW_BLOCK) * sizeof(int16_t));
-        }
-    }
-    for (size_t b = 0; b < RAW_BLOCKS; b++) {
-        heap_caps_free(s_raw_block[b]);
-        s_raw_block[b] = NULL;
-    }
-    s_raw_fed = 0;
     const int64_t t0 = esp_timer_get_time();
     const bool ok    = __real_cleanup_stream_finish(st, pcm, n, r);
     s_level_ms       = (int)((esp_timer_get_time() - t0) / 1000);
