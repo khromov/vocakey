@@ -421,6 +421,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.text(400, "Enter the name of the Wi-Fi network.")
         if not url or not printable(url) or "@" in url or not url.startswith(("https://", "http://")):
             return self.text(400, "The endpoint must be an http:// or https:// address, with no spaces or @.")
+        if f["key"] and not printable(f["key"]):
+            return self.text(400, "The API key must have no spaces.")
         if not model or not printable(model):
             return self.text(400, "Enter a model name, with no spaces.")
         if not printable(lang):

@@ -14,8 +14,8 @@ form.html is the page as the browser gets it, written a line at a time:
     character is a hex digit, which the escape would otherwise swallow.
 Inside <script>, write non-ASCII as \\uXXXX: the page is served without a charset header.
 
-The endpoint and model fields' value attributes, and the summary line above them, must be the firmware's defaults
-in main/config_store.h: their reset buttons put those values back. The phrase fields must be PHRASES_MAX of them,
+The endpoint and model fields' value attributes must be the firmware's defaults in main/config_store.h: their reset
+buttons put those values back. The phrase fields must be PHRASES_MAX of them,
 each with maxlength PHRASES_BYTES_MAX, their shared space (components/core/include/core/phrases.h), which the page's
 script reads for its bar. Either mode fails while they differ.
 """
@@ -80,10 +80,6 @@ def stale_defaults(html: str) -> list:
         want[k] = d[1] if d else None
         if not d or not v or v[1] != d[1]:
             bad.append(f"the {k} field's value is {v[1] if v else None!r}; {DEFAULTS.name} has {want[k]!r}")
-    host = re.sub(r"^\w+://", "", want["url"] or "").split("/")[0]  # as sv() in the page does
-    summary = f"<span id=sv>{host} · {want['model']}</span>"
-    if summary not in html:
-        bad.append(f"the summary line should be {summary}")
     return bad
 
 

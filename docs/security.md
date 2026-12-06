@@ -65,9 +65,9 @@ password, endpoint, and API key cross that link.
   firmware version — plus two booleans saying whether a password and a key
   exist, and the state of the Bluetooth keyboard (switched on, a computer
   paired, connected). The stored Wi-Fi password and API key are never sent to
-  the browser. Leaving those fields blank keeps the stored values: the
-  password only while the SSID is unchanged, the key until "Forget the stored
-  key" is switched on. On the hotspot the hotspot's password is the only gate;
+  the browser. Leaving the password field blank keeps the stored password,
+  only while the SSID is unchanged. A stored key shows as a row of dots that
+  stands in for it: left as it is, the key stays; emptied, it is deleted. On the hotspot the hotspot's password is the only gate;
   on your own network the same settings need the PIN (below).
 
 ### What the portal parses
