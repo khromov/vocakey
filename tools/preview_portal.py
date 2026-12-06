@@ -118,8 +118,15 @@ def extract(name: str) -> str:
     return b"".join(decode_c_escapes(p) for p in parts).decode("utf-8")
 
 
+def uncommented(path: Path) -> str:
+    """C source without its comments, so a #define or a table entry inside one is not read as real. String and
+    character literals are stepped over whole: the default endpoint holds a "//"."""
+    return re.sub(r"(\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*')|/\*.*?\*/|//[^\n]*",
+                  lambda m: m[1] or "", path.read_text(), flags=re.S)
+
+
 def define(path: Path, name: str) -> int:
-    m = re.search(rf"#define\s+{name}\s+(\d+)", path.read_text())
+    m = re.search(rf"^[ \t]*#define\s+{name}\s+(\d+)", uncommented(path), re.M)
     if not m:
         sys.exit(f"could not find {name} in {path}")
     return int(m.group(1))
@@ -162,7 +169,7 @@ def layouts() -> set:
         m = re.search(r'keymap_layout_t\s+(keymap_\w+)\s*=\s*\{[^}]*?\.name\s*=\s*"([^"]+)"', f.read_text())
         if m:
             names[m[1]] = m[2]
-    table = re.search(r"keymap_layouts\[\]\s*=\s*\{([^}]*)\}", (KEYMAP / "keymap.c").read_text())[1]
+    table = re.search(r"keymap_layouts\[\]\s*=\s*\{([^}]*)\}", uncommented(KEYMAP / "keymap.c"))[1]
     return {names[sym] for sym in re.findall(r"&(keymap_\w+)", table)}
 
 

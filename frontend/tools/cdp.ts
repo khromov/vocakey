@@ -38,7 +38,7 @@
 // The server answers only this tool's own client: a request must carry the token the server writes, readable by
 // this user only, at start, and none that a browser sends (an Origin header, another Host) is taken. Without that,
 // any web page open meanwhile could post a command (`eval` in the unlocked device page) to 127.0.0.1.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import puppeteer, { type Browser, type HTTPResponse, type KeyInput, type Page } from 'puppeteer-core';
@@ -153,7 +153,7 @@ async function serve() {
   });
   page.on('response', async (res: HTTPResponse) => {
     const req = res.request();
-    const entry = [...net].reverse().find((n) => n.url == req.url() && n.status == null);
+    const entry = net.find((n) => n.url == req.url() && n.status == null); // the oldest still waiting
     if (entry) entry.status = res.status();
     if (!/json/.test(res.headers()['content-type'] || '')) return;
     let body = '';
@@ -341,7 +341,9 @@ async function serve() {
   }
 
   const token = crypto.randomUUID();
-  writeFileSync(TOKEN_FILE, token, { mode: 0o600 });
+  // A fresh file, so that its mode is ours: writing over an existing one keeps that one's mode.
+  rmSync(TOKEN_FILE, { force: true });
+  writeFileSync(TOKEN_FILE, token, { mode: 0o600, flag: 'wx' });
   Bun.serve({
     hostname: '127.0.0.1',
     port: PORT,

@@ -28,13 +28,16 @@ function fail(msg: string): never {
 // The layouts the page offers are the layouts the firmware has, in any order: a save naming one the firmware
 // lacks is refused, and one the page leaves out cannot be chosen.
 const firmware = firmwareLayouts();
-const missing = firmware.filter((l) => !layoutValues().includes(l));
-const extra = layoutValues().filter((l) => !firmware.includes(l));
-if (missing.length || extra.length)
+const offered = layoutValues();
+const missing = firmware.filter((l) => !offered.includes(l));
+const extra = offered.filter((l) => !firmware.includes(l));
+const twice = offered.filter((l, i) => offered.indexOf(l) != i);
+if (missing.length || extra.length || twice.length)
   fail(
     'frontend/src/lib/layouts.ts and keymap_layouts[] in components/core/keymap.c disagree:' +
       (missing.length ? ` the page lacks ${missing.join(', ')};` : '') +
-      (extra.length ? ` the firmware lacks ${extra.join(', ')};` : ''),
+      (extra.length ? ` the firmware lacks ${extra.join(', ')};` : '') +
+      (twice.length ? ` the page lists ${twice.join(', ')} twice;` : ''),
   );
 
 await build({ root: HERE, logLevel: 'warn' });
@@ -72,5 +75,10 @@ const size = (s: string) => Buffer.byteLength(s);
 const kb = (n: number) => `${(n / 1024).toFixed(1)} KB`;
 const report = `${kb(size(page))} (script ${kb(size(js))}, stylesheet ${kb(size(css))}; ${kb(gzipSync(page, { level: 9 }).length)} gzipped)`;
 
-writeFileSync(PAGE, page);
-console.log(`main/settings_page.html: ${report}`);
+// Written only when it changes: the firmware build re-embeds and relinks whenever the file is newer.
+let before = '';
+try {
+  before = readFileSync(PAGE, 'utf8');
+} catch {}
+if (before != page) writeFileSync(PAGE, page);
+console.log(`main/settings_page.html${before == page ? ' (unchanged)' : ''}: ${report}`);

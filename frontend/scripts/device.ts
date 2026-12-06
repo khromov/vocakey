@@ -1,17 +1,23 @@
 // What the page must agree on with the firmware, read from the firmware's own headers when the page is built, so
 // the two cannot drift: the service defaults the reset buttons put back, each field's limit, the phrases' count and
-// shared space, and the keyboard layouts the firmware has. A header that changes makes the committed page stale,
-// and CI's `bun run check` says so.
+// shared space, and the keyboard layouts the firmware has. The page is built before every firmware build, so a
+// header that changes reaches it at the next one.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
-const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
+// C source with its comments taken out, so that a #define or a table entry inside one is not read as real. String
+// and character literals are stepped over whole: the default endpoint holds a "//".
+const read = (path: string) =>
+  readFileSync(join(ROOT, path), 'utf8').replace(
+    /("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
+    (_, literal) => literal ?? '',
+  );
 
 function define(text: string, name: string, file: string): string {
-  const m = text.match(new RegExp(`#define\\s+${name}\\s+("(?:[^"\\\\]|\\\\.)*"|\\d+)`));
+  const m = text.match(new RegExp(`^[ \\t]*#define\\s+${name}\\s+("(?:[^"\\\\]|\\\\.)*"|\\d+)`, 'm'));
   if (!m) throw new Error(`${file}: no #define ${name}`);
   return m[1].startsWith('"') ? JSON.parse(m[1]) : m[1];
 }

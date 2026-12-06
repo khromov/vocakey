@@ -22,6 +22,8 @@
   let forgetArmed = $state(false);
   let poll: ReturnType<typeof setTimeout> | undefined;
   let gone = false;
+  // Counts stop()s: an answer to a request sent before the latest one belongs to a page that has moved on.
+  let round = 0;
   let disarm: ReturnType<typeof setTimeout> | undefined;
 
   const linked = $derived(info?.st == 2);
@@ -51,25 +53,34 @@
     if (b.on && b.st != 2) poll = setTimeout(() => (document.hidden ? show(info) : ask('status', true)), 3000);
   }
 
+  /** Back to the PIN step: no more asking, and an answer still on its way is dropped (it would start the poll
+   *  again, with the refused PIN, or send the page back to the PIN step a second time while a new one is typed).
+   *  The next show(), after the PIN is accepted, starts afresh. */
   export function stop() {
+    round++;
     clearTimeout(poll);
   }
 
-  /** The page has been replaced by the device's answer: no more asking, not even for an answer still on its way. */
+  /** The page has been replaced by the device's answer: no more asking, ever, and no answer acted on. */
   export function end() {
     gone = true;
-    clearTimeout(poll);
+    stop();
   }
 
-  /** A quiet ask (the poll) shows no error: the next one may get through. */
+  /** A quiet ask (the poll) shows no error: the next one may get through. An answer that is not the device's
+   *  state (cut off, garbled) counts as a failure, so the switch goes back to what the device last said and the
+   *  poll goes on. */
   function ask(what: string, quiet = false) {
+    const mine = round;
     rq('POST', '/bt', 'do=' + what + (lan ? '&pin=' + pin() : ''), (s, r) => {
-      if (s == 200) {
+      if (gone || mine != round) return;
+      const b = s == 200 ? json<Bt>(r) : null;
+      if (b && b.on != null) {
         error = '';
-        show(json<Bt>(r));
+        show(b);
       } else if (s == 403 && lan) onrefused(r);
       else {
-        if (!quiet) error = s ? r : NET;
+        if (!quiet) error = s && s != 200 ? r : NET;
         show(info);
       }
     });

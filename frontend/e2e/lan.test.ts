@@ -240,6 +240,63 @@ describe('home network', () => {
     await untilVisible('#sf');
   });
 
+  // Three answers the page must not act on, fixed in this rewrite (the old page acted on them): not with E2E_ROOT.
+  const fixed = test.skipIf(!!process.env.E2E_ROOT);
+
+  /** The home network page, its Bluetooth poll running (the paired computer away), every /bt held for `ms`. */
+  async function pollingWithHeldAnswers(ms: number) {
+    await unlock();
+    await device(LAN, '/__device/bt-away');
+    await open(LAN);
+    await untilText('#bs', 'The paired computer is away, or has Bluetooth off.');
+    await page.setRequestInterception(true);
+    page.on('request', (r) => {
+      if (r.isInterceptResolutionHandled()) return;
+      if (r.url().endsWith('/bt')) setTimeout(() => r.continue(), ms);
+      else r.continue();
+    });
+    const asked = posts.length;
+    for (let i = 0; posts.length == asked; i++) {
+      if (i > 100) throw new Error('no poll');
+      await Bun.sleep(50);
+    }
+  }
+
+  fixed('a poll answered after the PIN step came back is dropped: no second refusal, no new poll', async () => {
+    await pollingWithHeldAnswers(1500);
+    await device(LAN, '/__device/new-pin?pin=654321');
+    await page.click('#sb');
+    await untilVisible('#gate');
+    await page.type('#pi', '65');
+    // The held poll is refused now (the PIN changed); three seconds more for any poll it would have started.
+    await Bun.sleep(5000);
+    expect(await value('#pi')).toBe('65');
+    expect(posts.filter((p) => p.path == '/bt').length).toBe(1);
+  });
+
+  fixed('a poll refused after a save went through leaves the remembered PIN', async () => {
+    await pollingWithHeldAnswers(1500);
+    await page.click('#sb');
+    await untilText('h1', 'Saved');
+    await device(LAN, '/__device/new-pin?pin=654321');
+    await Bun.sleep(2500);
+    expect(await savedPin()).toBe(PIN);
+  });
+
+  fixed('a garbled answer puts the switch back and says so', async () => {
+    await unlock();
+    await page.setRequestInterception(true);
+    page.on('request', (r) => {
+      if (r.isInterceptResolutionHandled()) return;
+      if (r.url().endsWith('/bt')) r.respond({ status: 200, contentType: 'application/json', body: '{' });
+      else r.continue();
+    });
+    await page.click('#bo');
+    await untilText('#be', 'Could not reach the device. Try again.');
+    expect(await prop<boolean>('#bo', 'checked')).toBe(true);
+    expect(await text('#bs')).toBe('Connected.');
+  });
+
   test('Erase sends the PIN', async () => {
     await unlock();
     await page.click('#eb');
