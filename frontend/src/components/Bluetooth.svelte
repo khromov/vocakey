@@ -21,6 +21,7 @@
   let error = $state('');
   let forgetArmed = $state(false);
   let poll: ReturnType<typeof setTimeout> | undefined;
+  let gone = false;
   let disarm: ReturnType<typeof setTimeout> | undefined;
 
   const linked = $derived(info?.st == 2);
@@ -43,7 +44,7 @@
    *  one that pairs or comes back shows by itself; not while the tab is hidden, and never again after a refused
    *  PIN (stop()), since every refusal counts toward the lock. */
   export function show(b: Bt | null | undefined) {
-    if (!b || b.on == null) return;
+    if (gone || !b || b.on == null) return;
     info = b;
     on = !!b.on;
     clearTimeout(poll);
@@ -51,6 +52,12 @@
   }
 
   export function stop() {
+    clearTimeout(poll);
+  }
+
+  /** The page has been replaced by the device's answer: no more asking, not even for an answer still on its way. */
+  export function end() {
+    gone = true;
     clearTimeout(poll);
   }
 

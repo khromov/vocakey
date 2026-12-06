@@ -1,16 +1,20 @@
 // Builds the settings page the device serves: Vite compiles the Svelte app into one script and one stylesheet
 // (dist/), and this puts both inline into index.html's shell, which becomes main/settings_page.html. The firmware
-// embeds that file as it is (EMBED_TXTFILES in main/CMakeLists.txt) and sends it after the line that says which
+// embeds that file as it is (EMBED_FILES in main/CMakeLists.txt) and sends it after the line that says which
 // mode the page is in, `<!doctype html><html lang=en class=ap|lan>` (PAGE_TOP_* in main/provisioning.c); so the
 // shell's own first line, which stands in for that one while developing, is left out.
 //
+// The shell's last script is plain ES3 and runs at load: where the app's script cannot run (a browser older than
+// the build's target, or an error while it starts), the page would otherwise stay black, since <noscript> shows
+// only with scripting off.
+//
 //   bun run build    build, and write main/settings_page.html
 //   bun run check    build, and fail if main/settings_page.html is not what the build makes (CI runs this)
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { build } from 'vite';
-import { LAYOUT_VALUES } from '../src/lib/layouts.ts';
+import { layoutValues } from '../src/lib/layouts.ts';
 import { firmwareLayouts, ROOT } from './device.ts';
 
 const PAGE = join(ROOT, 'main/settings_page.html');
@@ -25,8 +29,8 @@ function fail(msg: string): never {
 // The layouts the page offers are the layouts the firmware has, in any order: a save naming one the firmware
 // lacks is refused, and one the page leaves out cannot be chosen.
 const firmware = firmwareLayouts();
-const missing = firmware.filter((l) => !LAYOUT_VALUES.includes(l));
-const extra = LAYOUT_VALUES.filter((l) => !firmware.includes(l));
+const missing = firmware.filter((l) => !layoutValues().includes(l));
+const extra = layoutValues().filter((l) => !firmware.includes(l));
 if (missing.length || extra.length)
   fail(
     'frontend/src/lib/layouts.ts and keymap_layouts[] in components/core/keymap.c disagree:' +
@@ -35,6 +39,10 @@ if (missing.length || extra.length)
   );
 
 await build({ root: HERE, logLevel: 'warn' });
+// The device serves this one file and nothing else (every other path gets the page again), so anything Vite wrote
+// beside the script and the stylesheet (an image too big to inline, a split-off chunk) would be missing there.
+const stray = readdirSync(join(HERE, 'dist')).filter((f) => f != 'app.js' && f != 'app.css');
+if (stray.length) fail(`the build wrote ${stray.join(', ')} besides app.js and app.css; the device cannot serve it: inline it`);
 const js = readFileSync(join(HERE, 'dist/app.js'), 'utf8').trim();
 const css = readFileSync(join(HERE, 'dist/app.css'), 'utf8').trim();
 

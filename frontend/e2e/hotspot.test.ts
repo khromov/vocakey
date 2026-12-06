@@ -301,6 +301,20 @@ describe('hotspot', () => {
     await untilText('h1', 'Erased');
   });
 
+  // Not on the old page (E2E_ROOT), which worked without its script.
+  test.skipIf(!!process.env.E2E_ROOT)('a browser that cannot run the script is told so, not left with a black page', async () => {
+    await page.setRequestInterception(true);
+    page.on('request', async (r) => {
+      if (r.isInterceptResolutionHandled()) return;
+      if (r.resourceType() != 'document') return r.continue();
+      const html = await (await fetch(r.url())).text();
+      // As a browser older than the build's target sees the app's script: a syntax error.
+      r.respond({ status: 200, contentType: 'text/html', body: html.replace('<script>(function(){', '<script>(function(){ ?.; ') });
+    });
+    await open(AP);
+    expect(await text('body')).toBe('This browser is too old for this page. Open it in a current browser.');
+  });
+
   test('Bluetooth: pairing, the poll, forgetting, the switch', async () => {
     await load();
     await untilVisible('#bt');

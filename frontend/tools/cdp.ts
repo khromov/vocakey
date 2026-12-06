@@ -34,7 +34,11 @@
 // the Wi-Fi network, Wi-Fi password and API key that the device itself sends (/unlock, /config) with «labels»; a
 // screenshot of the device's page has those fields covered. It is a guard against showing them by accident, not a
 // wall: whatever runs commands here can still ask for them on purpose.
-import { existsSync, readFileSync } from 'node:fs';
+//
+// The server answers only this tool's own client: a request must carry the token the server writes, readable by
+// this user only, at start, and none that a browser sends (an Origin header, another Host) is taken. Without that,
+// any web page open meanwhile could post a command (`eval` in the unlocked device page) to 127.0.0.1.
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import puppeteer, { type Browser, type HTTPResponse, type KeyInput, type Page } from 'puppeteer-core';
@@ -55,6 +59,7 @@ function flag(name: string): boolean {
 
 const PORT = Number(option('--port', process.env.CDP_PORT || '9444'));
 const MOCK = Number(process.env.MOCK_PORT || 4174);
+const TOKEN_FILE = join(tmpdir(), `vocakey-cdp-${PORT}.token`);
 
 if (argv[0] == 'serve') {
   argv.shift();
@@ -71,10 +76,22 @@ async function client() {
     process.exit(2);
   }
   let r: Response;
+  let token = '';
   try {
-    r = await fetch(`http://127.0.0.1:${PORT}/`, { method: 'POST', body: JSON.stringify(argv) });
+    token = readFileSync(TOKEN_FILE, 'utf8');
+  } catch {}
+  try {
+    r = await fetch(`http://127.0.0.1:${PORT}/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Cdp-Token': token },
+      body: JSON.stringify(argv),
+    });
   } catch {
     console.error(`nothing on port ${PORT}: start it with \`bun tools/cdp.ts serve --port ${PORT}\``);
+    process.exit(1);
+  }
+  if (r.status == 403) {
+    console.error(`the server on port ${PORT} refused: its token is not ${TOKEN_FILE}'s (another user's server?)`);
     process.exit(1);
   }
   const { ok, out } = (await r.json()) as { ok: boolean; out: string };
@@ -323,10 +340,18 @@ async function serve() {
     }
   }
 
+  const token = crypto.randomUUID();
+  writeFileSync(TOKEN_FILE, token, { mode: 0o600 });
   Bun.serve({
     hostname: '127.0.0.1',
     port: PORT,
     async fetch(req) {
+      if (
+        req.headers.get('x-cdp-token') !== token ||
+        req.headers.has('origin') ||
+        req.headers.get('host') !== `127.0.0.1:${PORT}`
+      )
+        return new Response('forbidden', { status: 403 });
       const [cmd, ...a] = (await req.json()) as string[];
       try {
         return Response.json({ ok: true, out: redact(String(await run(cmd, a))) });

@@ -38,4 +38,7 @@ export const LAYOUT_GROUPS: [group: string, layouts: Layout[]][] = [
   ],
 ];
 
-export const LAYOUT_VALUES: string[] = [ANY_COMPUTER[0], ...LAYOUT_GROUPS.flatMap(([, l]) => l.map(([v]) => v))];
+/** Every value, for the build's check against the firmware (a function, so the page itself does not carry it). */
+export function layoutValues(): string[] {
+  return [ANY_COMPUTER[0], ...LAYOUT_GROUPS.flatMap(([, l]) => l.map(([v]) => v))];
+}

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { device, firmwareLayouts } from '../scripts/device';
 import { host, tlsHost } from '../src/lib/endpoint';
-import { LAYOUT_VALUES } from '../src/lib/layouts';
+import { layoutValues } from '../src/lib/layouts';
 import { tidy, used, utf8 } from '../src/lib/phrases';
 
 describe('phrases, counted as the device counts them (core/phrases.c)', () => {
@@ -55,6 +55,6 @@ describe('what the page reads from the firmware', () => {
   });
 
   test('the page offers every layout the firmware has, and no other', () => {
-    expect([...LAYOUT_VALUES].sort()).toEqual([...firmwareLayouts()].sort());
+    expect(layoutValues().sort()).toEqual([...firmwareLayouts()].sort());
   });
 });

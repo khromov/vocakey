@@ -438,7 +438,7 @@ static esp_err_t get_config(httpd_req_t *req)
  * it came with the headers (httpd hands those bytes over only once a recv for
  * the rest has timed out). httpd has a single worker, so until then nobody
  * else is served. A lost segment on a live Wi-Fi link is resent within a few
- * seconds, and the page's own requests (rq() in form.html) give up after 15 s:
+ * seconds, and the page's own requests (rq() in frontend/src/lib/net.ts) give up after 15 s:
  * a client that is still there gets the answer before it stops listening. */
 #define BODY_STALLS 2
 

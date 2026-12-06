@@ -35,9 +35,11 @@ Change one of those and the committed page is stale until rebuilt.
 
 ## What it supports
 
-Svelte 5's runtime needs `String.prototype.replaceAll` (Safari 13.1, Chrome 85), so the build targets Safari 14,
-Chrome 87 and Firefox 78. Older captive-portal web views, which the hand-written page before this one served, show
-nothing but a request for JavaScript. The page uses XMLHttpRequest, not fetch, and the stylesheet avoids flex `gap`.
+Svelte 5's runtime needs `String.prototype.replaceAll` (Safari 13.1, Chrome 85), and the bundle is ES2020, so the
+build targets Safari 14, Chrome 87 and Firefox 78. An older browser (the hand-written page before this one worked in
+any captive-portal web view) cannot run the script; a last, plain ES3 script in the shell then says the browser is
+too old, rather than leave the page black. The page uses XMLHttpRequest, not fetch, and the stylesheet avoids flex
+`gap`.
 
 ## Talking to the device
 

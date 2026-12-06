@@ -50,6 +50,9 @@ jobs:
   # the mock device, tools/preview_portal.py.
   frontend:
     runs-on: ubuntu-latest
+    # The first job to run third-party packages from npm: none of the workflow's Pages and token rights.
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: frontend

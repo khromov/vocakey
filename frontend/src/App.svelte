@@ -183,7 +183,7 @@
       failed('');
       rq('POST', form.getAttribute('action')!, body.join('&'), (s, r) => {
         if (s == 200) {
-          bt.stop();
+          bt.end();
           document.open();
           document.write(r);
           document.close();
