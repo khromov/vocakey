@@ -19,7 +19,7 @@ session with the owner (typing, buttons, touch, power).
 | Internal heap free (largest block): at Ready / after the first upload | 82 KB (31) / 82 KB (31) | 159 KB (86) / 158 KB (72) |
 | Internal heap, lowest point after uploads | 38 KB | 104–110 KB |
 | TLS connect, later dictations | 1.3–1.4 s | 27–60 ms (session tickets) |
-| Upload rate, Bluetooth connected / off | ~156 / ~380–410 KB/s | ~280–330 / ~500–560 KB/s |
+| Upload rate as written to the socket, Bluetooth connected / off | ~156 / ~380–410 KB/s | ~280–330 / ~500–560 KB/s |
 | 5 s dictation, release → transcript (later dictations) | ~2.7 s | ~1.4–1.6 s |
 | Bluetooth typing (`kbd type`, macOS) | 25.3 ms/char | 17.6 ms/char on a dimmed screen (80 MHz); 16.8 lit, as a dictation types (a test build, reports zeroed) |
 | USB typing / Undo (real dictations, macOS) | 12.06 / 12.01 ms/char | 7.98 / 7.93 ms/char |
@@ -39,7 +39,7 @@ In the acceptance session, every text typed matched exactly. Recordings still st
 | C1–C4 | Done. The Bluetooth descriptor change ships without a migration path (owner's decision) | `c59d34a` |
 | R1–R7 | Done: +41.6 KB internal (R5 gave 2.9 KB, not 3.6) | `993e0bb` |
 | L1 | Done: the levelling time comes off release → upload | `8218045` |
-| L2 | Done: 1.8× upload rate; 30 s clip −2.8 s, 60 s clip −5.6 s. Then 64 KB instead of 32: 1.46× again to OpenAI (318 → 464 KB/s, 30 s clip −0.7 s), 1.3× to a LAN server | `b0f59a9`, `perf-followups` |
+| L2 | Done: 1.8× upload rate; 30 s clip −2.8 s, 60 s clip −5.6 s. Then 64 KB instead of 32: 1.46× again to OpenAI as written to the socket (318 → 464 KB/s; about 1.4× delivered, since the timing's body ends with up to the send buffer still queued), a 30 s clip −0.7 s end to end; 1.3× to a LAN server | `b0f59a9`, `perf-followups` |
 | L4 | Done: answer −68 to −107 ms (fixed-delay server; OpenAI's spread hides it) | `5edc0ed` |
 | T1 | Done: USB 12 → 8 ms/char, confirmed in acceptance | `3b59142` |
 | S1+S2 | Done: +26 KB; 32-minute flash-write soak clean | `f1d8779` |
@@ -76,6 +76,8 @@ In the acceptance session, every text typed matched exactly. Recordings still st
 - C2's slow-trickle client can still hold the settings server for content-length × 5 s; there is no total deadline.
 - The 80 ↔ 240 MHz switch comes whenever the screen dims or lights, not only when both cores are idle as ESP-IDF's
   own scaling does: a busy-wait under way then ends early or late (`docs/hardware.md`). No fault seen.
+- With the 64 KB send buffer, a TCP retransmission timeout resends up to 64 KB of unacknowledged data instead of 32,
+  so on a congested network the gain could shrink. Untested.
 
 ## How this was made
 

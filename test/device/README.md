@@ -46,9 +46,12 @@ stt: timing: connect 1343 ms, waited for levelling 2 ms, body 1122 ms (142 KB/s)
 |---|---|
 | connect | `esp_http_client_open()`: DNS, TCP and the TLS handshake, and the request's headers. The handshake is a full one for the boot's first upload, and after the endpoint changes or an upload fails; otherwise it resumes the last upload's session, and the `POST` line ends `, resuming TLS` |
 | waited for levelling | connected → the WAV starts going out: the multipart preamble's write, then the wait for the level stage's release part, which runs alongside the connection (`stt_body_ready()`; the high-pass and the frames ran while the clip was recorded). About 0–2 ms whenever connecting takes longer than levelling, as a full handshake does; a resumed one can finish first, and this is then the rest of the levelling |
-| body | the WAV and the closing boundary written; KB/s is WAV bytes per millisecond (1 KB = 1000 B) |
-| answer | last byte sent → the whole answer read: the server's work plus the response's way back |
+| body | the WAV and the closing boundary written into the socket; KB/s is WAV bytes per millisecond (1 KB = 1000 B). Written, not delivered: a write returns once lwIP has queued the data, so when this ends up to a send buffer's worth (`CONFIG_LWIP_TCP_SND_BUF_DEFAULT`, 64 KB) is still on its way. KB/s reads about clip / (clip − buffer) times the rate the data left at: with 64 KB, up to 1.7× for a 5 s clip, 7 % for 30 s |
+| answer | last byte written → the whole answer read: the rest of the body's way out (up to the send buffer), the server's work, and the response's way back |
 | total | the request task's start → the answer read (everything above plus the request's set-up) |
+
+Compare builds with different send buffers by `total` or end to end (the bench's T), not by KB/s or body: a larger
+buffer moves time from body to answer.
 
 The level stage logs its own line between the request's `POST` line and the timing line:
 `audio: levelled in N ms: speech …; limiter on M samples …`. N is the part the release runs: the level, the gain,
