@@ -16,7 +16,8 @@ Inside <script>, write non-ASCII as \\uXXXX: the page is served without a charse
 
 The endpoint and model fields' value attributes, and the summary line above them, must be the firmware's defaults
 in main/config_store.h: their reset buttons put those values back. The phrase fields must be PHRASES_MAX of them,
-each with maxlength PHRASE_MAX_CHARS (components/core/include/core/phrases.h). Either mode fails while they differ.
+each with maxlength PHRASES_BYTES_MAX, their shared space (components/core/include/core/phrases.h), which the page's
+script reads for its bar. Either mode fails while they differ.
 """
 import re
 import sys
@@ -88,15 +89,15 @@ def stale_defaults(html: str) -> list:
 
 def stale_phrases(html: str) -> list:
     """Where the page's phrase fields differ from components/core/include/core/phrases.h: PHRASES_MAX of them,
-    ph0 up, each letting in PHRASE_MAX_CHARS characters (the device sizes its form buffer from that)."""
+    ph0 up, each with their shared space, PHRASES_BYTES_MAX, as its maxlength (the script's bar reads it there)."""
     h = PHRASES.read_text(encoding="utf-8")
-    want = {k: int(re.search(rf"#define\s+{k}\s+(\d+)", h)[1]) for k in ("PHRASES_MAX", "PHRASE_MAX_CHARS")}
+    want = {k: int(re.search(rf"#define\s+{k}\s+(\d+)", h)[1]) for k in ("PHRASES_MAX", "PHRASES_BYTES_MAX")}
     fields = re.findall(r"<input id=(ph\d+) name=(ph\d+) maxlength=(\d+)", html)
     bad = []
     if [f[0] for f in fields] != [f"ph{i}" for i in range(want["PHRASES_MAX"])]:
         bad.append(f"{len(fields)} phrase fields, not ph0..ph{want['PHRASES_MAX'] - 1}")
-    bad += [f"{i} has maxlength={m}, not {want['PHRASE_MAX_CHARS']}" for i, n, m in fields
-            if i != n or int(m) != want["PHRASE_MAX_CHARS"]]
+    bad += [f"{i} has maxlength={m}, not {want['PHRASES_BYTES_MAX']}" for i, n, m in fields
+            if i != n or int(m) != want["PHRASES_BYTES_MAX"]]
     return bad
 
 

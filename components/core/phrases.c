@@ -7,31 +7,82 @@
 #include "core/textnorm.h"
 #include "core/typeplan.h"
 
-int phrases_from_form(const char *body, size_t body_len, phrases_t *out)
+int phrases_from_form(const char *body, size_t body_len, phrases_t *out, char *raw, size_t raw_cap,
+                      size_t *need)
 {
-    memset(out, 0, sizeof(*out));
+    out->count = 0, out->len = 0, out->blob[0] = '\0';
+    size_t total = 0;
+    int seen = 0, n = 0, unread = 0;
     char name[8];
-    char raw[PHRASE_CAP];
-    int seen = 0;
     for (int i = 0; i < PHRASES_MAX; i++) {
         snprintf(name, sizeof(name), "ph%d", i);
-        const int n = form_get(body, body_len, name, raw, sizeof(raw));
-        if (n == FORMDEC_NOT_FOUND) {
+        const int got = form_get(body, body_len, name, raw, raw_cap);
+        if (got == FORMDEC_NOT_FOUND) {
             continue;
         }
         seen = 1;
-        if (n < 0) {
-            memset(out, 0, sizeof(*out));
-            return i + 1;
+        if (got < 0) {
+            unread = 1;
+            continue;
         }
-        /* Cleaning only ever drops bytes, so it fits where the raw value did. */
-        char *dst = out->text[out->count];
-        textnorm_clean(raw, (size_t)n, dst, PHRASE_CAP);
-        if (dst[0] != '\0') {
-            out->count++;
+        /* In place: cleaning never writes ahead of where it reads. */
+        const size_t m = textnorm_clean(raw, (size_t)got, raw, raw_cap);
+        if (m == 0) {
+            continue;
+        }
+        total += (n++ ? 1 : 0) + m;
+        if (!unread && total <= PHRASES_BYTES_MAX) {
+            (void)phrases_add(out, raw, m);
         }
     }
-    return seen ? PHRASES_OK : PHRASES_ABSENT;
+    *need = unread ? 0 : total;
+    if (!seen) {
+        return PHRASES_ABSENT;
+    }
+    if (unread || total > PHRASES_BYTES_MAX) {
+        out->count = 0, out->len = 0, out->blob[0] = '\0';
+        return PHRASES_TOO_LONG;
+    }
+    return PHRASES_OK;
+}
+
+bool phrases_add(phrases_t *p, const char *text, size_t len)
+{
+    if (len == 0) {
+        return true;
+    }
+    const size_t sep = p->count > 0 ? 1 : 0;
+    if (p->count >= PHRASES_MAX || p->len + sep + len > PHRASES_BYTES_MAX) {
+        return false;
+    }
+    if (sep) {
+        p->blob[p->len++] = '\n';
+    }
+    for (size_t i = 0; i < len; i++) {
+        p->blob[p->len++] = text[i] == '\n' ? ' ' : text[i];
+    }
+    p->blob[p->len] = '\0';
+    p->count++;
+    return true;
+}
+
+bool phrases_get(const phrases_t *p, int k, const char **text, size_t *len)
+{
+    if (k < 0 || k >= p->count) {
+        return false;
+    }
+    const char *at = p->blob, *end = p->blob + p->len;
+    for (int i = 0; i < k; i++) {
+        const char *nl = memchr(at, '\n', (size_t)(end - at));
+        if (nl == NULL) {
+            return false;
+        }
+        at = nl + 1;
+    }
+    const char *nl = memchr(at, '\n', (size_t)(end - at));
+    *text = at;
+    *len  = (size_t)((nl != NULL ? nl : end) - at);
+    return true;
 }
 
 size_t phrase_preview(const char *s, char *out, size_t cap)

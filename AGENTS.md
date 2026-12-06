@@ -127,8 +127,9 @@ root. A patch that stops applying fails the build and names itself.
 4. It types over USB or BLE (`hid_kbd_link()`).
 5. `core/undo.c` tracks the dictations since the last Send. Anything that could desync the host's text from the
    stack clears it.
-6. A phrase joins at step 3. Up to 10 are written on the settings page (`core/phrases.c` tidies them) and kept in
-   NVS apart from `app_config_t`, whose copies would each grow by 4 KB. The Phrases screen (`ui_phrases.h`) posts
+6. A phrase joins at step 3. Up to 10 are written on the settings page (`core/phrases.c` tidies them), sharing
+   `PHRASES_BYTES_MAX` (4,000 bytes), and kept in NVS as one blob, apart from `app_config_t`, whose copies would each
+   grow by 4 KB. The Phrases screen (`ui_phrases.h`) posts
    `app_sm_phrase(k)`; `app_sm.c` reads phrase k from NVS, and `hid_kbd_phrase()` types it and then the Send chord,
    in `ST_SENDING`. It needs a host, not Wi-Fi, and leaves nothing for Undo.
 

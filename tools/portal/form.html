@@ -105,6 +105,12 @@ color:transparent;caret-color:transparent;font-size:16px;outline:0}
 .wb{display:inline-block;width:52px;height:26px;margin:0 2px;border-radius:13px;
 background:#373C39;vertical-align:middle;text-align:center;line-height:0}
 .wb svg{display:inline;width:16px;height:16px;margin-top:5px;stroke:#FFF8EE;stroke-width:2.8}
+//C How much of their shared space the phrases use: a thin bar under the title, emerald, red past
+//C the end.
+.ub{height:8px;margin:0 24px 6px;border-radius:4px;background:#2E3034;overflow:hidden}
+.ub i{display:block;height:100%;width:0;border-radius:4px;background:#34D399;transition:width .15s}
+.ub.over i{background:#FF5449}
+.h.warn{color:#FFB95C}
 //C And its Phrases button beside it: a solid speech bubble with three dots cut out.
 .wb .fb{fill:#FFF8EE;stroke:none}
 .wb .fd{fill:#373C39;stroke:none}
@@ -247,36 +253,39 @@ background:#373C39;vertical-align:middle;text-align:center;line-height:0}
 //C Phrases, typed from the device's own list (the button beside Settings), each then sent with
 //C the Send key above. All ten fields are in the markup, so the form works without the script,
 //C which shows only those in use and one empty one. The device tidies each as it does a
-//C transcript (no line breaks, spaces collapsed, ends trimmed) and closes the gaps. 200
-//C characters a field: PHRASE_MAX_CHARS in components/core/include/core/phrases.h, which
-//C tools/portal_page.py checks these against.
+//C transcript (no line breaks, spaces collapsed, ends trimmed) and closes the gaps. They share
+//C one space, PHRASES_BYTES_MAX bytes in components/core/include/core/phrases.h: every field's
+//C maxlength is that (no one phrase can be longer), tools/portal_page.py checks it, and the
+//C script reads the space from it for the bar under the title.
 <h2><i class=d aria-hidden=true style='background:#C58AF9'><svg viewBox='0 0 24 24'>
 <path d='M5 4.5h14a2 2 0 0 1 2 2V15a2 2 0 0 1-2 2h-8l-4 3.5V17H5a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2z'/>
 <circle class=k cx=8 cy=10.8 r=1.3 /><circle class=k cx=12 cy=10.8 r=1.3 />
 <circle class=k cx=16 cy=10.8 r=1.3 /></svg></i>Phrases</h2>
+<div class=ub id=ub hidden><i id=ubf></i></div>
+<p class=h id=ubt hidden></p>
 <div id=phs>
-<div class=f><input id=ph0 name=ph0 maxlength=200 placeholder=' ' autocomplete=off>
+<div class=f><input id=ph0 name=ph0 maxlength=4000 placeholder=' ' autocomplete=off>
 <label for=ph0>Phrase 1</label></div>
-<div class=f><input id=ph1 name=ph1 maxlength=200 placeholder=' ' autocomplete=off>
+<div class=f><input id=ph1 name=ph1 maxlength=4000 placeholder=' ' autocomplete=off>
 <label for=ph1>Phrase 2</label></div>
-<div class=f><input id=ph2 name=ph2 maxlength=200 placeholder=' ' autocomplete=off>
+<div class=f><input id=ph2 name=ph2 maxlength=4000 placeholder=' ' autocomplete=off>
 <label for=ph2>Phrase 3</label></div>
-<div class=f><input id=ph3 name=ph3 maxlength=200 placeholder=' ' autocomplete=off>
+<div class=f><input id=ph3 name=ph3 maxlength=4000 placeholder=' ' autocomplete=off>
 <label for=ph3>Phrase 4</label></div>
-<div class=f><input id=ph4 name=ph4 maxlength=200 placeholder=' ' autocomplete=off>
+<div class=f><input id=ph4 name=ph4 maxlength=4000 placeholder=' ' autocomplete=off>
 <label for=ph4>Phrase 5</label></div>
-<div class=f><input id=ph5 name=ph5 maxlength=200 placeholder=' ' autocomplete=off>
+<div class=f><input id=ph5 name=ph5 maxlength=4000 placeholder=' ' autocomplete=off>
 <label for=ph5>Phrase 6</label></div>
-<div class=f><input id=ph6 name=ph6 maxlength=200 placeholder=' ' autocomplete=off>
+<div class=f><input id=ph6 name=ph6 maxlength=4000 placeholder=' ' autocomplete=off>
 <label for=ph6>Phrase 7</label></div>
-<div class=f><input id=ph7 name=ph7 maxlength=200 placeholder=' ' autocomplete=off>
+<div class=f><input id=ph7 name=ph7 maxlength=4000 placeholder=' ' autocomplete=off>
 <label for=ph7>Phrase 8</label></div>
-<div class=f><input id=ph8 name=ph8 maxlength=200 placeholder=' ' autocomplete=off>
+<div class=f><input id=ph8 name=ph8 maxlength=4000 placeholder=' ' autocomplete=off>
 <label for=ph8>Phrase 9</label></div>
-<div class=f><input id=ph9 name=ph9 maxlength=200 placeholder=' ' autocomplete=off>
+<div class=f><input id=ph9 name=ph9 maxlength=4000 placeholder=' ' autocomplete=off>
 <label for=ph9>Phrase 10</label></div>
 </div>
-<p class=h>Up to ten. On the device, tap
+<p class=h>Up to ten, sharing the space above. On the device, tap
  <i class=wb role=img aria-label='the Phrases button'><svg viewBox='0 0 24 24'>
 <path class=fb d='M5 3.5h14a2.5 2.5 0 0 1 2.5 2.5v9a2.5 2.5 0 0 1-2.5 2.5h-8l-5 4v-4H5A2.5 2.5 0 0 1 2.5 15V6A2.5 2.5 0 0 1 5 3.5z'/>
 <circle class=fd cx=7.5 cy=10.5 r=1.6 /><circle class=fd cx=12 cy=10.5 r=1.6 />
@@ -381,7 +390,21 @@ uh=tls();ins.checked=!!c.insecure;ph();sv();bt(c.bt)}
 //C form with no phrase fields keeps the stored ones.
 var PH=[];for(var i=0;i<10;i++){PH.push($('ph'+i));PH[i].disabled=true}
 function phs(){var e=0;PH.forEach(function(p){p.parentNode.hidden=!/\S/.test(p.value)&&e++>0&&
-D.activeElement!=p})}
+D.activeElement!=p});ubar()}
+//C The space they take, counted as the device counts it: each tidied as it will tidy it (control
+//C characters out, then whitespace runs one space, the ends trimmed), in bytes of UTF-8, and a
+//C byte between each two. A string the encoder refuses (a lone surrogate) counts three a unit.
+var PHMAX=PH[0].maxLength;
+function tidy(v){return v.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,'').replace(/[ \r\n\t\u00a0]+/g,' ')
+.replace(/^ | $/g,'')}
+function u8(v){try{return unescape(encodeURIComponent(v)).length}catch(e){return v.length*3}}
+function phu(){var n=0,k=0;PH.forEach(function(p){var t=tidy(p.value);if(t){n+=u8(t)+(k++?1:0)}});
+return n}
+function ubar(){if(PH[0].disabled)return;var u=phu(),c=Math.ceil(u*100/PHMAX),o=u>PHMAX;
+$('ub').hidden=$('ubt').hidden=false;$('ub').className=o?'ub over':'ub';
+$('ubf').style.width=Math.min(100,u*100/PHMAX)+'%';$('ubt').className=o?'h warn':'h';
+$('ubt').textContent=o?c+'% of the space for phrases: shorten them to save.':
+c+'% of the space for phrases used.'}
 PH.forEach(function(p){p.oninput=p.onblur=phs});phs();
 //C A field the browser refuses to submit may sit in the folded service section: open it.
 $('sf').addEventListener('invalid',function(e){if($('svc').contains(e.target))$('svc').open=true},
@@ -468,5 +491,8 @@ $('nb').hidden=false;sel.onchange=function(){if(sel.value){ssid.value=sel.value;
 $('pass').focus()}}});
 rq('GET','/config',null,function(s,r){if(s==200)fill(js(r))})}
 var SL=sb.textContent;
-$('sf').onsubmit=function(){return send(this,sb,'Saving\u2026',SL,$('se'))};
+//C Phrases over their space: the device would refuse the save, so it is not sent.
+$('sf').onsubmit=function(){if(!PH[0].disabled&&phu()>PHMAX){
+$('se').textContent='The phrases are too long together. Shorten them to save.';return false}
+return send(this,sb,'Saving\u2026',SL,$('se'))};
 </script>

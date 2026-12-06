@@ -2,16 +2,30 @@
 #include "test_util.h"
 
 static phrases_t ph;
+static char raw[PHRASES_BYTES_MAX + 1];
+static size_t need;
 
 /* body as a C string (no NUL inside) */
 static int parse(const char *body)
 {
-    return phrases_from_form(body, strlen(body), &ph);
+    return phrases_from_form(body, strlen(body), &ph, raw, sizeof(raw), &need);
+}
+
+/* Phrase k of ph as a C string, for CHECK_EQ_STR */
+static const char *get(int k)
+{
+    static char out[PHRASES_BYTES_MAX + 1];
+    const char *t;
+    size_t n;
+    if (!phrases_get(&ph, k, &t, &n)) return "<none>";
+    memcpy(out, t, n);
+    out[n] = '\0';
+    return out;
 }
 
 TEST_MAIN("phrases", {
     char buf[64];
-    char big[PHRASES_MAX * PHRASE_CAP * 3 + 256];
+    static char big[PHRASES_BYTES_MAX * 4];
 
     /* --- the form --- */
     /* A page from firmware without phrases sends none of the fields: that is
@@ -23,71 +37,134 @@ TEST_MAIN("phrases", {
      * of none, which is a real answer. */
     CHECK_EQ_INT(parse("ph0=&ph1=&ph2=&ph3=&ph4=&ph5=&ph6=&ph7=&ph8=&ph9="), PHRASES_OK);
     CHECK_EQ_INT(ph.count, 0);
+    CHECK_EQ_INT((long long)ph.len, 0);
+    CHECK_EQ_INT((long long)need, 0);
 
-    /* In their order, decoded, with the gaps closed. */
+    /* In their order, decoded, with the gaps closed; stored as one value,
+     * joined by '\n', and that byte counts toward the space. */
     CHECK_EQ_INT(parse("ssid=x&ph0=On+my+way%21&ph1=&ph2=Thanks&ph3=+++&ph4=Caf%C3%A9"), PHRASES_OK);
     CHECK_EQ_INT(ph.count, 3);
-    CHECK_EQ_STR(ph.text[0], "On my way!");
-    CHECK_EQ_STR(ph.text[1], "Thanks");
-    CHECK_EQ_STR(ph.text[2], "Caf\xc3\xa9");
+    CHECK_EQ_STR(get(0), "On my way!");
+    CHECK_EQ_STR(get(1), "Thanks");
+    CHECK_EQ_STR(get(2), "Caf\xc3\xa9");
+    CHECK_EQ_STR(get(3), "<none>");
+    CHECK_EQ_STR(ph.blob, "On my way!\nThanks\nCaf\xc3\xa9");
+    CHECK_EQ_INT((long long)ph.len, 10 + 1 + 6 + 1 + 5);
+    CHECK_EQ_INT((long long)need, (long long)ph.len);
 
     /* Tidied as a transcript is: a newline or a tab would press a key of its
-     * own (Enter, Tab) in the middle of the phrase, so they are spaces; runs
-     * of whitespace are one; the ends are trimmed; control characters and
-     * broken UTF-8 go. */
+     * own (Enter, Tab) in the middle of the phrase, so they are spaces (and
+     * the separator stays unambiguous); runs of whitespace are one; the ends
+     * are trimmed; control characters and broken UTF-8 go. */
     CHECK_EQ_INT(parse("ph0=%0D%0Aline+one%0A%0Aline%09two++%0A"), PHRASES_OK);
     CHECK_EQ_INT(ph.count, 1);
-    CHECK_EQ_STR(ph.text[0], "line one line two");
+    CHECK_EQ_STR(get(0), "line one line two");
     CHECK_EQ_INT(parse("ph0=a%07b%1Bc&ph1=%FF%FE&ph2=d%C3"), PHRASES_OK);
     CHECK_EQ_INT(ph.count, 2); /* ph1 was nothing but broken bytes */
-    CHECK_EQ_STR(ph.text[0], "abc");
-    CHECK_EQ_STR(ph.text[1], "d");
+    CHECK_EQ_STR(get(0), "abc");
+    CHECK_EQ_STR(get(1), "d");
     /* A NUL ends the phrase rather than hiding the rest of it from a check. */
     CHECK_EQ_INT(parse("ph0=ab%00cd"), PHRASES_OK);
-    CHECK_EQ_STR(ph.text[0], "ab");
+    CHECK_EQ_STR(get(0), "ab");
 
     /* Only ph0..ph9; a field that merely starts with a phrase's name is not
      * one, and neither is an eleventh. */
     CHECK_EQ_INT(parse("ph10=x&ph=y&ph0x=z&phrase=w"), PHRASES_ABSENT);
     CHECK_EQ_INT(parse("ph9=last&ph10=over"), PHRASES_OK);
     CHECK_EQ_INT(ph.count, 1);
-    CHECK_EQ_STR(ph.text[0], "last");
+    CHECK_EQ_STR(get(0), "last");
 
-    /* All ten, each as long as a phrase may be. */
+    /* --- one space, shared --- */
+    /* One phrase may take all of it. */
+    {
+        size_t w = (size_t)snprintf(big, sizeof(big), "ph0=");
+        for (int k = 0; k < PHRASES_BYTES_MAX; k++) big[w++] = (char)('a' + k % 26);
+        big[w] = '\0';
+        CHECK_EQ_INT(phrases_from_form(big, w, &ph, raw, sizeof(raw), &need), PHRASES_OK);
+        CHECK_EQ_INT(ph.count, 1);
+        CHECK_EQ_INT((long long)ph.len, PHRASES_BYTES_MAX);
+        /* One byte more is refused, never cut. It does not even decode into
+         * the room for one field, so how far over is not known. */
+        big[w++] = 'z';
+        big[w] = '\0';
+        CHECK_EQ_INT(phrases_from_form(big, w, &ph, raw, sizeof(raw), &need), PHRASES_TOO_LONG);
+        CHECK_EQ_INT(ph.count, 0);
+        CHECK_EQ_INT((long long)need, 0);
+    }
+    /* Ten that fill it exactly, separators included: 10 x 391 + 9 = 3919, and
+     * the last one 81 longer. */
     {
         size_t w = 0;
         for (int i = 0; i < PHRASES_MAX; i++) {
+            const int n = i < PHRASES_MAX - 1 ? 391 : 391 + PHRASES_BYTES_MAX - 3919;
             w += (size_t)snprintf(big + w, sizeof(big) - w, "%sph%d=", i ? "&" : "", i);
-            for (int k = 0; k < PHRASE_CAP - 1; k++) big[w++] = (char)('a' + (i + k) % 26);
+            for (int k = 0; k < n; k++) big[w++] = (char)('a' + (i + k) % 26);
         }
         big[w] = '\0';
-        CHECK_EQ_INT(phrases_from_form(big, w, &ph), PHRASES_OK);
+        CHECK_EQ_INT(phrases_from_form(big, w, &ph, raw, sizeof(raw), &need), PHRASES_OK);
         CHECK_EQ_INT(ph.count, PHRASES_MAX);
-        CHECK_EQ_INT((long long)strlen(ph.text[9]), PHRASE_CAP - 1);
-        CHECK(ph.text[9][0] == 'j');
-    }
-
-    /* One byte over is refused, never cut: the number is the field's, 1-based,
-     * for the page to say which. Percent escapes count as the byte they
-     * stand for. */
-    {
-        size_t w = (size_t)snprintf(big, sizeof(big), "ph0=ok&ph1=");
-        for (int k = 0; k < PHRASE_CAP; k++) big[w++] = 'x';
+        CHECK_EQ_INT((long long)ph.len, PHRASES_BYTES_MAX);
+        CHECK_EQ_INT((long long)need, PHRASES_BYTES_MAX);
+        CHECK(get(9)[0] == 'j');
+        /* A byte more, anywhere, is over: refused as a whole, and the page is
+         * told by how much. */
+        big[w++] = 'q';
         big[w] = '\0';
-        CHECK_EQ_INT(phrases_from_form(big, w, &ph), 2);
+        CHECK_EQ_INT(phrases_from_form(big, w, &ph, raw, sizeof(raw), &need), PHRASES_TOO_LONG);
         CHECK_EQ_INT(ph.count, 0);
-        w = (size_t)snprintf(big, sizeof(big), "ph4=");
-        for (int k = 0; k < (PHRASE_CAP - 1) / 2; k++) w += (size_t)snprintf(big + w, sizeof(big) - w, "%%C3%%A9");
-        big[w] = '\0';
-        CHECK_EQ_INT(phrases_from_form(big, w, &ph), PHRASES_OK); /* 200 two-byte letters fit */
-        CHECK_EQ_INT(ph.count, 1);
-        w += (size_t)snprintf(big + w, sizeof(big) - w, "%%C3%%A9");
-        CHECK_EQ_INT(phrases_from_form(big, w, &ph), 5); /* 201 do not */
+        CHECK_EQ_INT((long long)need, PHRASES_BYTES_MAX + 1);
     }
-    /* A malformed escape is refused the same way. */
-    CHECK_EQ_INT(parse("ph0=fine&ph3=bad%zz"), 4);
+    /* What tidying takes away does not count: a field of 3,000 spaces and a
+     * word is that word. */
+    {
+        size_t w = (size_t)snprintf(big, sizeof(big), "ph0=");
+        for (int k = 0; k < 3000; k++) big[w++] = '+';
+        w += (size_t)snprintf(big + w, sizeof(big) - w, "word&ph1=more");
+        CHECK_EQ_INT(phrases_from_form(big, w, &ph, raw, sizeof(raw), &need), PHRASES_OK);
+        CHECK_EQ_STR(get(0), "word");
+        CHECK_EQ_INT((long long)need, 4 + 1 + 4);
+    }
+    /* Two-byte letters take two bytes of the space each: 2,000 of them fill
+     * it. Percent escapes count as the byte they stand for. */
+    {
+        size_t w = (size_t)snprintf(big, sizeof(big), "ph0=");
+        for (int k = 0; k < PHRASES_BYTES_MAX / 2; k++) w += (size_t)snprintf(big + w, sizeof(big) - w, "%%D0%%96");
+        CHECK_EQ_INT(phrases_from_form(big, w, &ph, raw, sizeof(raw), &need), PHRASES_OK);
+        CHECK_EQ_INT((long long)ph.len, PHRASES_BYTES_MAX);
+        w += (size_t)snprintf(big + w, sizeof(big) - w, "&ph1=x");
+        CHECK_EQ_INT(phrases_from_form(big, w, &ph, raw, sizeof(raw), &need), PHRASES_TOO_LONG);
+        CHECK_EQ_INT((long long)need, PHRASES_BYTES_MAX + 2);
+    }
+    /* A malformed escape cannot be read: refused, extent unknown. */
+    CHECK_EQ_INT(parse("ph0=fine&ph3=bad%zz"), PHRASES_TOO_LONG);
     CHECK_EQ_INT(ph.count, 0);
-    CHECK_EQ_INT(parse("ph0=trunc%4"), 1);
+    CHECK_EQ_INT((long long)need, 0);
+    CHECK_EQ_INT(parse("ph0=trunc%4"), PHRASES_TOO_LONG);
+
+    /* --- adding to a list, and reading it --- */
+    {
+        phrases_t *p = &ph;
+        p->count = 0, p->len = 0, p->blob[0] = '\0';
+        CHECK(phrases_add(p, "", 0)); /* nothing to add */
+        CHECK_EQ_INT(p->count, 0);
+        CHECK(phrases_add(p, "one\ntwo", 7)); /* a '\n' would split it: a space */
+        CHECK_EQ_STR(get(0), "one two");
+        for (int i = 1; i < PHRASES_MAX; i++) CHECK(phrases_add(p, "x", 1));
+        CHECK(!phrases_add(p, "y", 1)); /* ten is the most */
+        CHECK_EQ_INT(p->count, PHRASES_MAX);
+        CHECK_EQ_STR(get(9), "x");
+        const char *t = NULL;
+        size_t n = 0;
+        CHECK(!phrases_get(p, -1, &t, &n));
+        CHECK(!phrases_get(p, PHRASES_MAX, &t, &n));
+        p->count = 0, p->len = 0, p->blob[0] = '\0';
+        memset(big, 'a', PHRASES_BYTES_MAX);
+        CHECK(phrases_add(p, big, PHRASES_BYTES_MAX - 2));
+        CHECK(!phrases_add(p, "bc", 2)); /* 2 + the separator: one byte over */
+        CHECK_EQ_INT((long long)p->len, PHRASES_BYTES_MAX - 2);
+        CHECK(phrases_add(p, "b", 1));
+        CHECK_EQ_INT((long long)p->len, PHRASES_BYTES_MAX);
+    }
 
     /* --- can the layout type it --- */
     CHECK(phrase_typeable(&keymap_us, "On my way! 5 min, ok?"));
@@ -134,7 +211,7 @@ TEST_MAIN("phrases", {
     CHECK_EQ_INT(phrase_preview("abc", buf, 0), 0);
     /* A longest phrase into the screen's 48 bytes: cut, and it says so. */
     {
-        char longp[PHRASE_CAP];
+        char longp[PHRASES_BYTES_MAX + 1];
         memset(longp, 'w', sizeof(longp) - 1);
         longp[sizeof(longp) - 1] = '\0';
         CHECK_EQ_INT(phrase_preview(longp, buf, 48), 47);

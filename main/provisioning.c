@@ -35,12 +35,13 @@ static const char *TAG = "prov";
 #define DNS_PORT 53
 /* Every form value may expand to %XX. The endpoint and provider key are the
  * largest of the settings, so leave enough room to reject overlong values
- * cleanly; then the phrases, each "&phN=" and as many characters as the page
- * lets in, each up to four bytes of %XX: enough that a phrase too long for the
- * device is refused by its number ("Phrase 3 is too long."), not as a body too
- * large. 26 KB in all, taken from PSRAM only while a save is read (post_save). */
+ * cleanly; then the phrases: each "&phN=", and their space as %XX, twice over
+ * for what the device tidies away (doubled spaces, the ends), so that phrases
+ * a little over their space are refused as that, with how far over, and not
+ * as a body too large. 26 KB in all, taken from PSRAM only while a save is
+ * read (post_save). */
 #define MAX_BODY_SETTINGS 2300
-#define MAX_BODY (MAX_BODY_SETTINGS + PHRASES_MAX * (6 + 3 * 4 * PHRASE_MAX_CHARS))
+#define MAX_BODY (MAX_BODY_SETTINGS + PHRASES_MAX * 6 + 3 * 2 * PHRASES_BYTES_MAX)
 
 static httpd_handle_t s_httpd;
 
@@ -182,6 +183,12 @@ static const char PAGE_FORM[] =
     ".wb{display:inline-block;width:52px;height:26px;margin:0 2px;border-radius:13px;"
     "background:#373C39;vertical-align:middle;text-align:center;line-height:0}"
     ".wb svg{display:inline;width:16px;height:16px;margin-top:5px;stroke:#FFF8EE;stroke-width:2.8}"
+    /* How much of their shared space the phrases use: a thin bar under the
+     * title, emerald, red past the end. */
+    ".ub{height:8px;margin:0 24px 6px;border-radius:4px;background:#2E3034;overflow:hidden}"
+    ".ub i{display:block;height:100%;width:0;border-radius:4px;background:#34D399;transition:width .15s}"
+    ".ub.over i{background:#FF5449}"
+    ".h.warn{color:#FFB95C}"
     /* And its Phrases button beside it: a solid speech bubble with three dots
      * cut out. */
     ".wb .fb{fill:#FFF8EE;stroke:none}"
@@ -330,37 +337,40 @@ static const char PAGE_FORM[] =
      * each then sent with the Send key above. All ten fields are in the markup,
      * so the form works without the script, which shows only those in use and
      * one empty one. The device tidies each as it does a transcript (no line
-     * breaks, spaces collapsed, ends trimmed) and closes the gaps. 200
-     * characters a field: PHRASE_MAX_CHARS in
-     * components/core/include/core/phrases.h, which tools/portal_page.py checks
-     * these against. */
+     * breaks, spaces collapsed, ends trimmed) and closes the gaps. They share
+     * one space, PHRASES_BYTES_MAX bytes in
+     * components/core/include/core/phrases.h: every field's maxlength is that
+     * (no one phrase can be longer), tools/portal_page.py checks it, and the
+     * script reads the space from it for the bar under the title. */
     "<h2><i class=d aria-hidden=true style='background:#C58AF9'><svg viewBox='0 0 24 24'>"
     "<path d='M5 4.5h14a2 2 0 0 1 2 2V15a2 2 0 0 1-2 2h-8l-4 3.5V17H5a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2z'/>"
     "<circle class=k cx=8 cy=10.8 r=1.3 /><circle class=k cx=12 cy=10.8 r=1.3 />"
     "<circle class=k cx=16 cy=10.8 r=1.3 /></svg></i>Phrases</h2>"
+    "<div class=ub id=ub hidden><i id=ubf></i></div>"
+    "<p class=h id=ubt hidden></p>"
     "<div id=phs>"
-    "<div class=f><input id=ph0 name=ph0 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<div class=f><input id=ph0 name=ph0 maxlength=4000 placeholder=' ' autocomplete=off>"
     "<label for=ph0>Phrase 1</label></div>"
-    "<div class=f><input id=ph1 name=ph1 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<div class=f><input id=ph1 name=ph1 maxlength=4000 placeholder=' ' autocomplete=off>"
     "<label for=ph1>Phrase 2</label></div>"
-    "<div class=f><input id=ph2 name=ph2 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<div class=f><input id=ph2 name=ph2 maxlength=4000 placeholder=' ' autocomplete=off>"
     "<label for=ph2>Phrase 3</label></div>"
-    "<div class=f><input id=ph3 name=ph3 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<div class=f><input id=ph3 name=ph3 maxlength=4000 placeholder=' ' autocomplete=off>"
     "<label for=ph3>Phrase 4</label></div>"
-    "<div class=f><input id=ph4 name=ph4 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<div class=f><input id=ph4 name=ph4 maxlength=4000 placeholder=' ' autocomplete=off>"
     "<label for=ph4>Phrase 5</label></div>"
-    "<div class=f><input id=ph5 name=ph5 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<div class=f><input id=ph5 name=ph5 maxlength=4000 placeholder=' ' autocomplete=off>"
     "<label for=ph5>Phrase 6</label></div>"
-    "<div class=f><input id=ph6 name=ph6 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<div class=f><input id=ph6 name=ph6 maxlength=4000 placeholder=' ' autocomplete=off>"
     "<label for=ph6>Phrase 7</label></div>"
-    "<div class=f><input id=ph7 name=ph7 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<div class=f><input id=ph7 name=ph7 maxlength=4000 placeholder=' ' autocomplete=off>"
     "<label for=ph7>Phrase 8</label></div>"
-    "<div class=f><input id=ph8 name=ph8 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<div class=f><input id=ph8 name=ph8 maxlength=4000 placeholder=' ' autocomplete=off>"
     "<label for=ph8>Phrase 9</label></div>"
-    "<div class=f><input id=ph9 name=ph9 maxlength=200 placeholder=' ' autocomplete=off>"
+    "<div class=f><input id=ph9 name=ph9 maxlength=4000 placeholder=' ' autocomplete=off>"
     "<label for=ph9>Phrase 10</label></div>"
     "</div>"
-    "<p class=h>Up to ten. On the device, tap"
+    "<p class=h>Up to ten, sharing the space above. On the device, tap"
     " <i class=wb role=img aria-label='the Phrases button'><svg viewBox='0 0 24 24'>"
     "<path class=fb d='M5 3.5h14a2.5 2.5 0 0 1 2.5 2.5v9a2.5 2.5 0 0 1-2.5 2.5h-8l-5 4v-4H5A2.5 2.5 0 0 1 2.5 15V6A2.5 2.5 0 0 1 5 3.5z'/>"
     "<circle class=fd cx=7.5 cy=10.5 r=1.6 /><circle class=fd cx=12 cy=10.5 r=1.6 />"
@@ -472,7 +482,22 @@ static const char PAGE_FORM[] =
      * phrases. A form with no phrase fields keeps the stored ones. */
     "var PH=[];for(var i=0;i<10;i++){PH.push($('ph'+i));PH[i].disabled=true}"
     "function phs(){var e=0;PH.forEach(function(p){p.parentNode.hidden=!/\\S/.test(p.value)&&e++>0&&"
-    "D.activeElement!=p})}"
+    "D.activeElement!=p});ubar()}"
+    /* The space they take, counted as the device counts it: each tidied as it
+     * will tidy it (control characters out, then whitespace runs one space, the
+     * ends trimmed), in bytes of UTF-8, and a byte between each two. A string
+     * the encoder refuses (a lone surrogate) counts three a unit. */
+    "var PHMAX=PH[0].maxLength;"
+    "function tidy(v){return v.replace(/[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f]/g,'').replace(/[ \\r\\n\\t\\u00a0]+/g,' ')"
+    ".replace(/^ | $/g,'')}"
+    "function u8(v){try{return unescape(encodeURIComponent(v)).length}catch(e){return v.length*3}}"
+    "function phu(){var n=0,k=0;PH.forEach(function(p){var t=tidy(p.value);if(t){n+=u8(t)+(k++?1:0)}});"
+    "return n}"
+    "function ubar(){if(PH[0].disabled)return;var u=phu(),c=Math.ceil(u*100/PHMAX),o=u>PHMAX;"
+    "$('ub').hidden=$('ubt').hidden=false;$('ub').className=o?'ub over':'ub';"
+    "$('ubf').style.width=Math.min(100,u*100/PHMAX)+'%';$('ubt').className=o?'h warn':'h';"
+    "$('ubt').textContent=o?c+'% of the space for phrases: shorten them to save.':"
+    "c+'% of the space for phrases used.'}"
     "PH.forEach(function(p){p.oninput=p.onblur=phs});phs();"
     /* A field the browser refuses to submit may sit in the folded service
      * section: open it. */
@@ -567,7 +592,11 @@ static const char PAGE_FORM[] =
     "$('pass').focus()}}});"
     "rq('GET','/config',null,function(s,r){if(s==200)fill(js(r))})}"
     "var SL=sb.textContent;"
-    "$('sf').onsubmit=function(){return send(this,sb,'Saving\\u2026',SL,$('se'))};"
+    /* Phrases over their space: the device would refuse the save, so it is not
+     * sent. */
+    "$('sf').onsubmit=function(){if(!PH[0].disabled&&phu()>PHMAX){"
+    "$('se').textContent='The phrases are too long together. Shorten them to save.';return false}"
+    "return send(this,sb,'Saving\\u2026',SL,$('se'))};"
     "</script>";
 
 /* The result pages share this head, sent ahead of each one's own title and
@@ -835,10 +864,11 @@ static void send_phrases(httpd_req_t *req, phrases_t *ph)
 {
     (void)config_load_phrases(ph, NULL); /* failure leaves none: "nothing stored" */
     httpd_resp_sendstr_chunk(req, ",\"phrases\":[");
-    for (int i = 0; i < ph->count; i++) {
-        const char *t = ph->text[i];
+    const char *t;
+    size_t len;
+    for (int i = 0; phrases_get(ph, i, &t, &len); i++) {
         httpd_resp_sendstr_chunk(req, i ? ",\"" : "\"");
-        for (size_t at = 0, len = strlen(t); at < len; at += PHRASE_ESC_SLICE) {
+        for (size_t at = 0; at < len; at += PHRASE_ESC_SLICE) {
             char esc[PHRASE_ESC_SLICE * 6 + 1];
             const size_t n = len - at < PHRASE_ESC_SLICE ? len - at : PHRASE_ESC_SLICE;
             if (json_escape(t + at, n, esc, sizeof(esc)) >= 0) {
@@ -1238,10 +1268,11 @@ static esp_err_t post_bt(httpd_req_t *req)
     return ESP_OK;
 }
 
-/* A save's body, and the phrases read from it. */
+/* A save's body, the phrases read from it, and room to decode one of them. */
 typedef struct {
     char body[MAX_BODY];
     phrases_t phrases;
+    char raw[PHRASES_BYTES_MAX + 1];
 } save_scratch_t;
 
 static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc);
@@ -1306,9 +1337,11 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     const int nsk = form_get(body, len, "sendkey", skbuf, sizeof(skbuf));
     char orbuf[8] = {0};
     const int nor = form_get(body, len, "orient", orbuf, sizeof(orbuf));
-    /* ph0..ph9: tidied, the gaps closed (core/phrases.c). None of them at all
-     * is a page from firmware without phrases: what is stored stays. */
-    const int nph = phrases_from_form(body, len, &sc->phrases);
+    /* ph0..ph9: tidied, the gaps closed, within their shared space
+     * (core/phrases.c). None of them at all is a page from firmware without
+     * phrases, or one that could not load them: what is stored stays. */
+    size_t ph_need = 0;
+    const int nph = phrases_from_form(body, len, &sc->phrases, sc->raw, sizeof(sc->raw), &ph_need);
 
     /* Wipe the body: it held both passwords in plaintext. */
     memset(body, 0, MAX_BODY);
@@ -1350,12 +1383,16 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
         refused = "The language code is too long.";
     } else if (nlayout == FORMDEC_BAD || nclear == FORMDEC_BAD || nins == FORMDEC_BAD) {
         refused = "The form arrived malformed.";
-    } else if (nph > 0) {
-        /* In practice, too long: the page lets 200 characters in, and only
-         * letters of three or four bytes each make that more than a phrase
-         * holds. */
-        static char msg[48];
-        snprintf(msg, sizeof(msg), "Phrase %d is too long.", nph);
+    } else if (nph == PHRASES_TOO_LONG) {
+        /* The page refuses this itself, with the same bar; what gets here is
+         * a page without the script, or a field it could not read. */
+        static char msg[80];
+        if (ph_need > 0) {
+            snprintf(msg, sizeof(msg), "The phrases take %u%% of their space. Shorten them to save.",
+                     (unsigned)((ph_need * 100 + PHRASES_BYTES_MAX - 1) / PHRASES_BYTES_MAX));
+        } else {
+            snprintf(msg, sizeof(msg), "The phrases are too long together. Shorten them to save.");
+        }
         refused = msg;
     } else if (nssid <= 0) {
         refused = "Enter the name of the Wi-Fi network.";

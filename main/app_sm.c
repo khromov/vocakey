@@ -1,5 +1,6 @@
 #include "app_sm.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "audio_capture.h"
@@ -11,6 +12,7 @@
 #include "core/undo.h"
 #include "stt_client.h"
 #include "config_store.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -63,11 +65,18 @@ static bool s_undoing; /* ST_SENDING is running an Undo, not a Send or a phrase 
 /* The phrase the next EV_PHRASE types: which one the screen asked for, and
  * from which list (app_sm_phrase(), from any task, under s_phrase_mux; -1 once
  * taken), and its text, read from the store by this task as it takes the
- * event (in PSRAM: linker.lf). */
+ * event. One phrase may be all of PHRASES_BYTES_MAX, so the text has its room
+ * from the PSRAM heap, for that one turn of the loop (phrase_drop()). */
 static portMUX_TYPE s_phrase_mux = portMUX_INITIALIZER_UNLOCKED;
 static int s_phrase_index = -1;
 static uint32_t s_phrase_gen;
-static char s_phrase[PHRASE_CAP];
+static char *s_phrase;
+
+static void phrase_drop(void)
+{
+    free(s_phrase);
+    s_phrase = NULL;
+}
 
 static void forget_all(void)
 {
@@ -374,10 +383,10 @@ static void run_actions(uint32_t actions)
         clear_msg();
         uint8_t mod, key;
         send_key_chord(s_cfg.send_key, &mod, &key);
-        if (s_phrase[0] == '\0' || hid_kbd_phrase(s_phrase, mod, key) != ESP_OK) {
+        /* The typing task takes a copy: the room goes at the end of this turn. */
+        if (s_phrase == NULL || hid_kbd_phrase(s_phrase, mod, key) != ESP_OK) {
             app_sm_post(EV_TYPE_ABORT);
         }
-        s_phrase[0] = '\0';
     }
     if (actions & ACT_UNDO) {
         /* The newest dictation, and only that one: the next Undo takes the
@@ -535,14 +544,17 @@ static void sm_task(void *arg)
             if (k < 0 || !sm_is_quiet(s_state)) {
                 continue;
             }
-            const esp_err_t got = config_load_phrase(k, gen, s_phrase, sizeof(s_phrase));
+            s_phrase = heap_caps_malloc(PHRASES_BYTES_MAX + 1, MALLOC_CAP_SPIRAM);
+            const esp_err_t got = s_phrase == NULL ? ESP_ERR_NO_MEM
+                                : config_load_phrase(k, gen, s_phrase, PHRASES_BYTES_MAX + 1);
             const char *why = got == ESP_ERR_INVALID_STATE ? "Phrases changed, pick again"
+                            : got == ESP_ERR_NO_MEM         ? "Out of memory"
                             : got != ESP_OK                 ? "Phrase not found"
                             : !hid_kbd_can_type(s_phrase)   ? "This layout can't type that phrase"
                                                             : NULL;
             if (why != NULL) {
                 ESP_LOGW(TAG, "phrase %d not typed: %s", k + 1, why);
-                s_phrase[0] = '\0';
+                phrase_drop();
                 beeper_play(BEEP_ERROR);
                 show_error(why);
                 continue;
@@ -619,6 +631,7 @@ static void sm_task(void *arg)
         }
 
         run_actions(out.actions);
+        phrase_drop(); /* typed (the typing task has its copy), or not taken */
         ui_set_pending(undo_depth(&s_undo) > 0); /* after run_actions: Send and Undo take from it */
 
         /* A hint is true only while the thing it names is missing. The moment

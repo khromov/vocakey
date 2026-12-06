@@ -123,10 +123,9 @@ def define(path: Path, name: str) -> int:
 
 
 PHRASES_MAX = define(PHRASES_H, "PHRASES_MAX")
-PHRASE_CAP = define(PHRASES_H, "PHRASE_CAP")
-# post_save's buffer: the settings, then each phrase's "&phN=" and its characters, up to four bytes of %XX each
-# (provisioning.c).
-MAX_BODY = define(SRC, "MAX_BODY_SETTINGS") + PHRASES_MAX * (6 + 3 * 4 * define(PHRASES_H, "PHRASE_MAX_CHARS"))
+PHRASES_BYTES_MAX = define(PHRASES_H, "PHRASES_BYTES_MAX")
+# post_save's buffer: the settings, then each phrase's "&phN=" and their space as %XX, twice over (provisioning.c).
+MAX_BODY = define(SRC, "MAX_BODY_SETTINGS") + PHRASES_MAX * 6 + 3 * 2 * PHRASES_BYTES_MAX
 PIN_MAX_FAILS = define(SRC, "PIN_MAX_FAILS")
 # Each field's buffer in app_config_t, terminator included, as form_get sees it.
 FIELD_CAP = {"ssid": define(CAPS, "CONFIG_SSID_CAP"), "pass": define(CAPS, "CONFIG_PASS_CAP"),
@@ -135,7 +134,7 @@ FIELD_CAP = {"ssid": define(CAPS, "CONFIG_SSID_CAP"), "pass": define(CAPS, "CONF
              "lang": define(CAPS, "CONFIG_STT_LANGUAGE_CAP"),
              "layout": define(CAPS, "CONFIG_KBD_LAYOUT_CAP"), "clearkey": 8, "insecure": 8,
              "sendkey": 8, "orient": 8, "pin": 8,
-             **{f"ph{i}": PHRASE_CAP for i in range(PHRASES_MAX)}}
+             **{f"ph{i}": PHRASES_BYTES_MAX + 1 for i in range(PHRASES_MAX)}}
 
 
 def page(mode: str) -> bytes:
@@ -171,8 +170,8 @@ def tidy(raw: str) -> str:
     """textnorm_clean() on a phrase: whitespace runs one space, the ends trimmed, C0 controls and
     broken UTF-8 gone. form_get() hands the bytes over as latin-1."""
     text = raw.encode("latin-1").decode("utf-8", "ignore")
-    text = re.sub(r"[ \r\n\t\u00a0]+", " ", text)
-    return "".join(c for c in text if ord(c) >= 0x20).strip(" ")
+    text = "".join(c for c in text if ord(c) >= 0x20 or c in "\r\n\t")
+    return re.sub(r"[ \r\n\t\u00a0]+", " ", text).strip(" ")
 
 
 def printable(s: str) -> bool:
@@ -410,9 +409,13 @@ class Handler(BaseHTTPRequestHandler):
             if f[k] is False:
                 return self.text(400, msg)
         phrases = [f[f"ph{i}"] for i in range(PHRASES_MAX)]  # core/phrases.c: phrases_from_form()
-        for i, v in enumerate(phrases):
-            if v is False:
-                return self.text(400, f"Phrase {i + 1} is too long.")
+        tidied = [t for t in (tidy(v) for v in phrases if v) if t]
+        need = sum(len(t.encode()) for t in tidied) + max(0, len(tidied) - 1)
+        if any(v is False for v in phrases):
+            return self.text(400, "The phrases are too long together. Shorten them to save.")
+        if need > PHRASES_BYTES_MAX:
+            pct = (need * 100 + PHRASES_BYTES_MAX - 1) // PHRASES_BYTES_MAX
+            return self.text(400, f"The phrases take {pct}% of their space. Shorten them to save.")
         url, model, lang = f["url"] or "", f["model"] or "", f["lang"] or ""
         if not f["ssid"]:
             return self.text(400, "Enter the name of the Wi-Fi network.")
@@ -443,7 +446,7 @@ class Handler(BaseHTTPRequestHandler):
         if all(v is None for v in phrases):
             new["phrases"] = old["phrases"]
         else:
-            new["phrases"] = [t for t in (tidy(v) for v in phrases if v) if t]
+            new["phrases"] = tidied
         changed = new["ssid"] != old["ssid"] or new["pass"] != old["pass"]
         d.cfg = new
         shown = {k: ("•" * len(v) if k in ("pass", "key") and v else v) for k, v in new.items()}

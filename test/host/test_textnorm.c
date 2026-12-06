@@ -1,3 +1,5 @@
+#include <stdio.h>
+
 #include "core/textnorm.h"
 #include "test_util.h"
 
@@ -6,6 +8,12 @@ static void check_clean(const char *in, const char *want)
     char out[128];
     textnorm_clean(in, strlen(in), out, sizeof(out));
     CHECK_EQ_STR(out, want);
+    /* And in place, out being in (core/phrases.c cleans a field where it
+     * decoded it): the same, every time. */
+    char same[128];
+    snprintf(same, sizeof(same), "%s", in);
+    textnorm_clean(same, strlen(same), same, sizeof(same));
+    CHECK_EQ_STR(same, want);
 }
 
 TEST_MAIN("textnorm", {

@@ -179,11 +179,13 @@ esp_err_t config_save_ui_prefs(const ui_prefs_t *prefs, uint32_t erase_count);
 typedef void (*config_phrase_fn)(int k, const char *text, void *arg);
 esp_err_t config_each_phrase(config_phrase_fn fn, void *arg, uint32_t *gen);
 esp_err_t config_load_phrases(phrases_t *out, uint32_t *gen);
-/* Phrase k of the list of generation `gen` into out (at least PHRASE_CAP
+/* Phrase k of the list of generation `gen` into out (PHRASES_BYTES_MAX + 1
  * bytes for any phrase to fit). ESP_ERR_INVALID_STATE: the list has changed
- * since; ESP_ERR_NOT_FOUND: it is shorter. */
+ * since; ESP_ERR_NOT_FOUND: it is shorter; ESP_ERR_INVALID_SIZE: the phrase
+ * does not fit in out (nothing of it is copied). */
 esp_err_t config_load_phrase(int k, uint32_t gen, char *out, size_t cap);
-/* The whole list, replacing the stored one. */
+/* The whole list, replacing the stored one. ESP_ERR_INVALID_SIZE: it is over
+ * PHRASES_BYTES_MAX (phrases_add() never makes such a list). */
 esp_err_t config_save_phrases(const phrases_t *phrases);
 
 /* The LAN settings page's PIN. Kept in the same namespace as everything else,

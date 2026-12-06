@@ -128,7 +128,10 @@ they do on the device, rather than on Save.
   last Send. Typing into another computer, or typing or an Undo being cut
   short, starts the count again.
 - **Phrases:** the speech-bubble button beside Settings opens a list of up to
-  ten fixed texts, written on the settings page under **Phrases**. Tap one and
+  ten fixed texts, written on the settings page under **Phrases**. They share
+  one space of 4,000 bytes: about 4,000 characters of English, half that of
+  accented or Cyrillic text, in one phrase or spread over ten. A bar under the
+  title shows how much is used, and a save over it is refused. Tap one and
   it is typed, then sent with the Send key, as if dictated and sent in one go;
   the screen goes back to the main one to show it going out. It needs a
   computer to type into, not Wi-Fi. A dictation still waiting for Send goes

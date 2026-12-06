@@ -19,9 +19,10 @@
 
 static const char *TAG = "hid";
 
-/* Sized from the transcript cap so a max-length dictation is never cut here;
+/* Sized from the transcript cap so a max-length dictation is never cut here,
+ * or from the phrases' space, which one phrase may fill, whichever is larger;
  * lives in PSRAM because internal RAM is the scarce resource. */
-#define TYPE_CAP STT_TRANSCRIPT_CAP
+#define TYPE_CAP (STT_TRANSCRIPT_CAP > PHRASES_BYTES_MAX + 1 ? STT_TRANSCRIPT_CAP : PHRASES_BYTES_MAX + 1)
 
 /* The typing task does one of four things per wake-up. s_op says which; it is
  * set before the notify and read once at the top of the loop, so a single
