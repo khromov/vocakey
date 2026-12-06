@@ -9,7 +9,11 @@ notice saying so instead of the table, so a stale table is never left standing.
 
 The figures come from BUILD_DIR: the image's size (the app .bin), the memory types of `esp_idf_size --format json2`
 on the link map (DIRAM .text/.data/.bss, IRAM, External RAM .bss), and `_heap_start` read from the ELF's symbol table
-(where the internal heap begins: everything static in internal RAM sits below it). esp_idf_size ships with ESP-IDF:
+(where the internal heap begins: everything static in internal RAM sits below it). Beside each, what it can at most
+be (Max) and how much of that it uses: the smallest app partition in partitions.csv for the image, the size tool's
+totals for DIRAM and IRAM, and for PSRAM the size in the budget file's "capacities" (the chip's 8 MB, which the build
+only detects at boot). The three DIRAM parts share DIRAM, and `_heap_start` is an address: no Max of their own. What
+is free at run time (the heaps) is not in a static report: test/device/perf_run.py measures it on the board. esp_idf_size ships with ESP-IDF:
 CI runs this with IDF's Python, after export.sh. On the host, hand it that tool's JSON instead:
 
   tools/idf.sh size --format json2 --output-file build/size.json
@@ -65,6 +69,20 @@ def elf_symbol(path, name):
     raise KeyError(f"{path}: no symbol {name}")
 
 
+def app_partition_max(path):
+    """The smallest app partition in a partition table CSV: every OTA slot has to hold the image."""
+    units = {"K": 1024, "M": 1024 * 1024}
+    sizes = []
+    for line in Path(path).read_text().splitlines():
+        cols = [c.strip() for c in line.split("#", 1)[0].split(",")]
+        if len(cols) >= 5 and cols[1] == "app" and cols[4]:
+            s = cols[4]
+            sizes.append(int(s[:-1], 0) * units[s[-1].upper()] if s[-1].upper() in units else int(s, 0))
+    if not sizes:
+        raise ValueError(f"{path}: no app partition")
+    return min(sizes)
+
+
 def size_json(map_path):
     out = subprocess.run([sys.executable, "-m", "esp_idf_size", "--format", "json2", str(map_path)],
                          check=True, capture_output=True, text=True).stdout
@@ -78,7 +96,7 @@ def gather(build, size):
     def part(mem, sec):
         return layout[mem]["parts"].get(sec, {}).get("size", 0)
 
-    return {
+    figures = {
         "image": (build / desc["app_bin"]).stat().st_size,
         "diram": layout["DIRAM"]["used"],
         "diram_text": part("DIRAM", ".text"),
@@ -87,7 +105,13 @@ def gather(build, size):
         "heap_start": elf_symbol(build / desc["app_elf"], "_heap_start"),
         "iram": layout["IRAM"]["used"],
         "psram_bss": part("External RAM", ".bss"),
-    }, layout["DIRAM"]["total"]
+    }
+    maxima = {
+        "image": app_partition_max(ROOT / "partitions.csv"),
+        "diram": layout["DIRAM"]["total"],
+        "iram": layout["IRAM"]["total"],
+    }
+    return figures, maxima, layout["DIRAM"]["total"]
 
 
 def ceiling(v):
@@ -98,33 +122,39 @@ def fmt(key, v):
     return f"`{v:#010x}`" if key in ADDRESSES else f"{v:,}"
 
 
-def report(figures, ceilings, sha, diram_total):
+def report(figures, ceilings, sha, diram_total, maxima):
     rows, over = [], []
     for key, label in FIGURES:
-        now, top = figures[key], ceilings.get(key)
+        now, top, most = figures[key], ceilings.get(key), maxima.get(key)
+        cap = f"{most:,} | {now * 100 / most:.1f}%" if most else "- | -"
         if top is None:
-            rows.append(f"| {label} | {fmt(key, now)} | - | - | no ceiling |")
+            rows.append(f"| {label} | {fmt(key, now)} | {cap} | - | - | no ceiling |")
             continue
         top = ceiling(top)
         delta = now - top
         status = "OK" if delta <= 0 else "**over budget**"
         if delta > 0:
             over.append(label)
-        rows.append(f"| {label} | {fmt(key, now)} | {fmt(key, top)} | {f'{delta:+,}' if delta else '0'} | {status} |")
+        rows.append(f"| {label} | {fmt(key, now)} | {cap} | {fmt(key, top)} | {f'{delta:+,}' if delta else '0'} "
+                    f"| {status} |")
     head = ("all within budget" if not over else
             f"{len(over)} over budget ({', '.join(over)})")
     lines = [
         f"### Firmware size: {head}",
         "",
         f"Shipping build{f' of {sha}' if sha else ''}, in bytes. Report-only: size never fails CI. "
-        f"The last column is the figure minus its ceiling (negative: room left).",
+        f"Max is what the figure can at most be (the app partition, the RAM there is), Used the share of it taken; "
+        f"vs ceiling is the figure minus its ceiling (negative: room left).",
         "",
-        "| Figure | Now | Ceiling | vs ceiling | |",
-        "|---|--:|--:|--:|---|",
+        "| Figure | Now | Max | Used | Ceiling | vs ceiling | |",
+        "|---|--:|--:|--:|--:|--:|---|",
         *rows,
         "",
-        f"DIRAM used {figures['diram']:,} of {diram_total:,}; the internal heap begins at `_heap_start`. IRAM is the "
-        "16 KB of SRAM0 beside the instruction cache, always full: the rest of the IRAM code is DIRAM .text.",
+        f"DIRAM used {figures['diram']:,} of {diram_total:,}, its .text, .data and .bss together; the internal heap "
+        "begins at `_heap_start`. IRAM is the 16 KB of SRAM0 beside the instruction cache, always full: the rest of the "
+        "IRAM code is DIRAM .text. PSRAM's Max is the chip's 8 MB. Most of what it holds is not static: the "
+        "recording's buffer alone (two minutes at 16 kHz, 3.84 MB) is allocated at boot. What is free at run time is "
+        "measured on the board (test/device/perf_run.py `sys`), not here.",
         "",
         "Ceilings: `tools/size_budget.json`. To raise one on purpose, change it in the commit that needs the room and "
         "say what the room buys.",
@@ -154,9 +184,10 @@ def main():
         else:
             desc = json.loads((a.build / "project_description.json").read_text())
             size = size_json(a.build / f"{desc['project_name']}.map")
-        figures, diram_total = gather(a.build, size)
-        ceilings = json.loads(a.budget.read_text())["ceilings"]
-        text, over = report(figures, ceilings, a.sha, diram_total)
+        figures, maxima, diram_total = gather(a.build, size)
+        budget = json.loads(a.budget.read_text())
+        maxima.update(budget.get("capacities", {}))
+        text, over = report(figures, budget["ceilings"], a.sha, diram_total, maxima)
         status = 0
     except Exception as e:  # report-only: say so loudly, but in the summary and the comment, not by failing CI
         traceback.print_exc()
