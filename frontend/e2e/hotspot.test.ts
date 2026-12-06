@@ -262,6 +262,35 @@ describe('hotspot', () => {
     expect((await stored(AP)).has_key).toBe(0);
   });
 
+  test('Update firmware without asking: off unless switched on, a warning when it is, and Advanced opens for it', async () => {
+    await load();
+    await page.click('#adv');
+    expect(await visible('#ua')).toBe(true);
+    expect(await prop<boolean>('#una', 'checked')).toBe(false);
+    expect(await text('#uah')).toBe('When a computer installs firmware, the device asks first, and you tap Restart on it.');
+    expect(await attr('#uah', 'class')).toBe('h');
+    await page.click('#una');
+    expect(await text('#uah')).toBe(
+      'Any computer this keyboard is plugged into can install firmware on it, with no tap on the device.',
+    );
+    expect(await attr('#uah', 'class')).toBe('h warn');
+    await page.type('#ssid', 'Net');
+    await page.click('#sb');
+    expect(await posted('/save')).toContain('&key=&unasked=1&layout=us&');
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).unasked).toBe(1);
+    await load();
+    expect(await prop<boolean>('#adv', 'checked')).toBe(true);
+    expect(await prop<boolean>('#una', 'checked')).toBe(true);
+    // Switched off again, it is not sent, which the device reads as off
+    await page.click('#una');
+    posts.length = 0;
+    await page.click('#sb');
+    expect(await posted('/save')).not.toContain('unasked');
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).unasked).toBe(0);
+  });
+
   test('the browser checks the form before it goes', async () => {
     await load();
     await page.click('#sb');

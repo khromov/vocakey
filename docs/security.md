@@ -183,6 +183,15 @@ each time. Anything else written to the console is read and dropped
 how far the current line has matched, so no input can overrun it; the host
 tests feed it every byte value and lines of thousands of bytes).
 
+**Update firmware without asking** (Settings → Updates on the device, or
+Advanced options on the settings page; off by default) takes that question
+away: the device restarts into its bootloader as soon as a computer asks. Then
+any computer it is plugged into can flash it, unseen, with firmware of its own.
+Turn it on only for a device that is only ever plugged into computers you
+trust, and turn it off before you plug it in anywhere else. Whether to ask is
+read from the stored settings when the request arrives, so switching it off
+takes effect at once. "Erase stored credentials" turns it off with the rest.
+
 The display engine has commands for taps, swipes and screenshots, and they only
 work on a bring-up build (`sdkconfig.bringup`), whose console is the
 USB-Serial-JTAG port. On the shipping build the console is a CDC interface of
@@ -199,7 +208,7 @@ both the Wi-Fi password and the key in plaintext.
 | On your Wi-Fi network | Sees a page asking for the PIN, and nothing else. Without the PIN from the device's screen, cannot read the settings (network name, endpoint, model, layout), change anything, or touch Bluetooth, and gets five guesses per visit to the device. With the PIN, can read the API key (as they could capture it anyway, by pointing the endpoint at their own server) and the Wi-Fi password. Can see what a save sends, PIN included, since the page is plain HTTP. |
 | Near the device during setup | Must break WPA2 with a random per-boot passphrase they cannot see. |
 | In Bluetooth range of a device with nothing paired (new, or just erased) and Bluetooth on | **Can pair, and then receives every dictation** instead of your computer, until you forget the pairing. Cannot once a computer is paired, except in the three minutes after power-on or after **Pair a computer**. See Bluetooth above. |
-| The computer the device is plugged into (or software on it) | Can read the log. Can ask the device to restart into its bootloader, to be flashed: it restarts only if someone at the device taps **Restart**. Cannot drive the screen or read it. |
+| The computer the device is plugged into (or software on it) | Can read the log. Can ask the device to restart into its bootloader, to be flashed: it restarts only if someone at the device taps **Restart**. Cannot drive the screen or read it. **With "Update firmware without asking" on, can flash it**, and so make it type anything into the next computer, or read the stored key and Wi-Fi password. |
 | Holding the device for 60 seconds with a USB cable | **Has your API key and endpoint.** |
 | Holding the device, flash encryption enabled | Does not have the key. Not implemented; see above. |
 

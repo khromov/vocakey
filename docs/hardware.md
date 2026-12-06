@@ -348,8 +348,12 @@ bootloader then comes up as `303a:1001`, as if BOOT had been held.
 
 The computer can only ask, on purpose: a computer allowed to restart its
 keyboard into the bootloader could flash it with firmware that types whatever
-it likes into the next computer it is plugged into. With firmware from before
-the question, or a board that does not start, force the ROM bootloader:
+it likes into the next computer it is plugged into. The owner can switch the
+question off (**Update firmware without asking**: Settings → Updates, or the
+settings page), and the UI worker then restarts at once; it reads that setting
+from the store for each request, so switching it off is obeyed at once. With
+firmware from before the question, or a board that does not start, force the
+ROM bootloader:
 
     hold BOOT, tap PWR (or unplug/replug USB-C), release BOOT
 

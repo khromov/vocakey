@@ -4,8 +4,9 @@
 // The computer can only ask. Restart is what puts the device into the ROM bootloader, where the computer can flash it;
 // Not now, or half a minute without an answer, and nothing happens. Without this, flashing a shipping build takes
 // BOOT held while PWR is tapped. A computer that may simply restart its keyboard into the bootloader could also flash
-// it with firmware that types whatever it likes into the next computer it is plugged into: so a person decides,
-// every time.
+// it with firmware that types whatever it likes into the next computer it is plugged into: so a person decides, every
+// time, unless the owner has chosen otherwise. Set to update without asking (Settings, Updates; or the settings page,
+// off by default), the device does not ask: it shows the restart and goes.
 //
 // A layer of its own, over whatever is up, like the setup screen and the power-off countdown; what was open stays as
 // it was underneath. It lights a dark screen and keeps it lit while it is up. In demo mode it shows, and Restart does
@@ -16,7 +17,8 @@
 #define UPD_RESTART_MS 4000    // after Restart: the device is gone well before this, except in demo mode
 #define UPD_ON_WARN 0x2B1700   // the text on the amber Restart button
 
-static volatile uint32_t upd_asked;  // ui_ask_update: goes up with every request (any task)
+static volatile uint32_t upd_asked;  // goes up with every request, once the worker has read whether to ask
+static volatile bool upd_unasked;    // set to update without asking (the worker, before upd_asked): no question
 static uint32_t upd_seen;            // the last request this layer took up
 static uint32_t upd_until;           // halo_ms() at which the question goes away; 0 — not asked
 static bool upd_restarting;          // Restart was tapped: the worker is restarting the device
@@ -30,7 +32,10 @@ static void upd_tick(float dt) {
   const uint32_t asked = upd_asked;
   if (asked != upd_seen) {
     upd_seen = asked;
-    if (!upd_restarting) {
+    if (upd_unasked) {  // not to be asked: the worker is already restarting the device
+      upd_restarting = true;
+      upd_until = (halo_ms() + UPD_RESTART_MS) | 1;
+    } else if (!upd_restarting) {
       upd_until = (halo_ms() + UPD_TIMEOUT_MS) | 1;
       button_reset(upd_yes), button_reset(upd_no);
     }

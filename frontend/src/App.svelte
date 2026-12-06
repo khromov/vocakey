@@ -41,6 +41,7 @@
   let sendkey = $state('0');
   let orient = $state('0');
   let insecure = $state(false);
+  let unasked = $state(false);
   let advanced = $state(false);
   let phrases = $state<string[]>(Array(DEVICE.phrasesMax).fill(''));
   let phraseCount = $state(0);
@@ -110,8 +111,9 @@
     if (c.has_pass) pass = c.pass || '';
     certHost = tlsHost(url);
     insecure = !!c.insecure;
+    unasked = !!c.unasked;
     networkEdited();
-    if (c.insecure) advanced = true;
+    if (c.insecure || c.unasked) advanced = true;
     bt.show(c.bt);
   }
 
@@ -472,6 +474,22 @@
           /></label
         >
         <p class="h">For your own https:// server with a self-signed certificate.</p>
+        <!-- A computer that wants to flash new firmware asks the device, which asks the person at it to tap Restart
+             (tools/flash.sh). Switched on, it does not ask. The same switch as Settings, Updates on the device. -->
+        <label class="o" id="ua"
+          >Update firmware without asking<input
+            type="checkbox"
+            id="una"
+            name="unasked"
+            value="1"
+            bind:checked={unasked}
+          /></label
+        >
+        <p class={unasked ? 'h warn' : 'h'} id="uah">
+          {unasked
+            ? 'Any computer this keyboard is plugged into can install firmware on it, with no tap on the device.'
+            : 'When a computer installs firmware, the device asks first, and you tap Restart on it.'}
+        </p>
       </div>
 
       <h2>

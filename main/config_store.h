@@ -95,6 +95,12 @@ typedef struct {
     bool stt_insecure;
     send_key_t send_key;
     orient_t orientation; /* never a legacy value after config_load() */
+    /* "Update firmware without asking": a computer's request to restart into
+     * the bootloader (core/updreq.h) is acted on at once, with no question on
+     * the screen. Off by default, and off in a record that predates it: any
+     * computer the keyboard is plugged into can then flash it. Set on the
+     * device (Settings, Updates) or on the settings page. */
+    bool update_unasked;
 } app_config_t;
 
 /* Reads NVS into *cfg. Missing keys yield empty strings, not an error.

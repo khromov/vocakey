@@ -8,7 +8,8 @@ tools/flash.sh runs this (with esptool's own Python, which has pyserial). The bo
     itself, so this is the port to flash.
   - 303a:4004, the VocaKey keyboard: a shipping build. Its console takes one request, "vocakey update"
     (components/core/include/core/updreq.h): the device then asks on its screen, and a tap on Restart brings up the
-    bootloader, as 303a:1001 (main/ui/ui_update.h). The computer can only ask.
+    bootloader, as 303a:1001 (main/ui/ui_update.h). The computer can only ask, unless the device is set to update
+    without asking (Settings, Updates): it then restarts by itself.
 """
 import argparse
 import sys
@@ -45,8 +46,8 @@ def main():
     with Serial(keyboard, timeout=1) as s:
         s.write(REQUEST)
         s.flush()
-    print(f"Asked the device to restart into update mode: tap Restart on its screen (waiting {a.wait:.0f} s).",
-          file=sys.stderr, flush=True)
+    print(f"Asked the device to restart into update mode: tap Restart on its screen (waiting {a.wait:.0f} s; "
+          "set to update without asking, it restarts by itself).", file=sys.stderr, flush=True)
     end = time.monotonic() + a.wait
     while time.monotonic() < end:
         time.sleep(0.5)

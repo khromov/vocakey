@@ -72,11 +72,11 @@ MOCK_SCAN = [
 ]
 
 FRESH = {"ssid": "", "pass": "", "key": "", "url": "", "model": "", "lang": "",
-         "layout": "", "sendkey": 0, "orient": 0, "insecure": 0, "phrases": []}
+         "layout": "", "sendkey": 0, "orient": 0, "insecure": 0, "unasked": 0, "phrases": []}
 SET_UP = {"ssid": "HomeWiFi-5G", "pass": "correct horse", "key": "sk-mock-0000",
           "url": "https://api.openai.com/v1/audio/transcriptions",
           "model": "gpt-transcribe", "lang": "", "layout": "se-mac",
-          "sendkey": 1, "orient": 4, "insecure": 0,
+          "sendkey": 1, "orient": 4, "insecure": 0, "unasked": 0,
           "phrases": ["On my way!", 'Quote " and back\\slash', "Sounds good, thanks!"]}
 
 
@@ -142,7 +142,7 @@ FIELD_CAP = {"ssid": define(CAPS, "CONFIG_SSID_CAP"), "pass": define(CAPS, "CONF
              "key": define(CAPS, "CONFIG_API_KEY_CAP"), "url": define(CAPS, "CONFIG_STT_URL_CAP"),
              "model": define(CAPS, "CONFIG_STT_MODEL_CAP"),
              "lang": define(CAPS, "CONFIG_STT_LANGUAGE_CAP"),
-             "layout": define(CAPS, "CONFIG_KBD_LAYOUT_CAP"), "clearkey": 8, "clearpass": 8, "insecure": 8,
+             "layout": define(CAPS, "CONFIG_KBD_LAYOUT_CAP"), "clearkey": 8, "clearpass": 8, "insecure": 8, "unasked": 8,
              "sendkey": 8, "orient": 8, "pin": 8,
              **{f"ph{i}": PHRASES_BYTES_MAX + 1 for i in range(PHRASES_MAX)}}
 
@@ -248,7 +248,7 @@ class Device:
         c = self.cfg
         return json.dumps({"fw": "preview", "ssid": c["ssid"], "url": c["url"], "model": c["model"],
                            "lang": c["lang"], "layout": c["layout"], "sendkey": c["sendkey"],
-                           "orient": c["orient"], "insecure": c["insecure"],
+                           "orient": c["orient"], "insecure": c["insecure"], "unasked": c["unasked"],
                            "has_pass": int(bool(c["pass"])),
                            "has_key": int(bool(c["key"])), "key": c["key"], "pass": c["pass"],
                            "lan": int(self.mode == "lan"),
@@ -430,7 +430,7 @@ class Handler(BaseHTTPRequestHandler):
                     ("lang", "The language code is too long."),
                     ("layout", "The form arrived malformed."), ("clearkey", "The form arrived malformed."),
                     ("clearpass", "The form arrived malformed."),
-                    ("insecure", "The form arrived malformed.")]
+                    ("insecure", "The form arrived malformed."), ("unasked", "The form arrived malformed.")]
         for k, msg in too_long:
             if f[k] is False:
                 return self.text(400, msg)
@@ -456,7 +456,8 @@ class Handler(BaseHTTPRequestHandler):
         if f["layout"] and f["layout"] not in layouts():
             return self.text(400, "This firmware does not have that keyboard layout.")
         new = dict(FRESH, ssid=f["ssid"], url=url, model=model, lang=lang, layout=f["layout"] or "",
-                   insecure=int(f["insecure"] == "1" and url.startswith("https://")))
+                   insecure=int(f["insecure"] == "1" and url.startswith("https://")),
+                   unasked=int(f["unasked"] == "1"))
         try:
             sk = int(f["sendkey"] or 0)
             new["sendkey"] = sk if 0 <= sk < 4 else 0
