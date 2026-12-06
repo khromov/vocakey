@@ -5,11 +5,10 @@ The page the device serves on its setup hotspot and, behind a PIN, on the home n
 
 ```sh
 bun install          # once
-bun run build        # build, and write ../main/settings_page.html, which the firmware embeds: commit it
-bun run check        # only compare: fails if ../main/settings_page.html is not what this builds (CI runs it)
+bun run build        # build, and write ../main/settings_page.html, which the firmware embeds (not in git)
 bun run typecheck    # svelte-check
 bun run test         # unit tests (tests/)
-bun run e2e          # the page in headless Chrome against the mock device (e2e/)
+bun run e2e          # build, then the page in headless Chrome against the mock device (e2e/)
 bun run dev          # hot reload on :5174; run `python3 tools/preview_portal.py` first (dev:lan: the PIN step)
 ```
 
@@ -21,8 +20,9 @@ which `main/CMakeLists.txt` embeds as it is (`EMBED_FILES`). `main/provisioning.
 `<!doctype html><html lang=en class=ap>` (or `class=lan`) first, then the file: the class tells the script which
 page to be. The shell's own first line stands in for that one while developing, so the build leaves it out.
 
-The built file is committed because the firmware is built in the ESP-IDF container, which has no Bun. CI runs
-`bun run check`, which fails while the committed file differs from a fresh build.
+The built file is not in git. The firmware is built in the ESP-IDF container, which has no Bun, so the page is
+built before it: by `tools/idf.sh` on the host before every firmware build (`build`, `all`, `app`), and in CI by the
+frontend job, which hands it to both firmware builds as an artifact. `main/CMakeLists.txt` stops if it is missing.
 
 The build reads from the firmware what the page must agree with (`scripts/device.ts`):
 
@@ -31,7 +31,7 @@ The build reads from the firmware what the page must agree with (`scripts/device
 - the keyboard layouts the firmware has (`keymap_layouts[]` in `components/core/keymap.c`): the build refuses to
   run while `src/lib/layouts.ts` lists others.
 
-Change one of those and the committed page is stale until rebuilt.
+Change one of those and the next build of the page follows it.
 
 ## What it supports
 

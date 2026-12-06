@@ -27,6 +27,25 @@ case "${1:-}" in
     ;;
 esac
 
+# The settings page, main/settings_page.html, which main/CMakeLists.txt embeds, is built from frontend/ by Bun,
+# here on the host, before every build: the container has no Bun, and the built file is not in git. `bun install`
+# first, which takes a moment only when frontend/bun.lock has changed.
+for arg in "$@"; do
+  case "${arg}" in
+    build|all|app)
+      command -v bun >/dev/null 2>&1 || {
+        echo "error: the settings page (frontend/) is built with Bun, which is not installed: https://bun.sh" >&2
+        exit 1
+      }
+      (cd "${REPO_ROOT}/frontend" && bun install --frozen-lockfile --silent && bun run --silent build) || {
+        echo "error: the settings page (frontend/) did not build" >&2
+        exit 1
+      }
+      break
+      ;;
+  esac
+done
+
 # The version stamp (CMakeLists.txt): the commit, plus -dirty for uncommitted
 # changes. Read here, on every run, and handed to CMake, for two reasons. CMake
 # reads git only when it configures, so an incremental build would keep the

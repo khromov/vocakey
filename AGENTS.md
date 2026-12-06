@@ -10,7 +10,9 @@ full module map; `docs/hardware.md` has the pin map and boot order.
 ## Commands
 
 There is no ESP-IDF on the host. Builds run in the pinned `espressif/idf:v6.1.1` container. That tag is also in
-`.github/workflows/deploy-pages.yml`, `test/host/Makefile` and `tools/release.sh`; change all four together.
+`.github/workflows/deploy-pages.yml`, `test/host/Makefile` and `tools/release.sh`; change all four together. The
+settings page is built on the host by [Bun](https://bun.sh) (pinned in `frontend/package.json`): `tools/idf.sh` builds
+it before every firmware build, so a firmware build needs Bun as well as Docker.
 
 ```sh
 git submodule update --init                 # once: third_party/HaloWatch is needed to build
@@ -27,8 +29,7 @@ cd test/host && make test_sm && ./test_sm   # one suite
 cd test/host && make test-linux             # same suites on glibc in the IDF container; run before pushing host-code changes
 
 cd frontend && bun install                  # once: the settings page's toolchain (Bun, Vite, Svelte 5)
-cd frontend && bun run build                # after editing frontend/: rebuild main/settings_page.html (commit it)
-cd frontend && bun run check                # only compare the committed page with a fresh build (CI runs it)
+cd frontend && bun run build                # main/settings_page.html, not in git (tools/idf.sh build runs this first)
 cd frontend && bun run test && bun run e2e  # unit tests; the page in headless Chrome against the mock device
 python3 tools/preview_portal.py             # settings page from a mock device: hotspot :4174, LAN :4175
 cd frontend && bun run dev                  # the page with hot reload on :5174, against the mock (dev:lan: PIN step)
@@ -48,8 +49,9 @@ cd test/host && make equiv-mutants          # broken copies of the streamed leve
 passed on macOS and failed CI).
 
 CI (`deploy-pages.yml`) runs the host tests and a smoke test of the measurement harness (`perf_run.py` compiles; its
-`--help` and every subcommand's parse), and the settings page's checks (`bun run check`, `typecheck`, `test`, `e2e`).
-Then two firmware builds run in parallel, and both refuse to build if `main/secrets.h` exists:
+`--help` and every subcommand's parse), and the settings page's job: `bun run build`, whose page both firmware builds
+take as an artifact, then `typecheck`, `test` and `e2e`. Then two firmware builds run in parallel, and both refuse to
+build if `main/secrets.h` exists:
 
 - The bring-up build is the only one that compiles the harness's firmware side and the debug code. Nothing of it
   is published.
@@ -155,8 +157,8 @@ root. A patch that stops applying fails the build and names itself.
 - `frontend/` is the source: a Svelte 5 app (TypeScript), built with Vite under Bun. `bun run build` compiles it to
   one script and one stylesheet and puts both inline into `main/settings_page.html`, which `main/CMakeLists.txt`
   embeds (`EMBED_FILES`) and `provisioning.c` sends after the `<html class=ap|lan>` line that tells the script its
-  mode. Edit `frontend/`, never the built file, and commit the built file with the change: the firmware build (the
-  IDF container) has no Bun.
+  mode. The built file is not in git: the IDF container has no Bun, so `tools/idf.sh` builds it on the host before
+  every firmware build, and CI in its frontend job; `main/CMakeLists.txt` stops if it is missing.
 - The build reads the service defaults, the field limits and the phrases' limits from `main/config_store.h` and
   `core/phrases.h`, and checks its layout list against `keymap_layouts[]`.
 - The page talks to the device as a form would (`application/x-www-form-urlencoded`, built from the form's own

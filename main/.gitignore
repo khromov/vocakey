@@ -1,0 +1,2 @@
+# Built from frontend/ (`bun run build`; tools/idf.sh and CI do it before every firmware build), never committed.
+settings_page.html

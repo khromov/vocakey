@@ -67,8 +67,8 @@ static volatile bool s_dns_stop;   /* asks the dns task to close and exit */
  *
  * The page is main/settings_page.html, embedded as it is (EMBED_FILES in
  * CMakeLists.txt): one file with its script and stylesheet inline, built from
- * the Svelte app in frontend/ by `bun run build` there. Edit frontend/, never
- * the built file; CI fails if the two disagree. */
+ * the Svelte app in frontend/ by `bun run build` there, which tools/idf.sh and
+ * CI run before every firmware build. It is not in git. */
 static const char PAGE_TOP_AP[]  = "<!doctype html><html lang=en class=ap>";
 static const char PAGE_TOP_LAN[] = "<!doctype html><html lang=en class=lan>";
 

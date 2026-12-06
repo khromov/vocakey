@@ -36,8 +36,8 @@ extern "C" {
 #define CONFIG_KBD_LAYOUT_CAP  16
 
 /* The settings page (frontend/) reads these, and each field's limit above, from this file when it
- * is built: the endpoint and model fields start with them, and their reset buttons put them back.
- * After a change, `bun run build` in frontend/; CI fails while the committed page is stale. */
+ * is built (before every firmware build): the endpoint and model fields start with them, and their
+ * reset buttons put them back. */
 #define CONFIG_DEFAULT_STT_URL   "https://api.openai.com/v1/audio/transcriptions"
 #define CONFIG_DEFAULT_STT_MODEL "gpt-transcribe"
 

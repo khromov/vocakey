@@ -7,6 +7,13 @@ if(NOT CONFIG_VOCAKEY_ENABLE_HID)
     set(harness_files "../test/device/bench_speech.wav")
 endif()
 
+# The settings page (provisioning.c) is built from frontend/ by Bun (`bun run build` there), outside this build:
+# tools/idf.sh does it on the host first, and CI in a job of its own. It is not in git.
+if(NOT EXISTS "${COMPONENT_DIR}/settings_page.html")
+    message(FATAL_ERROR "main/settings_page.html is missing: build it with `bun run build` in frontend/ "
+                        "(tools/idf.sh build does that before it builds the firmware)")
+endif()
+
 idf_component_register(
     SRCS
         ${harness_srcs}
@@ -28,7 +35,6 @@ idf_component_register(
         "ble_kbd.c"
         "orient.c"
     INCLUDE_DIRS "."
-    # The settings page (provisioning.c), built from frontend/ by `bun run build` there.
     EMBED_FILES "settings_page.html" ${harness_files}
     LDFRAGMENTS "linker.lf"
     REQUIRES

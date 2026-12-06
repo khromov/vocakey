@@ -45,9 +45,9 @@ jobs:
           done
 
   # The settings page: a Svelte app in frontend/, built by Bun into main/settings_page.html, which the firmware
-  # embeds. The built file is committed (the IDF container has no Bun), so the first check is that it is what
-  # frontend/ builds. Then the types, the unit tests, and the page in headless Chrome (the runner's own) against
-  # the mock device, tools/preview_portal.py.
+  # embeds. The file is not in git and the IDF container has no Bun, so it is built here and handed to both firmware
+  # builds as an artifact. Then the types, the unit tests, and that page in headless Chrome (the runner's own)
+  # against the mock device, tools/preview_portal.py.
   frontend:
     runs-on: ubuntu-latest
     # The first job to run third-party packages from npm: none of the workflow's Pages and token rights.
@@ -62,8 +62,14 @@ jobs:
         with:
           bun-version-file: frontend/package.json
       - run: bun install --frozen-lockfile
-      - name: The committed settings page is what frontend/ builds
-        run: bun run check
+      - name: Build the settings page
+        run: bun run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: settings-page
+          path: main/settings_page.html
+          if-no-files-found: error
+          retention-days: 7
       - run: bun run typecheck
       - run: bun run test
       - name: The page in Chrome against the mock device
@@ -90,6 +96,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      # The settings page the frontend job built (main/CMakeLists.txt stops without it).
+      - uses: actions/download-artifact@v4
+        with:
+          name: settings-page
+          path: main
 
       # A published binary must never carry anyone's credentials. secrets.h is
       # gitignored, so this should be impossible -- which is exactly why it is
@@ -185,6 +197,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      # The settings page the frontend job built (main/CMakeLists.txt stops without it).
+      - uses: actions/download-artifact@v4
+        with:
+          name: settings-page
+          path: main
 
       - name: Refuse to build from a tree with credentials
         run: |

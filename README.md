@@ -283,8 +283,9 @@ the build stops and names the patch. The patches:
 
 ### Build
 
-Needs Docker. There is no ESP-IDF on the host, and no credentials are compiled
-in.
+Needs Docker, and [Bun](https://bun.sh) for the settings page, which
+`tools/idf.sh` builds on the host first. There is no ESP-IDF on the host, and no
+credentials are compiled in.
 
 ```sh
 tools/idf.sh build
@@ -354,14 +355,15 @@ the screen and read it, PIN included.
 
 The page the device serves is a Svelte 5 app in `frontend/`, built with Vite
 under [Bun](https://bun.sh) into one file, `main/settings_page.html`, with its
-script and stylesheet inline. The firmware embeds that file as it is; it is
-committed, so a firmware build needs no Bun, and CI fails if it is not what
-`frontend/` builds. `tools/preview_portal.py` serves it on the computer from a
-mock device, in both of the ways the device serves it, with no board:
+script and stylesheet inline. The firmware embeds that file as it is. It is not
+in git: `tools/idf.sh build` builds it before the firmware, and CI in a job whose
+page both firmware builds take. `tools/preview_portal.py` serves it on the
+computer from a mock device, in both of the ways the device serves it, with no
+board:
 
 ```sh
 cd frontend && bun install        # once
-bun run build                     # after editing frontend/: rebuild main/settings_page.html (check: only compare)
+bun run build                     # main/settings_page.html (tools/idf.sh build runs this first)
 bun run dev                       # hot reload on :5174, against the mock below (dev:lan for the PIN step)
 bun run test && bun run e2e       # unit tests; the page in headless Chrome against the mock
 python3 tools/preview_portal.py   # setup hotspot on :4174, home network on :4175 (prints the PIN)

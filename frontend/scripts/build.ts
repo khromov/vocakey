@@ -1,15 +1,15 @@
 // Builds the settings page the device serves: Vite compiles the Svelte app into one script and one stylesheet
-// (dist/), and this puts both inline into index.html's shell, which becomes main/settings_page.html. The firmware
-// embeds that file as it is (EMBED_FILES in main/CMakeLists.txt) and sends it after the line that says which
-// mode the page is in, `<!doctype html><html lang=en class=ap|lan>` (PAGE_TOP_* in main/provisioning.c); so the
-// shell's own first line, which stands in for that one while developing, is left out.
+// (dist/), and this puts both inline into index.html's shell, which becomes main/settings_page.html. That file is not
+// in git: tools/idf.sh runs this before every firmware build, and CI in a job of its own, whose page both firmware
+// builds take. The firmware embeds it as it is (EMBED_FILES in main/CMakeLists.txt) and sends it after the line that
+// says which mode the page is in, `<!doctype html><html lang=en class=ap|lan>` (PAGE_TOP_* in main/provisioning.c);
+// so the shell's own first line, which stands in for that one while developing, is left out.
 //
 // The shell's last script is plain ES3 and runs at load: where the app's script cannot run (a browser older than
 // the build's target, or an error while it starts), the page would otherwise stay black, since <noscript> shows
 // only with scripting off.
 //
 //   bun run build    build, and write main/settings_page.html
-//   bun run check    build, and fail if main/settings_page.html is not what the build makes (CI runs this)
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -19,7 +19,6 @@ import { firmwareLayouts, ROOT } from './device.ts';
 
 const PAGE = join(ROOT, 'main/settings_page.html');
 const HERE = join(ROOT, 'frontend');
-const check = process.argv.includes('--check');
 
 function fail(msg: string): never {
   console.error(`error: ${msg}`);
@@ -73,15 +72,5 @@ const size = (s: string) => Buffer.byteLength(s);
 const kb = (n: number) => `${(n / 1024).toFixed(1)} KB`;
 const report = `${kb(size(page))} (script ${kb(size(js))}, stylesheet ${kb(size(css))}; ${kb(gzipSync(page, { level: 9 }).length)} gzipped)`;
 
-if (check) {
-  let committed = '';
-  try {
-    committed = readFileSync(PAGE, 'utf8');
-  } catch {}
-  if (committed != page)
-    fail('main/settings_page.html is not what frontend/ builds. Run `bun run build` in frontend/ and commit it.');
-  console.log(`main/settings_page.html is up to date: ${report}`);
-} else {
-  writeFileSync(PAGE, page);
-  console.log(`main/settings_page.html: ${report}`);
-}
+writeFileSync(PAGE, page);
+console.log(`main/settings_page.html: ${report}`);
