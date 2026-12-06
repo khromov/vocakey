@@ -192,8 +192,11 @@ root. A patch that stops applying fails the build and names itself.
   and confirm `demo=1`. Never send `pwr`, and never run `esptool erase-*`. The full rules are in
   `tools/video/README.md`, under "Safety first".
 - Keep network details (SSID, IP, PIN) out of screenshots and the repo. Demo mode's made-up data exists for that.
-- The shipping (HID) build accepts no console input and cannot be reset into the bootloader from the host. To flash
-  it, the person holds BOOT, taps PWR, then releases BOOT; ask them. A running bring-up build flashes without
-  buttons.
+- The shipping (HID) build reads one line from its console, the request to restart into the bootloader
+  (`core/updreq.h`). `tools/flash.sh` sends it, the device asks on its screen (`ui/ui_update.h`), and the person has
+  to tap Restart: ask them. With "Update firmware without asking" on (Settings → Updates, `update_unasked` in
+  `app_config_t`), the device restarts without asking. Firmware from before that has no such question: the person
+  holds BOOT, taps PWR, then releases BOOT. A running bring-up build flashes without buttons. Never send the request yourself outside a flash
+  the owner expects.
 - `main/ui/ui_debug.h` lists the `ui` console overrides for showing screens in states the hardware is not in
   (bring-up builds only).

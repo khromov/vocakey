@@ -167,15 +167,52 @@ The API key is never written to the log. `config_mask_key()` renders it as
 `sk-proj-…4a9f` for the status line and for `ESP_LOGI`. Serial console output
 is readable by anyone with the board, so this matters.
 
-The setup AP's own passphrase *is* logged — it is already displayed on the
-front of the device, in words and in the QR code.
+The setup AP's own passphrase is logged by bring-up builds only, whose console
+is the developer's. A shipping build's console is the computer the keyboard is
+plugged into, and the passphrase would let it join the hotspot, where the
+settings page asks for no PIN: it would have the settings, and could switch on
+"Update firmware without asking" (below). Whoever is at the device sees the
+passphrase on its screen, in words and in the QR code.
 
-The console takes no input on the shipping build. The display engine has
-commands for taps, swipes and screenshots, and they only work on a bring-up
-build (`sdkconfig.bringup`), whose console is the USB-Serial-JTAG port. On the
-shipping build the console is a CDC interface of the keyboard itself, and any
-computer it is plugged into could otherwise drive the screen and take
-screenshots of it, the settings PIN included.
+The console takes one line of input on the shipping build, and nothing else:
+`vocakey update`, the request to restart into the ROM bootloader so that a
+computer can flash the device (`tools/flash.sh`). The device does not act on it.
+It asks on its screen, and only a tap on **Restart** restarts it; **Not now**,
+or half a minute without an answer, and nothing happens. A computer that could
+restart its keyboard into the bootloader by itself could flash it with firmware
+of its own: one that types commands into the next computer it is plugged into,
+or reads the stored key and Wi-Fi password. So a person at the device decides,
+each time. Anything else written to the console is read and dropped
+(`core/updreq.h` matches the line a byte at a time and keeps no buffer, only
+how far the current line has matched, so no input can overrun it; the host
+tests feed it every byte value and lines of thousands of bytes).
+The exception is the first second or two after the device is switched on.
+Until the keyboard starts (the last step of boot), the USB port is the chip's
+own USB-Serial-JTAG controller, and a computer can reset the chip into its
+bootloader through it, as esptool does with a bring-up build, with no tap.
+That is how the ESP32-S3 is made, not something this firmware does; only
+burning an eFuse would close it, and that would also close the way
+`tools/flash.sh` flashes. After a restart the keyboard holds the port, so the
+window is at power-on: switch the device on while it is plugged into a
+computer you trust, or not plugged in.
+
+**Update firmware without asking** (Settings → Updates on the device, or
+Advanced options on the settings page; off by default) takes that question
+away: the device restarts into its bootloader as soon as a computer asks. Then
+any computer it is plugged into can flash it, unseen, with firmware of its own.
+Turn it on only for a device that is only ever plugged into computers you
+trust, and turn it off before you plug it in anywhere else. Whether to ask is
+read from the stored settings when the request arrives, so switching it off
+takes effect at once. The settings page sends it only when it was changed on
+that page, so a page opened before it was switched off on the device does not
+switch it on again with its next save. "Erase stored credentials" turns it off
+with the rest.
+
+The display engine has commands for taps, swipes and screenshots, and they only
+work on a bring-up build (`sdkconfig.bringup`), whose console is the
+USB-Serial-JTAG port. On the shipping build the console is a CDC interface of
+the keyboard itself, and any computer it is plugged into could otherwise drive
+the screen and take screenshots of it, the settings PIN included.
 
 The POST body is zeroed with `memset` immediately after parsing, since it holds
 both the Wi-Fi password and the key in plaintext.
@@ -187,6 +224,7 @@ both the Wi-Fi password and the key in plaintext.
 | On your Wi-Fi network | Sees a page asking for the PIN, and nothing else. Without the PIN from the device's screen, cannot read the settings (network name, endpoint, model, layout), change anything, or touch Bluetooth, and gets five guesses per visit to the device. With the PIN, can read the API key (as they could capture it anyway, by pointing the endpoint at their own server) and the Wi-Fi password. Can see what a save sends, PIN included, since the page is plain HTTP. |
 | Near the device during setup | Must break WPA2 with a random per-boot passphrase they cannot see. |
 | In Bluetooth range of a device with nothing paired (new, or just erased) and Bluetooth on | **Can pair, and then receives every dictation** instead of your computer, until you forget the pairing. Cannot once a computer is paired, except in the three minutes after power-on or after **Pair a computer**. See Bluetooth above. |
+| The computer the device is plugged into (or software on it) | Can read the log. Can ask the device to restart into its bootloader, to be flashed: once the device is up, it restarts only if someone at the device taps **Restart**. **In the second or two after the device is switched on, can reset it into its bootloader without asking** (the chip's own USB port, above). **With "Update firmware without asking" on, can flash it at any time.** Flashed, it can make it type anything into the next computer, or read the stored key and Wi-Fi password. Cannot drive the screen or read it. |
 | Holding the device for 60 seconds with a USB cable | **Has your API key and endpoint.** |
 | Holding the device, flash encryption enabled | Does not have the key. Not implemented; see above. |
 

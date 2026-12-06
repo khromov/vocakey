@@ -98,6 +98,14 @@ esp_err_t hid_kbd_undo(int chars);
 
 void hid_kbd_abort(void);
 
+/* Restarts into the ROM bootloader, where tools/flash.sh finds it, as after
+ * BOOT held through a power-on. Does not return. Only after the person at the
+ * device has said yes (ui_update.h), or the owner has set it to update without
+ * asking (app_config_t.update_unasked); the computer only asks
+ * (core/updreq.h). Stop typing (hid_kbd_abort) and leave the Wi-Fi network
+ * (net_wifi_leave) first. */
+void hid_kbd_restart_to_bootloader(void);
+
 #ifdef __cplusplus
 }
 #endif

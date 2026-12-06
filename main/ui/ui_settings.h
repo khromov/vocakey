@@ -6,6 +6,7 @@
 //   Send key          what the Send button strikes
 //   Display           brightness, whether a dimmed screen stays visible (Always On), when to dim, which way up
 //   Sound             how loud the confirmation tones are
+//   Updates           whether a computer's request to flash new firmware is asked about first (ui_update.h)
 //   About             the firmware, the battery, the network
 //
 // Whatever needs typing — the Wi-Fi password, the API key, the endpoint — stays on the settings page in a browser.
@@ -411,8 +412,45 @@ static void about_draw() {
 }
 static const HaloScreen ABOUT_SCREEN = {about_enter, nullptr, about_layout, about_draw, false, 0};
 
+// ---------- Updates ----------
+// A computer that wants to flash new firmware asks the device first (tools/flash.sh, ui_update.h), and the person at it
+// taps Restart. Switched on, the device does not ask. Stored with the settings (app_config_t), like the settings page's
+// own switch for it; as with Rotation, the screens' copy changes at once and the worker stores it
+static Item up_head, up_note[3];
+static Option up_switch;
+static float up_dt;
+static void updates_enter() {
+  option_reset(up_switch);
+  job(JOB_INFO);
+}
+static void updates_update(float dt) {
+  up_dt = dt;
+  if (option_update(up_switch, dt)) {
+    I.update_unasked = !I.update_unasked;
+    if (!DEMO) job_unasked = I.update_unasked ? 1 : 0;
+  }
+}
+static void updates_layout(const HaloView &v0) {
+  const HaloView v = shifted(v0);
+  const bool on = I.update_unasked;
+  label(up_head, v, t_title, MID_TITLE, "Updates", 44, TEXT);
+  option_layout(up_switch, v, 106, "Without asking", nullptr, on ? 1 : 0, up_dt);
+  label(up_note[0], v, t20, MID20, on ? "Any computer this is plugged into" : "A computer that installs firmware", 170,
+        on ? C_WARN : DIM);
+  label(up_note[1], v, t20, MID20, on ? "can install firmware on it," : "asks the device first, and you", 200,
+        on ? C_WARN : DIM);
+  label(up_note[2], v, t20, MID20, on ? "with no tap from you" : "tap Restart to let it", 230, on ? C_WARN : DIM);
+  up_dt = 0;
+}
+static void updates_draw() {
+  halo_item_draw(up_head);
+  for (auto &it : up_note) halo_item_draw(it);
+  option_draw(up_switch);
+}
+static const HaloScreen UPDATES_SCREEN = {updates_enter, updates_update, updates_layout, updates_draw, false, 0};
+
 // ---------- The list ----------
-enum { SE_WIFI, SE_BT, SE_LAYOUT, SE_SEND, SE_DISPLAY, SE_SOUND, SE_ABOUT, SE_N };
+enum { SE_WIFI, SE_BT, SE_LAYOUT, SE_SEND, SE_DISPLAY, SE_SOUND, SE_UPDATES, SE_ABOUT, SE_N };
 static CardList *cl_main;
 static char se_sound[20], se_fw[48], se_layout[40];
 
@@ -461,6 +499,10 @@ static void settings_row(int k, CardRow &r) {
       else strlcpy(se_sound, "Silent", sizeof(se_sound));
       r.sub = se_sound;
       break;
+    case SE_UPDATES:
+      r.title = "Updates", r.icon = "\uf2f1", r.color = 0xD0BCFF;
+      r.sub = I.update_unasked ? "Without asking" : "Ask first";
+      break;
     case SE_ABOUT:
       r.title = "About", r.icon = "\uf05a", r.color = 0xC6C6C6;
       r.sub = se_fw;
@@ -479,6 +521,7 @@ static void settings_update(float dt) {
     case SE_SEND: pick_open(PICK_SEND); break;
     case SE_DISPLAY: halo_nav_open(DISPLAY_SCREEN); break;
     case SE_SOUND: halo_nav_open(SOUND_SCREEN); break;
+    case SE_UPDATES: halo_nav_open(UPDATES_SCREEN); break;
     case SE_ABOUT: halo_nav_open(ABOUT_SCREEN); break;
   }
 }

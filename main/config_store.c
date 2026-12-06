@@ -27,6 +27,7 @@ static const char *TAG = "config";
 #define K_STT_LANG "stt_lang"
 #define K_KBD_LAYOUT "kbd_layout"
 #define K_STT_ANY_CERT "stt_anycert"
+#define K_UPD_UNASKED "upd_unasked"
 #define K_LAN_PIN "lan_pin"
 /* The UI's own preferences. NVS keys are at most 15 characters. */
 #define K_UI_BRIGHT "ui_bright"
@@ -163,6 +164,11 @@ static esp_err_t load_locked(app_config_t *cfg)
         (void)nvs_get_u32(h, K_STT_ANY_CERT, &any_cert);
         cfg->stt_insecure = any_cert != 0 && any_cert == endpoint_tag(config_stt_url(cfg));
 
+        /* Absent on a device set up before the switch existed: asked first. */
+        uint8_t unasked = 0;
+        (void)nvs_get_u8(h, K_UPD_UNASKED, &unasked);
+        cfg->update_unasked = unasked == 1;
+
         nvs_close(h);
         ESP_RETURN_ON_ERROR(err, TAG, "load");
     }
@@ -214,6 +220,7 @@ static esp_err_t save_locked(const app_config_t *cfg)
     if (err == ESP_OK) {
         err = nvs_set_u32(h, K_STT_ANY_CERT, cfg->stt_insecure ? endpoint_tag(config_stt_url(cfg)) : 0);
     }
+    if (err == ESP_OK) err = nvs_set_u8(h, K_UPD_UNASKED, cfg->update_unasked ? 1 : 0);
     if (err == ESP_OK) err = nvs_commit(h);
 
     nvs_close(h);
@@ -230,12 +237,17 @@ esp_err_t config_save(const app_config_t *cfg)
     return err;
 }
 
-esp_err_t config_update(config_edit_fn edit, void *arg)
+esp_err_t config_update(config_edit_fn edit, void *arg, uint32_t erase_count)
 {
     /* File scope, not the caller's stack: ~700 bytes, and it holds both
      * secrets while it is in use. The lock is what makes one copy enough. */
     static app_config_t cfg;
     lock();
+    if (erase_count != s_erase_count) {
+        unlock();
+        ESP_LOGW(TAG, "setting not stored: the store was erased since it was set");
+        return ESP_ERR_INVALID_STATE;
+    }
     esp_err_t err = load_locked(&cfg);
     if (err == ESP_OK) {
         edit(&cfg, arg);

@@ -95,6 +95,12 @@ typedef struct {
     bool stt_insecure;
     send_key_t send_key;
     orient_t orientation; /* never a legacy value after config_load() */
+    /* "Update firmware without asking": a computer's request to restart into
+     * the bootloader (core/updreq.h) is acted on at once, with no question on
+     * the screen. Off by default, and off in a record that predates it: any
+     * computer the keyboard is plugged into can then flash it. Set on the
+     * device (Settings, Updates) or on the settings page. */
+    bool update_unasked;
 } app_config_t;
 
 /* Reads NVS into *cfg. Missing keys yield empty strings, not an error.
@@ -110,7 +116,11 @@ esp_err_t config_save(const app_config_t *cfg);
  * with the lock held: it must only touch *cfg. Returns what the load or the
  * save returned; after a failed load nothing is saved. */
 typedef void (*config_edit_fn)(app_config_t *cfg, void *arg);
-esp_err_t config_update(config_edit_fn edit, void *arg);
+/* erase_count is config_erase_count() as the caller last saw it: if the store
+ * has been erased since, nothing is saved and ESP_ERR_INVALID_STATE comes
+ * back, so that an edit made before an erase cannot write itself into the
+ * erased store (config_save_ui_prefs does the same). */
+esp_err_t config_update(config_edit_fn edit, void *arg, uint32_t erase_count);
 
 /* True once an SSID is stored. The API key is allowed to be absent for local
  * transcription servers that do not use bearer authentication. */

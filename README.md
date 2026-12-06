@@ -318,9 +318,16 @@ tools/flash.sh
 
 > [!NOTE]
 > **This board has no RESET button** — `CHIP_PU` is driven by the AXP2101. And
-> once the firmware runs, it owns the USB port as a keyboard, so nothing can
-> reset it into the bootloader on its own. To flash: **hold BOOT, tap PWR,
-> release BOOT.**
+> once the firmware runs, it owns the USB port as a keyboard. So
+> `tools/flash.sh` *asks* it to restart into the bootloader: the device shows
+> the question, and **you tap Restart on its screen**. Once it is up, nothing
+> else on the computer can make it restart, unless you switch on **Update
+> firmware without asking** (Settings → Updates, or the settings page). In the
+> second or two after it is switched on, the chip's own USB port can: see
+> [docs/security.md](docs/security.md). Firmware too old to ask, or a
+> board that does not start: **hold BOOT, tap PWR, release BOOT**, then flash.
+> Tapped Restart and nothing flashed it? It waits in its bootloader: hold PWR
+> until it switches off, then switch it on.
 
 ### Bring-up build
 
@@ -347,9 +354,11 @@ tools/halo.py do "tap 104 362" "shot settings.png" "back"
 tools/halo.py do "ui pending 1" "shot pending.png" "ui off"
 ```
 
-The shipping build accepts no console input. Its console is a CDC interface of
-the keyboard itself, so any computer it is plugged into could otherwise drive
-the screen and read it, PIN included.
+The shipping build takes one line from its console and nothing else: the
+request to restart into the bootloader, which `tools/flash.sh` sends and the
+device then puts to you on its screen. Its console is a CDC interface of the
+keyboard itself, so any computer it is plugged into could otherwise drive the
+screen and read it, PIN included, or flash it with firmware of its own.
 
 ### The settings page
 

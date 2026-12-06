@@ -114,7 +114,7 @@ static void power_tick(float dt) {
   switch (pw_mode) {
     case PW_ACTIVE:
     case PW_FADING:
-      if (f.down || hw || busy || M.setup || off_up) {  // in use: lit (a fade already under way turns back)
+      if (f.down || hw || busy || M.setup || off_up || upd_up) {  // in use: lit (a fade under way turns back)
         // A finger that lands while the screen fades to black is reaching for a screen that already looks dark: it
         // wakes it and presses nothing, as on a black one. Fading to dimmed (Always On), it presses, as on a dimmed one
         if (pw_mode == PW_FADING && f.down && !prefs.always_on) pw_swallow = true;
@@ -128,7 +128,7 @@ static void power_tick(float dt) {
     case PW_DIM:
     case PW_DARK: {
       const bool touch = pw_mode == PW_DARK ? finger : f.pressed;  // dark: the panel asleep, halo_finger up
-      if (touch || hw || busy || M.setup || off_up) {  // back at once, where it was
+      if (touch || hw || busy || M.setup || off_up || upd_up) {  // back at once, where it was
         pw_swallow = pw_mode == PW_DARK && (f.down || touch);  // dimmed, the touch presses what it lands on
         pw_mode = PW_ACTIVE, pw_active_us = now;
         halo_spring_set(pw_power, 1);

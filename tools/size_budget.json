@@ -2,9 +2,10 @@
   "about": [
     "Ceilings for CI's size report (tools/size_report.py) on the shipping build, in bytes (_heap_start: an address).",
     "Report-only: a figure over its ceiling never fails CI; the job summary and the pull request's size comment say so.",
-    "Set from e369317 (2026-12-05) with headroom: about +32 KB on the image, +1 to 2 KB on each RAM figure. The image's raised 2026-12-06 for the Svelte settings page (frontend/, +55,360 bytes), again with about 32 KB of headroom.",
+    "Set from e369317 (2026-12-05) with headroom: about +32 KB on the image, +1 to 2 KB on each RAM figure. The image's raised 2026-12-06 for the Svelte settings page (frontend/, +55,360 bytes), again with about 32 KB of headroom. PSRAM .bss raised 2026-12-07 for the update question and the Updates screen (PR #15: their screen items, 1.9 KB, in PSRAM by linker.lf), again with about 1.7 KB of headroom.",
     "To raise one on purpose, change it here in the commit that needs the room and say in its message what the room buys.",
-    "Today's figures: the size report in AGENTS.md's commands (tools/idf.sh size, then tools/size_report.py)."
+    "Today's figures: the size report in AGENTS.md's commands (tools/idf.sh size, then tools/size_report.py).",
+    "Capacities: what each figure can at most be, for the report's Max and Used columns. PSRAM is the ESP32-S3R8's 8 MB in-package (docs/hardware.md): the build detects it at boot, so the size tool cannot say. The image's is the smallest app partition, the internal RAM ones come from the size tool."
   ],
   "ceilings": {
     "image": 2060288,
@@ -14,6 +15,9 @@
     "diram_bss": 12800,
     "heap_start": "0x3fca2000",
     "iram": 16384,
-    "psram_bss": 45056
+    "psram_bss": 48128
+  },
+  "capacities": {
+    "psram_bss": 8388608
   }
 }

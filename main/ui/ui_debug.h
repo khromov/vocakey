@@ -21,6 +21,8 @@
 //   ui                 what is on: demo, grab, home (the main screen is up), frames, the clock, the overrides
 //   ui pmic            the power chip's registers, to the log (read only)
 //   ui show bluetooth  open the Bluetooth screen, as a press does that finds no computer to type into
+//   ui ask update      the question a computer's request to flash raises (ui_update.h), as from the keyboard's
+//                      console in a shipping build. Restart restarts into the bootloader (not in demo mode)
 //   ui model state NAME | clip MS   not an override: what the state machine (ui_set_state) and the capture task
 //                      (ui_set_clip) tell the screen, said by hand, to see what the screen makes of their order.
 //                      Nothing records or types; the state machine itself is not told, and its next transition
@@ -564,6 +566,8 @@ static void dbg_command(const char *a) {
     pmic_log_registers("now");
   } else if (!strcmp(key, "show") && !strcmp(rest, "bluetooth")) {
     ui_show_bluetooth();
+  } else if (!strcmp(key, "ask") && !strcmp(rest, "update")) {
+    ui_ask_update();
   } else if (!strcmp(key, "model")) {
     char what[8] = "", val[16] = "";
     int st = -2;

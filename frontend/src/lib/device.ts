@@ -18,6 +18,7 @@ export interface Stored {
   sendkey?: number;
   orient?: number;
   insecure?: number;
+  unasked?: number;
   has_pass?: number;
   has_key?: number;
   lan?: number;

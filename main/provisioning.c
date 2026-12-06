@@ -398,11 +398,12 @@ static esp_err_t send_config(httpd_req_t *req)
     send_cfg_field(req, "layout", s_stored.kbd_layout);
     send_cfg_field(req, "key", s_stored.api_key);
     send_cfg_field(req, "pass", s_stored.wifi_pass);
-    char flags[96];
+    char flags[128];
     snprintf(flags, sizeof(flags),
-             "\"sendkey\":%d,\"orient\":%d,\"insecure\":%d,\"has_pass\":%d,\"has_key\":%d,"
+             "\"sendkey\":%d,\"orient\":%d,\"insecure\":%d,\"unasked\":%d,\"has_pass\":%d,\"has_key\":%d,"
              "\"lan\":%d",
              (int)s_stored.send_key, (int)s_stored.orientation, s_stored.stt_insecure ? 1 : 0,
+             s_stored.update_unasked ? 1 : 0,
              s_stored.wifi_pass[0] ? 1 : 0, s_stored.api_key[0] ? 1 : 0, s_lan ? 1 : 0);
     memset(&s_stored, 0, sizeof(s_stored));
     httpd_resp_sendstr_chunk(req, flags);
@@ -817,6 +818,13 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
      * means certificates are checked. */
     char insv[8];
     const int nins = form_get(body, len, "insecure", insv, sizeof(insv));
+    /* "Update firmware without asking": the page sends it only when it was
+     * changed there, "1" or "0", and absent keeps what is stored. Not a
+     * checkbox's absent-is-off: the device changes it too, and a tab opened
+     * before it was switched off on the device would switch it on again with
+     * its next save. */
+    char unaskv[8];
+    const int nunask = form_get(body, len, "unasked", unaskv, sizeof(unaskv));
 
     /* One digit of send_key_t. A missing or bogus value falls back to Enter,
      * which is what cfg was zeroed to -- a bad dropdown must not block saving
@@ -870,7 +878,7 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     } else if (nlang == FORMDEC_BAD) {
         refused = "The language code is too long.";
     } else if (nlayout == FORMDEC_BAD || nclear == FORMDEC_BAD || nclearpass == FORMDEC_BAD ||
-               nins == FORMDEC_BAD) {
+               nins == FORMDEC_BAD || nunask == FORMDEC_BAD) {
         refused = "The form arrived malformed.";
     } else if (nph == PHRASES_TOO_LONG) {
         /* The page refuses this itself, with the same bar; what gets here is
@@ -923,6 +931,7 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     if (nkey <= 0 && nclear <= 0) {
         memcpy(cfg.api_key, s_stored.api_key, sizeof(cfg.api_key));
     }
+    cfg.update_unasked = nunask == FORMDEC_NOT_FOUND ? s_stored.update_unasked : strcmp(unaskv, "1") == 0;
     /* On the LAN, a new network means rejoining; anything else applies in place. */
     const bool wifi_changed = strcmp(cfg.wifi_ssid, s_stored.wifi_ssid) != 0 ||
                               strcmp(cfg.wifi_pass, s_stored.wifi_pass) != 0;
@@ -1232,9 +1241,17 @@ esp_err_t provisioning_start(prov_info_t *info)
     s_started = true;
     s_info    = *info;
 
-    /* The AP password is printed on the screen anyway, and this log only
-     * reaches a serial console. The API key is never logged. */
+    /* The AP password is on the screen, for whoever is at the device. Not in
+     * the log of a shipping build, whose console is a CDC interface of the
+     * keyboard: the computer it is plugged into would read it, join the
+     * hotspot, where the settings page asks for no PIN, and could switch on
+     * "update without asking" there and then flash the device unseen
+     * (docs/security.md). The API key is never logged. */
+#if CONFIG_VOCAKEY_ENABLE_HID
+    ESP_LOGI(TAG, "setup AP up: ssid=%s url=%s", info->ssid, info->url);
+#else
     ESP_LOGI(TAG, "setup AP up: ssid=%s pass=%s url=%s", info->ssid, info->pass, info->url);
+#endif
     return ESP_OK;
 }
 

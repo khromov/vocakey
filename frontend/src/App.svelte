@@ -41,6 +41,11 @@
   let sendkey = $state('0');
   let orient = $state('0');
   let insecure = $state(false);
+  let unasked = $state(false);
+  // Changed on this page: only then is it sent ("1" or "0"), and the device keeps what it has otherwise. The device
+  // changes it too (Settings, Updates), and a page opened before it was switched off there must not switch it on
+  // again with a save about something else
+  let unaskedChanged = false;
   let advanced = $state(false);
   let phrases = $state<string[]>(Array(DEVICE.phrasesMax).fill(''));
   let phraseCount = $state(0);
@@ -110,8 +115,9 @@
     if (c.has_pass) pass = c.pass || '';
     certHost = tlsHost(url);
     insecure = !!c.insecure;
+    unasked = !!c.unasked;
     networkEdited();
-    if (c.insecure) advanced = true;
+    if (c.insecure || c.unasked) advanced = true;
     bt.show(c.bt);
   }
 
@@ -175,6 +181,7 @@
           if (!v && stored?.has_key) body.push('clearkey=1');
         }
         if (x.id == 'pass' && !v && stored?.has_pass && ssid == stored.ssid) body.push('clearpass=1');
+        if (x.id == 'una' && unaskedChanged) body.push('unasked=' + (x.checked ? '1' : '0'));
         if (x.name && !x.disabled && (x.type != 'checkbox' || x.checked))
           body.push(encodeURIComponent(x.name) + '=' + encodeURIComponent(v));
       }
@@ -472,6 +479,22 @@
           /></label
         >
         <p class="h">For your own https:// server with a self-signed certificate.</p>
+        <!-- A computer that wants to flash new firmware asks the device, which asks the person at it to tap Restart
+             (tools/flash.sh). Switched on, it does not ask. The same switch as Settings, Updates on the device. No
+             name: save() sends it only when it was changed here (unaskedChanged). -->
+        <label class="o" id="ua"
+          >Update firmware without asking<input
+            type="checkbox"
+            id="una"
+            bind:checked={unasked}
+            onchange={() => (unaskedChanged = true)}
+          /></label
+        >
+        <p class={unasked ? 'h warn' : 'h'} id="uah">
+          {unasked
+            ? 'Any computer this keyboard is plugged into can install firmware on it, with no tap on the device.'
+            : 'When a computer installs firmware, the device asks first, and you tap Restart on it.'}
+        </p>
       </div>
 
       <h2>
