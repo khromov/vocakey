@@ -48,7 +48,7 @@ DEFAULT_WORLD = [
 
 # `ui` subcommands a scene may use directly (never demo, off, grab, dim)
 UI_ALLOWED = {"state", "setup", "pending", "wifi", "ble", "bonded", "host", "usb", "level", "voice", "clip", "batt",
-              "error", "status", "ssid", "ip", "pin", "set", "hotspot"}
+              "error", "status", "ssid", "ip", "pin", "set", "hotspot", "phrases"}
 
 
 class SceneError(Exception):

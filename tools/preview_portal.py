@@ -124,8 +124,9 @@ def define(path: Path, name: str) -> int:
 
 PHRASES_MAX = define(PHRASES_H, "PHRASES_MAX")
 PHRASE_CAP = define(PHRASES_H, "PHRASE_CAP")
-# post_save's buffer: the settings, then each phrase's "&phN=" and its bytes as %XX (provisioning.c).
-MAX_BODY = define(SRC, "MAX_BODY_SETTINGS") + PHRASES_MAX * (6 + 3 * (PHRASE_CAP - 1))
+# post_save's buffer: the settings, then each phrase's "&phN=" and its characters, up to four bytes of %XX each
+# (provisioning.c).
+MAX_BODY = define(SRC, "MAX_BODY_SETTINGS") + PHRASES_MAX * (6 + 3 * 4 * define(PHRASES_H, "PHRASE_MAX_CHARS"))
 PIN_MAX_FAILS = define(SRC, "PIN_MAX_FAILS")
 # Each field's buffer in app_config_t, terminator included, as form_get sees it.
 FIELD_CAP = {"ssid": define(CAPS, "CONFIG_SSID_CAP"), "pass": define(CAPS, "CONFIG_PASS_CAP"),

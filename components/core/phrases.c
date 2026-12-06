@@ -5,6 +5,7 @@
 
 #include "core/formdec.h"
 #include "core/textnorm.h"
+#include "core/typeplan.h"
 
 int phrases_from_form(const char *body, size_t body_len, phrases_t *out)
 {
@@ -62,4 +63,22 @@ size_t phrase_preview(const char *s, char *out, size_t cap)
     memcpy(out, s, n);
     memcpy(out + n, ELLIPSIS, el + 1);
     return n + el;
+}
+
+bool phrase_typeable(const keymap_layout_t *layout, const char *s)
+{
+    const size_t len = s != NULL ? strlen(s) : 0;
+    for (size_t i = 0; i < len;) {
+        uint32_t cp;
+        const size_t used = utf8_next(s + i, len - i, &cp);
+        if (used == 0) {
+            break;
+        }
+        i += used;
+        hid_frames_t plan;
+        if (typeplan_char(layout, cp, &plan) == KEYMAP_SKIPPED) {
+            return false;
+        }
+    }
+    return true;
 }

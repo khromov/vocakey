@@ -89,6 +89,20 @@ TEST_MAIN("phrases", {
     CHECK_EQ_INT(ph.count, 0);
     CHECK_EQ_INT(parse("ph0=trunc%4"), 1);
 
+    /* --- can the layout type it --- */
+    CHECK(phrase_typeable(&keymap_us, "On my way! 5 min, ok?"));
+    CHECK(phrase_typeable(&keymap_us, ""));
+    /* An accent the layout lacks is typed as its bare letter, as a dictation
+     * is: "Cafe" is still the phrase. */
+    CHECK(phrase_typeable(&keymap_us, "Caf\xc3\xa9"));
+    CHECK(phrase_typeable(&keymap_de, "Gr\xc3\xbc\xc3\x9f dich"));
+    /* What would be left out is not: a phrase is sent at once, and the Send
+     * key after "!" alone (or after nothing) is not the phrase. */
+    CHECK(!phrase_typeable(&keymap_us, "\xd0\x9f\xd1\x80\xd0\xb8\xd0\xb2\xd1\x96\xd1\x82!")); /* Привіт! */
+    CHECK(!phrase_typeable(&keymap_us, "Thanks \xf0\x9f\x91\x8d"));                 /* an emoji */
+    CHECK(phrase_typeable(&keymap_ua, "\xd0\x9f\xd1\x80\xd0\xb8\xd0\xb2\xd1\x96\xd1\x82!"));
+    CHECK(!phrase_typeable(&keymap_ua, "Hello"));                                /* no Latin there */
+
     /* --- the preview --- */
     CHECK_EQ_INT(phrase_preview("Thanks", buf, sizeof(buf)), 6);
     CHECK_EQ_STR(buf, "Thanks");

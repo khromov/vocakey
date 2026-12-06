@@ -78,6 +78,11 @@ esp_err_t hid_kbd_send(uint8_t mod, uint8_t key);
  * for Send or Undo. */
 esp_err_t hid_kbd_phrase(const char *utf8, uint8_t mod, uint8_t key);
 
+/* True if the layout typing goes out with now can type every character of
+ * `utf8` (phrase_typeable(), core/phrases.h). From the state machine's task,
+ * which is also what changes the layout. */
+bool hid_kbd_can_type(const char *utf8);
+
 /* What the last hid_kbd_type() put on screen: the characters that advanced
  * the cursor, including any trailing space, so that this many Backspaces take
  * it back exactly. *link (may be NULL) is the link it went over. Read it after

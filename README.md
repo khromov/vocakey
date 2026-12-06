@@ -132,8 +132,11 @@ they do on the device, rather than on Save.
   it is typed, then sent with the Send key, as if dictated and sent in one go;
   the screen goes back to the main one to show it going out. It needs a
   computer to type into, not Wi-Fi. A dictation still waiting for Send goes
-  with it (the Send key submits both), and neither can be undone after.
-  Characters the keyboard layout cannot type are left out, as in a dictation.
+  with it (the Send key submits both), and neither can be undone after. The
+  cards are numbered as the page numbers them. A phrase with a character the
+  computer's layout cannot type (an emoji, Cyrillic on a Latin layout) is not
+  typed at all, since it would be sent incomplete; an accent the layout lacks
+  is typed as its bare letter, as in a dictation.
 - **Power off:** hold **PWR** for four seconds. After the first second the
   screen shows a ring closing as the time runs out; let go before it closes and
   the board stays on. A short press of PWR switches it back on.

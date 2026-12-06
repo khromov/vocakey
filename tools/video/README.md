@@ -167,7 +167,7 @@ States and the world (each is a `ui` override; they can also be used at any time
 | `setup on\|back\|off` | the setup screen (back: with its Back button) |
 | `hotspot SSID PASSWORD` | the setup screen's network and QR code (world line or any time) |
 | `set KEY N` | a setting as the screens show it: layout 0–13, sendkey 0–3, rotation 0–2, bright 0–8, alwayson 0/1, dim (s, 0 never), volume 0–100, bluetooth 0/1 |
-| `ui …` | a `ui` override directly (state, setup, pending, wifi, ble, bonded, host, usb, level, voice, clip, batt, error, status, ssid, ip, pin, set, hotspot) |
+| `ui …` | a `ui` override directly (state, setup, pending, wifi, ble, bonded, host, usb, level, voice, clip, batt, error, status, ssid, ip, pin, set, hotspot, phrases) |
 
 Touch (Halo's synthetic finger; coordinates are the 368×448 screen's, as in the PNGs):
 

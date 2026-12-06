@@ -6,12 +6,18 @@
  * (core/formdec.h). Pure; no allocation. */
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 
+#include "core/keymap.h"
+
 #define PHRASES_MAX 10
-/* A phrase's bytes with its terminator. The page lets 200 characters into a
- * field: room for 200 of the two-byte letters (accented Latin, Cyrillic) that
- * a typed phrase can be made of. */
+/* The settings page lets this many characters into a field (its inputs'
+ * maxlength, tools/portal/form.html). */
+#define PHRASE_MAX_CHARS 200
+/* A phrase's bytes with its terminator: room for PHRASE_MAX_CHARS of the
+ * two-byte letters (accented Latin, Cyrillic) that a typed phrase can be made
+ * of. A field of letters longer than that is refused, never cut. */
 #define PHRASE_CAP 401
 
 typedef struct {
@@ -39,3 +45,9 @@ int phrases_from_form(const char *body, size_t body_len, phrases_t *out);
  * without the spaces before the cut. The screen narrows it further to the
  * pixels it has. Returns the length written. */
 size_t phrase_preview(const char *s, char *out, size_t cap);
+
+/* True if `layout` can type every character of `s` (UTF-8): exactly, or as
+ * its bare letter (typeplan_char()'s fallback, as a dictation gets). False if
+ * any would be left out -- an emoji, a Cyrillic letter on a Latin layout --
+ * since a phrase is sent the moment it is typed, with no look at it first. */
+bool phrase_typeable(const keymap_layout_t *layout, const char *s);

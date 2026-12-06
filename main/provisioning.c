@@ -35,10 +35,12 @@ static const char *TAG = "prov";
 #define DNS_PORT 53
 /* Every form value may expand to %XX. The endpoint and provider key are the
  * largest of the settings, so leave enough room to reject overlong values
- * cleanly; then the phrases, each "&phN=" and up to PHRASE_CAP - 1 bytes of
- * %XX: 14 KB in all, taken from PSRAM only while a save is read (post_save). */
+ * cleanly; then the phrases, each "&phN=" and as many characters as the page
+ * lets in, each up to four bytes of %XX: enough that a phrase too long for the
+ * device is refused by its number ("Phrase 3 is too long."), not as a body too
+ * large. 26 KB in all, taken from PSRAM only while a save is read (post_save). */
 #define MAX_BODY_SETTINGS 2300
-#define MAX_BODY (MAX_BODY_SETTINGS + PHRASES_MAX * (6 + 3 * (PHRASE_CAP - 1)))
+#define MAX_BODY (MAX_BODY_SETTINGS + PHRASES_MAX * (6 + 3 * 4 * PHRASE_MAX_CHARS))
 
 static httpd_handle_t s_httpd;
 
@@ -329,8 +331,9 @@ static const char PAGE_FORM[] =
      * so the form works without the script, which shows only those in use and
      * one empty one. The device tidies each as it does a transcript (no line
      * breaks, spaces collapsed, ends trimmed) and closes the gaps. 200
-     * characters a field: what the device holds of the two-byte letters
-     * (PHRASE_CAP in components/core/include/core/phrases.h). */
+     * characters a field: PHRASE_MAX_CHARS in
+     * components/core/include/core/phrases.h, which tools/portal_page.py checks
+     * these against. */
     "<h2><i class=d aria-hidden=true style='background:#C58AF9'><svg viewBox='0 0 24 24'>"
     "<path d='M5 4.5h14a2 2 0 0 1 2 2V15a2 2 0 0 1-2 2h-8l-4 3.5V17H5a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2z'/>"
     "<circle class=k cx=8 cy=10.8 r=1.3 /><circle class=k cx=12 cy=10.8 r=1.3 />"
@@ -457,13 +460,17 @@ static const char PAGE_FORM[] =
      * send chord to Enter. */
     "function fill(c){sc=c;if(c.fw)$('fw').textContent='Firmware '+c.fw;"
     "'ssid url model lang layout sendkey orient'.split(' ').forEach(function(k){if(c[k])$(k).value=c[k]});"
-    "PH.forEach(function(p,i){p.value=c.phrases&&c.phrases[i]||''});phs();"
+    "if(Array.isArray(c.phrases))PH.forEach(function(p,i){p.disabled=false;p.value=c.phrases[i]||''});"
+    "phs();"
     "if(c.has_key){$('ck').hidden=false;$('kh').textContent='Leave it blank to keep the stored key.'}"
     "uh=tls();ins.checked=!!c.insecure;ph();sv();bt(c.bt)}"
     /* Phrases: the fields in use and the first empty one, up to ten. The one
      * being typed in stays, so a field emptied while typing does not vanish
-     * under the cursor; the device closes the gaps. */
-    "var PH=[];for(var i=0;i<10;i++)PH.push($('ph'+i));"
+     * under the cursor; the device closes the gaps. They stay disabled, and so
+     * out of a save, until the device's list has arrived (fill): a save after a
+     * failed or garbled load would otherwise store ten empty fields over the
+     * phrases. A form with no phrase fields keeps the stored ones. */
+    "var PH=[];for(var i=0;i<10;i++){PH.push($('ph'+i));PH[i].disabled=true}"
     "function phs(){var e=0;PH.forEach(function(p){p.parentNode.hidden=!/\\S/.test(p.value)&&e++>0&&"
     "D.activeElement!=p})}"
     "PH.forEach(function(p){p.oninput=p.onblur=phs});phs();"
@@ -826,7 +833,7 @@ static void *scratch(size_t size)
 #define PHRASE_ESC_SLICE 64
 static void send_phrases(httpd_req_t *req, phrases_t *ph)
 {
-    (void)config_load_phrases(ph); /* failure leaves none: "nothing stored" */
+    (void)config_load_phrases(ph, NULL); /* failure leaves none: "nothing stored" */
     httpd_resp_sendstr_chunk(req, ",\"phrases\":[");
     for (int i = 0; i < ph->count; i++) {
         const char *t = ph->text[i];
@@ -1241,7 +1248,7 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc);
 
 static esp_err_t post_save(httpd_req_t *req)
 {
-    /* Not on the stack: 14 KB of body (2.3 KB was already too much, with the
+    /* Not on the stack: 26 KB of body (2.3 KB was already too much, with the
      * config below: it overflowed the httpd task stack and reset the board on
      * Save). Nor resident, as 2.3 KB once was: saves are rare, so the room
      * is PSRAM's only while one is read. */
@@ -1391,7 +1398,10 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     memset(&s_stored, 0, sizeof(s_stored));
 
     /* The phrases first: they are read when one is typed, so storing them
-     * changes nothing else, and a refusal here leaves the rest as it was. */
+     * changes nothing else, and a refusal here leaves the rest as it was.
+     * They go as one NVS value: the old list or the new one, whole. (If the
+     * settings below then fail, the page says so, and a second save stores
+     * the same phrases again.) */
     if (nph == PHRASES_OK) {
         if (config_save_phrases(&sc->phrases) != ESP_OK) {
             memset(&cfg, 0, sizeof(cfg));

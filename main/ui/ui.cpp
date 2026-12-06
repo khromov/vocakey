@@ -147,6 +147,7 @@ static void info_changed() {
 // reads the phrase itself from the store (app_sm_phrase). No initialisers: zeroed, so in .bss, which is PSRAM
 struct PhraseList {
   int n;
+  uint32_t gen;  // the list's generation in the store (config_each_phrase): a tap names its phrase by place and this
   char s[PHRASES_MAX][48];
 };
 static PhraseList phrase_list;  // written by the worker, under phrase_mux
@@ -215,13 +216,13 @@ static const LayoutChoice LAYOUTS[] = {
 #define MIC_LEVEL() dbg_level()
 #define BATTERY() dbg_battery()
 #define SM_POST(e) dbg_post(e)
-#define PHRASE_POST(k) dbg_phrase(k)
+#define PHRASE_POST(k) dbg_phrase(k, P.gen)
 #define TONE(t) dbg_tone(t)
 #else
 #define MIC_LEVEL() model_level
 #define BATTERY() halo_battery()
 #define SM_POST(e) app_sm_post(e)
-#define PHRASE_POST(k) app_sm_phrase(k)
+#define PHRASE_POST(k) app_sm_phrase(k, P.gen)
 #define TONE(t) beeper_play(t)
 #endif
 
@@ -232,6 +233,13 @@ static HaloView shifted(const HaloView &v) {
   HaloView s = v;
   s.x += pw_shift_x, s.y += pw_shift_y;
   return s;
+}
+
+// halo_nav_back(), noted for bt_show_tick (below): the back starts only in the next frame's update
+static bool nav_backing;
+static void nav_back() {
+  nav_backing = true;
+  halo_nav_back();
 }
 
 // A screen's single drawing items are declared as Item, not HaloItem. HaloItem's members have default initialisers
@@ -266,12 +274,15 @@ static int fr_mode = FR_NAV;  // what draw() draws: set at the end of update, so
 // A press could not start a dictation for want of a computer (ui_show_bluetooth): the Bluetooth screen, over whatever
 // is open — unless it is what is open, which it is if it was laid out in the frame before this one. Halo opens a
 // screen only when no transition is under way, so the request is kept, for a second at most, until the screen has in
-// fact been entered. Every frame the screens are up, before they are updated
+// fact been entered. Every frame the screens are up, before they are updated.
+// A screen that asked to go back in the frame before (nav_back: a phrase was tapped, and that is what found no
+// computer) is still up now: Halo starts the back in this frame's update, after this, and a screen opened now would be
+// the one it closes. So not this frame; from the next the back is under way, and Halo opens nothing until it is over
 static void bt_show_tick() {
-  const bool open = bt_laid;
-  bt_laid = false;
+  const bool open = bt_laid, backing = nav_backing;
+  bt_laid = nav_backing = false;
   const uint32_t until = bt_show_until;
-  if (!until) return;
+  if (!until || backing) return;
   if (open || (int32_t)(halo_ms() - until) > 0) {
     bt_show_until = 0;
     return;
@@ -376,7 +387,7 @@ static void phrases_refresh() {
         phrase_preview(text, l.s[k], sizeof(l.s[k]));
         l.n = k + 1;
       },
-      &n);
+      &n, &n.gen);
   if (err != ESP_OK) {
     ESP_LOGW(TAG, "could not read the phrases");
     return;

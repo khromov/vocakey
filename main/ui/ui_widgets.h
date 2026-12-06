@@ -229,6 +229,7 @@ struct CardRow {
   const char *title = "", *sub = nullptr;
   const HaloFont *ifont = nullptr;  // an icon in a disc at the left (nullptr — none)
   const char *icon = "";
+  float imid = 0;                   // its middle in ifont (halo_text_mid; 0 — an icon of ic24's)
   uint32_t color = 0;               // the disc
   bool mark = false;                // a check at the right
   int sw = -1;                      // a switch at the right: 0 — off, 1 — on (−1 — none)
@@ -310,8 +311,8 @@ static void cards_layout(CardList &c, const HaloView &v) {
     dc.kind = HI_CIRCLE, dc.x = x0 + 56 * s, dc.y = y0 + hh / 2, dc.r = 32, dc.scale = s, dc.color = d.color;
     dc.alpha = d.ifont ? ac : 0, dc.on_black = true;
     halo_view_commit(dc, v);
-    text_mid(c.icon[k], d.ifont ? *d.ifont : ic24, d.icon, MID_IC24, x0 + 56 * s, y0 + hh / 2, s, C_ON_DISC,
-             d.ifont ? ac : 0, &dc);
+    text_mid(c.icon[k], d.ifont ? *d.ifont : ic24, d.icon, d.imid ? d.imid : MID_IC24, x0 + 56 * s, y0 + hh / 2, s,
+             C_ON_DISC, d.ifont ? ac : 0, &dc);
     halo_view_commit(c.icon[k], v);
     text_fit(c.fit_title[k], sizeof(c.fit_title[k]), t24, d.title, tw);
     text_fit(c.fit_sub[k], sizeof(c.fit_sub[k]), t20, has_sub ? d.sub : "", tw);
@@ -329,6 +330,16 @@ static void cards_layout(CardList &c, const HaloView &v) {
     switch_layout(c.sw[k], v, x0 + w - 58 * s, y0 + hh / 2, s, d.sw > 0, d.sw >= 0 ? ac : 0, c.dt);
   }
   c.dt = 0;  // the switches move once a frame, however many times the screen is laid out
+}
+// Rows from `from` on are gone while the list is on screen (it got shorter): their items are taken off, which redraws
+// where they were. Rows that were never shown cost nothing
+static void cards_hide_from(CardList &c, int from) {
+  for (int k = from < 0 ? 0 : from; k < CL_ROWS; k++)
+    for (HaloItem *it : {&c.bg[k], &c.disc[k], &c.icon[k], &c.title[k], &c.sub[k], &c.mark[k], &c.sw[k].track,
+                         &c.sw[k].knob}) {
+      it->alpha = 0;
+      halo_item_commit(*it);
+    }
 }
 static void cards_draw(const CardList &c) {
   halo_item_draw(c.i_head);

@@ -41,8 +41,8 @@
 //                      (0 upright, 1 upside down, 2 automatic), bright (0..8), alwayson (0|1), dim (seconds, 0 never),
 //                      volume (0..100), bluetooth (0|1)
 //   ui hotspot SSID PASS   demo mode only — the setup screen's network and its QR code (show it with ui setup 3)
-//   ui phrases N       demo mode only — the Phrases list: the first N of its made-up phrases (0 — none, the empty
-//                      list; −1 — all of them, as demo mode starts). The stored ones never show in demo mode
+//   ui phrases N|all   demo mode only — the Phrases list: the first N of its made-up phrases (0 — none, the empty
+//                      list; all, as demo mode starts and after ui off). The stored ones never show in demo mode
 //
 // Frames to the computer, exact and lossless (tools/video/capture.py). With Halo's clock paused, `step 1` computes one
 // frame; while grabbing is on, the frame task then renders that frame whole (the same bands and draw() as Halo's
@@ -188,8 +188,8 @@ static void dbg_post(app_event_t e) {
 static void dbg_tone(beep_t t) {
   if (!demo) beeper_play(t);
 }
-static void dbg_phrase(int k) {
-  if (!demo) app_sm_phrase(k);
+static void dbg_phrase(int k, uint32_t gen) {
+  if (!demo) app_sm_phrase(k, gen);
 }
 
 // Demo mode's phrases: made up, so that a recording never shows the stored ones
@@ -522,6 +522,7 @@ static void dbg_command(const char *a) {
       *p = -1;
     for (volatile bool *p : {&dbg.has_error, &dbg.has_status, &dbg.has_ssid, &dbg.has_ip, &dbg.has_pin}) *p = false;
     dbg.batt = -2;
+    dbg.phrases = -1;
     dbg.voice = 0;
     dbg.clip_from = 0;
   } else if (!strcmp(key, "demo")) {
@@ -601,6 +602,7 @@ static void dbg_latch() {
     prefs = dbg.prefs;
     info_seen = info_gen - 1;
     phrase_seen = phrase_gen - 1;
+    dbg.phrases = -1;  // the next demo starts with all of its phrases again
   }
   demo = want;
   if (!want && dbg.save_pending) prefs_changed();

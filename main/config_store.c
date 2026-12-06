@@ -6,6 +6,7 @@
 #include <time.h>
 
 #include "esp_check.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -33,8 +34,9 @@ static const char *TAG = "config";
 #define K_UI_DIM "ui_dim_s"
 #define K_UI_BT "ui_bt"
 #define K_UI_BEEP "ui_beep_vol"
-/* The phrases: "phrase0" .. "phrase9", in their order. */
-#define K_PHRASE "phrase%d"
+/* The phrases: one blob, the list joined by '\n', which no phrase holds
+ * (core/phrases.c tidies line breaks into spaces). */
+#define K_PHRASES "phrases"
 
 /* Optional developer convenience: if main/secrets.h exists it seeds NVS on
  * first boot, so a bench build skips the portal. It is gitignored and must
@@ -75,6 +77,10 @@ static void unlock(void) { xSemaphoreGive(s_lock); }
 /* Wipes of the store since power-on (config_erase_count()). Written under the
  * lock. */
 static volatile uint32_t s_erase_count;
+
+/* The phrases' generation (config_each_phrase()): up with every save of them
+ * and every erase. Under the lock. */
+static uint32_t s_phrases_gen;
 
 orient_t config_orient_from_int(int value)
 {
@@ -336,55 +342,69 @@ esp_err_t config_save_ui_prefs(const ui_prefs_t *prefs, uint32_t erase_count)
 
 /* -------------------------------------------------------------- phrases */
 
-static void phrase_key(char key[NVS_KEY_NAME_MAX_SIZE], int i)
+/* Calls fn for each phrase of the stored blob; under the lock. The blob is
+ * read into the PSRAM heap for as long as that takes (4 KB at most). */
+static esp_err_t each_phrase_locked(config_phrase_fn fn, void *arg)
 {
-    snprintf(key, NVS_KEY_NAME_MAX_SIZE, K_PHRASE, i);
-}
-
-esp_err_t config_each_phrase(config_phrase_fn fn, void *arg)
-{
-    /* One phrase at a time, under the lock: in PSRAM (linker.lf). */
-    static char text[PHRASE_CAP];
-    lock();
     nvs_handle_t h;
     esp_err_t err = nvs_open(NS, NVS_READONLY, &h);
-    if (err == ESP_OK) {
-        for (int i = 0, k = 0; i < PHRASES_MAX; i++) {
-            char key[NVS_KEY_NAME_MAX_SIZE];
-            phrase_key(key, i);
-            size_t len = sizeof(text);
-            const esp_err_t e = nvs_get_str(h, key, text, &len);
-            if (e == ESP_OK && text[0] != '\0') {
-                fn(k++, text, arg);
-            } else if (e != ESP_OK && e != ESP_ERR_NVS_NOT_FOUND) {
-                /* One this firmware cannot hold (longer than PHRASE_CAP), or
-                 * unreadable: left out, and the list closes over it. */
-                ESP_LOGW(TAG, "%s not read: %s", key, esp_err_to_name(e));
-            }
-        }
-        nvs_close(h);
-    }
-    unlock();
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         return ESP_OK; /* nothing stored yet: no phrases */
     }
     ESP_RETURN_ON_ERROR(err, TAG, "open phrases");
+    size_t len = 0;
+    err = nvs_get_blob(h, K_PHRASES, NULL, &len);
+    char *buf = NULL;
+    if (err == ESP_OK && len > 0) {
+        buf = heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM);
+        err = buf != NULL ? nvs_get_blob(h, K_PHRASES, buf, &len) : ESP_ERR_NO_MEM;
+    }
+    nvs_close(h);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        return ESP_OK;
+    }
+    if (err == ESP_OK && buf != NULL) {
+        buf[len] = '\0';
+        int k = 0;
+        for (char *at = buf, *end; at != NULL && k < PHRASES_MAX; at = end != NULL ? end + 1 : NULL) {
+            end = strchr(at, '\n');
+            if (end != NULL) {
+                *end = '\0';
+            }
+            /* One a firmware with longer phrases stored, or an empty one:
+             * left out, and the list closes over it, for every reader. */
+            if (at[0] != '\0' && strlen(at) < PHRASE_CAP) {
+                fn(k++, at, arg);
+            }
+        }
+    }
+    free(buf);
+    ESP_RETURN_ON_ERROR(err, TAG, "read phrases");
     return ESP_OK;
+}
+
+esp_err_t config_each_phrase(config_phrase_fn fn, void *arg, uint32_t *gen)
+{
+    lock();
+    if (gen != NULL) {
+        *gen = s_phrases_gen;
+    }
+    const esp_err_t err = each_phrase_locked(fn, arg);
+    unlock();
+    return err;
 }
 
 static void phrase_into_list(int k, const char *text, void *arg)
 {
     phrases_t *out = arg;
-    if (k < PHRASES_MAX) {
-        strlcpy(out->text[k], text, sizeof(out->text[k]));
-        out->count = k + 1;
-    }
+    strlcpy(out->text[k], text, sizeof(out->text[k]));
+    out->count = k + 1;
 }
 
-esp_err_t config_load_phrases(phrases_t *out)
+esp_err_t config_load_phrases(phrases_t *out, uint32_t *gen)
 {
     memset(out, 0, sizeof(*out));
-    const esp_err_t err = config_each_phrase(phrase_into_list, out);
+    const esp_err_t err = config_each_phrase(phrase_into_list, out, gen);
     if (err != ESP_OK) {
         memset(out, 0, sizeof(*out));
     }
@@ -407,14 +427,16 @@ static void phrase_pick(int k, const char *text, void *arg)
     }
 }
 
-esp_err_t config_load_phrase(int k, char *out, size_t cap)
+esp_err_t config_load_phrase(int k, uint32_t gen, char *out, size_t cap)
 {
     if (cap == 0) {
         return ESP_ERR_INVALID_ARG;
     }
     out[0] = '\0';
     struct phrase_pick p = {.want = k, .out = out, .cap = cap, .found = false};
-    const esp_err_t err = config_each_phrase(phrase_pick, &p);
+    lock();
+    const esp_err_t err = gen != s_phrases_gen ? ESP_ERR_INVALID_STATE : each_phrase_locked(phrase_pick, &p);
+    unlock();
     if (err != ESP_OK) {
         out[0] = '\0';
         return err;
@@ -425,26 +447,48 @@ esp_err_t config_load_phrase(int k, char *out, size_t cap)
 esp_err_t config_save_phrases(const phrases_t *phrases)
 {
     const int n = phrases->count < 0 ? 0 : phrases->count > PHRASES_MAX ? PHRASES_MAX : phrases->count;
+    /* Joined by '\n' (one a phrase does not hold: should one slip in, it is a
+     * space here), in the PSRAM heap while it is written. */
+    size_t total = 0;
+    for (int i = 0; i < n; i++) {
+        total += strnlen(phrases->text[i], PHRASE_CAP - 1) + 1;
+    }
+    char *blob = NULL;
+    if (total > 0) {
+        blob = heap_caps_malloc(total, MALLOC_CAP_SPIRAM);
+        if (blob == NULL) {
+            return ESP_ERR_NO_MEM;
+        }
+        size_t w = 0;
+        for (int i = 0; i < n; i++) {
+            const size_t len = strnlen(phrases->text[i], PHRASE_CAP - 1);
+            for (size_t c = 0; c < len; c++) {
+                blob[w++] = phrases->text[i][c] == '\n' ? ' ' : phrases->text[i][c];
+            }
+            blob[w++] = '\n';
+        }
+        total--; /* no separator after the last */
+    }
     lock();
     nvs_handle_t h;
     esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
     if (err == ESP_OK) {
-        for (int i = 0; err == ESP_OK && i < PHRASES_MAX; i++) {
-            char key[NVS_KEY_NAME_MAX_SIZE];
-            phrase_key(key, i);
-            if (i < n) {
-                err = nvs_set_str(h, key, phrases->text[i]);
-            } else {
-                err = nvs_erase_key(h, key);
-                if (err == ESP_ERR_NVS_NOT_FOUND) {
-                    err = ESP_OK;
-                }
+        if (blob != NULL) {
+            err = nvs_set_blob(h, K_PHRASES, blob, total);
+        } else {
+            err = nvs_erase_key(h, K_PHRASES);
+            if (err == ESP_ERR_NVS_NOT_FOUND) {
+                err = ESP_OK;
             }
         }
         if (err == ESP_OK) err = nvs_commit(h);
         nvs_close(h);
     }
+    /* Even after an error: whether it landed is not known, so no list read
+     * before this one names a phrase any more. */
+    s_phrases_gen++;
     unlock();
+    free(blob);
     ESP_RETURN_ON_ERROR(err, TAG, "save phrases");
     ESP_LOGI(TAG, "%d phrase(s) saved", n);
     return ESP_OK;
@@ -499,6 +543,7 @@ esp_err_t config_erase(void)
     /* Counted even if it failed part-way: what is stored is no longer what
      * anyone holds a copy of. */
     s_erase_count = s_erase_count + 1;
+    s_phrases_gen++;
     unlock();
     ESP_RETURN_ON_ERROR(err, TAG, "erase");
     ESP_LOGW(TAG, "credentials erased");

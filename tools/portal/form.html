@@ -248,8 +248,8 @@ background:#373C39;vertical-align:middle;text-align:center;line-height:0}
 //C the Send key above. All ten fields are in the markup, so the form works without the script,
 //C which shows only those in use and one empty one. The device tidies each as it does a
 //C transcript (no line breaks, spaces collapsed, ends trimmed) and closes the gaps. 200
-//C characters a field: what the device holds of the two-byte letters (PHRASE_CAP in
-//C components/core/include/core/phrases.h).
+//C characters a field: PHRASE_MAX_CHARS in components/core/include/core/phrases.h, which
+//C tools/portal_page.py checks these against.
 <h2><i class=d aria-hidden=true style='background:#C58AF9'><svg viewBox='0 0 24 24'>
 <path d='M5 4.5h14a2 2 0 0 1 2 2V15a2 2 0 0 1-2 2h-8l-4 3.5V17H5a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2z'/>
 <circle class=k cx=8 cy=10.8 r=1.3 /><circle class=k cx=12 cy=10.8 r=1.3 />
@@ -370,12 +370,16 @@ rs($('ru'),$('url'));rs($('rm'),$('model'));
 //C silently resets them: the layout to US, the send chord to Enter.
 function fill(c){sc=c;if(c.fw)$('fw').textContent='Firmware '+c.fw;
 'ssid url model lang layout sendkey orient'.split(' ').forEach(function(k){if(c[k])$(k).value=c[k]});
-PH.forEach(function(p,i){p.value=c.phrases&&c.phrases[i]||''});phs();
+if(Array.isArray(c.phrases))PH.forEach(function(p,i){p.disabled=false;p.value=c.phrases[i]||''});
+phs();
 if(c.has_key){$('ck').hidden=false;$('kh').textContent='Leave it blank to keep the stored key.'}
 uh=tls();ins.checked=!!c.insecure;ph();sv();bt(c.bt)}
 //C Phrases: the fields in use and the first empty one, up to ten. The one being typed in stays,
 //C so a field emptied while typing does not vanish under the cursor; the device closes the gaps.
-var PH=[];for(var i=0;i<10;i++)PH.push($('ph'+i));
+//C They stay disabled, and so out of a save, until the device's list has arrived (fill): a save
+//C after a failed or garbled load would otherwise store ten empty fields over the phrases. A
+//C form with no phrase fields keeps the stored ones.
+var PH=[];for(var i=0;i<10;i++){PH.push($('ph'+i));PH[i].disabled=true}
 function phs(){var e=0;PH.forEach(function(p){p.parentNode.hidden=!/\S/.test(p.value)&&e++>0&&
 D.activeElement!=p})}
 PH.forEach(function(p){p.oninput=p.onblur=phs});phs();

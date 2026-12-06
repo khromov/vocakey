@@ -60,10 +60,13 @@ static hid_link_t s_undo_link = HID_LINK_NONE;
 static int s_undo_queued;
 static bool s_undoing; /* ST_SENDING is running an Undo, not a Send or a phrase */
 
-/* The phrase the next EV_PHRASE types: which one the screen asked for
- * (app_sm_phrase(), from any task), and its text, read from the store by this
- * task as it takes the event (in PSRAM: linker.lf). */
-static volatile int s_phrase_index = -1;
+/* The phrase the next EV_PHRASE types: which one the screen asked for, and
+ * from which list (app_sm_phrase(), from any task, under s_phrase_mux; -1 once
+ * taken), and its text, read from the store by this task as it takes the
+ * event (in PSRAM: linker.lf). */
+static portMUX_TYPE s_phrase_mux = portMUX_INITIALIZER_UNLOCKED;
+static int s_phrase_index = -1;
+static uint32_t s_phrase_gen;
 static char s_phrase[PHRASE_CAP];
 
 static void forget_all(void)
@@ -146,10 +149,28 @@ static void forget_if_link_changed(void)
     }
 }
 
-void app_sm_phrase(int index)
+void app_sm_phrase(int index, uint32_t gen)
 {
+    if (index < 0) {
+        return;
+    }
+    taskENTER_CRITICAL(&s_phrase_mux);
     s_phrase_index = index;
+    s_phrase_gen   = gen;
+    taskEXIT_CRITICAL(&s_phrase_mux);
     app_sm_post(EV_PHRASE);
+}
+
+/* Takes the phrase asked for: -1 if it was taken already (an EV_PHRASE for a
+ * request a later one replaced). */
+static int take_phrase(uint32_t *gen)
+{
+    taskENTER_CRITICAL(&s_phrase_mux);
+    const int k = s_phrase_index;
+    *gen = s_phrase_gen;
+    s_phrase_index = -1;
+    taskEXIT_CRITICAL(&s_phrase_mux);
+    return k;
 }
 
 app_state_t app_sm_state(void) { return s_state; }
@@ -499,19 +520,31 @@ static void sm_task(void *arg)
 
         forget_if_link_changed(); /* before the guards: has_pending is about the link of now */
 
-        /* A phrase is read from the store before the machine is asked: the
-         * screen named it by its place in the list, and one deleted from the
-         * settings page since (the list has moved up) is not typed. Then only
-         * a word on the screen changes. */
+        /* A phrase is read from the store before the machine is asked. The
+         * screen named it by its place in the list it showed; if the list has
+         * been saved again since, that place may hold another phrase, which
+         * would be typed and sent: so nothing goes, and only a word on the
+         * screen changes. Nor does a phrase that the layout cannot type
+         * whole: with the Send key after it, what was left out would be
+         * missing from what is sent, or nothing but the Send key would be. A
+         * request taken already, or one the machine is too busy for, is
+         * dropped (the screen offers phrases only when quiet). */
         if (ev == EV_PHRASE) {
-            const int k = __atomic_exchange_n(&s_phrase_index, -1, __ATOMIC_RELAXED);
-            if (k < 0 || config_load_phrase(k, s_phrase, sizeof(s_phrase)) != ESP_OK) {
+            uint32_t gen;
+            const int k = take_phrase(&gen);
+            if (k < 0 || !sm_is_quiet(s_state)) {
+                continue;
+            }
+            const esp_err_t got = config_load_phrase(k, gen, s_phrase, sizeof(s_phrase));
+            const char *why = got == ESP_ERR_INVALID_STATE ? "Phrases changed, pick again"
+                            : got != ESP_OK                 ? "Phrase not found"
+                            : !hid_kbd_can_type(s_phrase)   ? "This layout can't type that phrase"
+                                                            : NULL;
+            if (why != NULL) {
+                ESP_LOGW(TAG, "phrase %d not typed: %s", k + 1, why);
                 s_phrase[0] = '\0';
-                ESP_LOGW(TAG, "phrase %d is not stored (any more)", k + 1);
-                if (sm_is_quiet(s_state)) {
-                    beeper_play(BEEP_ERROR);
-                    show_error("Phrase not found");
-                }
+                beeper_play(BEEP_ERROR);
+                show_error(why);
                 continue;
             }
         }

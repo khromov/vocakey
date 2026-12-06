@@ -6,6 +6,7 @@
 #include "ble_kbd.h"
 #include "core/keymap.h"
 #include "core/pace.h"
+#include "core/phrases.h"
 #include "core/typeplan.h"
 #include "core/textnorm.h"
 #include "esp_check.h"
@@ -680,6 +681,11 @@ esp_err_t hid_kbd_phrase(const char *utf8, uint8_t mod, uint8_t key)
     s_abort    = false;
     xTaskNotifyGive(s_task);
     return ESP_OK;
+}
+
+bool hid_kbd_can_type(const char *utf8)
+{
+    return phrase_typeable(s_layout, utf8);
 }
 
 int hid_kbd_last_typed(hid_link_t *link)
