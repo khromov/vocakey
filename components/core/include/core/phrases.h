@@ -20,8 +20,8 @@
  * spare: 24 KB, shared with Wi-Fi, the radio's calibration and the Bluetooth
  * pairings, where a save holds the old list and the new one for a moment,
  * and some is kept for settings to come. The settings page's fields have it
- * as their maxlength (tools/portal_page.py checks that), and the page's bar
- * shows how much of it is used. */
+ * as their maxlength (frontend/ reads it from here when the page is built),
+ * and the page's bar shows how much of it is used. */
 #define PHRASES_BYTES_MAX 4000
 
 /* A list, as it is stored. */

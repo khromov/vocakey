@@ -26,8 +26,12 @@ cd test/host && make test                   # every host suite + interop.py (C c
 cd test/host && make test_sm && ./test_sm   # one suite
 cd test/host && make test-linux             # same suites on glibc in the IDF container; run before pushing host-code changes
 
-python3 tools/portal_page.py                # after editing tools/portal/form.html (--check only compares; CI runs it)
+cd frontend && bun install                  # once: the settings page's toolchain (Bun, Vite, Svelte 5)
+cd frontend && bun run build                # after editing frontend/: rebuild main/settings_page.html (commit it)
+cd frontend && bun run check                # only compare the committed page with a fresh build (CI runs it)
+cd frontend && bun run test && bun run e2e  # unit tests; the page in headless Chrome against the mock device
 python3 tools/preview_portal.py             # settings page from a mock device: hotspot :4174, LAN :4175
+cd frontend && bun run dev                  # the page with hot reload on :5174, against the mock (dev:lan: PIN step)
 tools/ui_assets.sh                          # regenerate main/ui/src/halo_assets.* from main/ui/assets/halo.conf
 tools/release.sh                            # reproduce CI's merged image into web/firmware/
 tools/idf.sh size --format json2 --output-file build/size.json \
@@ -43,9 +47,9 @@ cd test/host && make equiv-mutants          # broken copies of the streamed leve
 `make test-linux` exists because glibc under `-std=c11` hides POSIX extras that Apple's libm exposes (`M_PI` once
 passed on macOS and failed CI).
 
-CI (`deploy-pages.yml`) runs the host tests, the portal-literal check and a smoke test of the measurement harness
-(`perf_run.py` compiles; its `--help` and every subcommand's parse). Then two firmware builds run in parallel, and
-both refuse to build if `main/secrets.h` exists:
+CI (`deploy-pages.yml`) runs the host tests and a smoke test of the measurement harness (`perf_run.py` compiles; its
+`--help` and every subcommand's parse), and the settings page's checks (`bun run check`, `typecheck`, `test`, `e2e`).
+Then two firmware builds run in parallel, and both refuse to build if `main/secrets.h` exists:
 
 - The bring-up build is the only one that compiles the harness's firmware side and the debug code. Nothing of it
   is published.
@@ -142,16 +146,28 @@ root. A patch that stops applying fails the build and names itself.
   - the generator run
   - the file in `components/core/CMakeLists.txt`
   - an entry in `keymap_layouts[]` (`components/core/keymap.c`)
-  - an `<option>` in `tools/portal/form.html` (then run `portal_page.py`)
+  - an entry in `frontend/src/lib/layouts.ts` (then `bun run build` in frontend/, which refuses while the two lists
+    differ)
   - an entry in `LAYOUTS` in `main/ui/ui.cpp`
 
 ### Settings page
 
-`tools/portal/form.html` is the source. `main/provisioning.c` carries it as a generated C string literal: edit the
-HTML, never the literal, then run `tools/portal_page.py`. The same page is served on the setup SoftAP (captive
-portal, `core/dnsreply.c`) and on the LAN behind a PIN. Form parsing (`core/formdec.c`, `core/phrases.c`), DNS,
-and SSID escaping for the `/scan` JSON (`core/jsonesc.c`) all handle untrusted input; the host tests cover them, and
-fuzz the DNS replies.
+- `frontend/` is the source: a Svelte 5 app (TypeScript), built with Vite under Bun. `bun run build` compiles it to
+  one script and one stylesheet and puts both inline into `main/settings_page.html`, which `main/CMakeLists.txt`
+  embeds (`EMBED_FILES`) and `provisioning.c` sends after the `<html class=ap|lan>` line that tells the script its
+  mode. Edit `frontend/`, never the built file, and commit the built file with the change: the firmware build (the
+  IDF container) has no Bun.
+- The build reads the service defaults, the field limits and the phrases' limits from `main/config_store.h` and
+  `core/phrases.h`, and checks its layout list against `keymap_layouts[]`.
+- The page talks to the device as a form would (`application/x-www-form-urlencoded`, built from the form's own
+  fields, in their order) and shows the device's answer page after a save. The end-to-end tests
+  (`frontend/e2e/`, headless Chrome against `tools/preview_portal.py`) check the exact bodies; `E2E_ROOT` runs them
+  against another checkout, to compare two versions of the page. `frontend/tools/cdp.ts` drives the page one command
+  at a time, on the mock or a real device, with the device's secrets masked in everything it prints.
+- The same page is served on the setup SoftAP (captive portal, `core/dnsreply.c`) and on the LAN behind a PIN. Form
+  parsing (`core/formdec.c`, `core/phrases.c`), DNS, and SSID escaping for the `/scan` JSON (`core/jsonesc.c`) all
+  handle untrusted input; the host tests cover them, and fuzz the DNS replies. The page shows every value as text
+  (Svelte's `{...}`); never `{@html}`.
 
 ### Configuration
 

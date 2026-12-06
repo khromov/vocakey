@@ -1,0 +1,24 @@
+{
+  "name": "vocakey-settings",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "scripts": {
+    "dev": "bun --bun vite",
+    "dev:lan": "PORTAL_MODE=lan bun --bun vite",
+    "build": "bun scripts/build.ts",
+    "check": "bun scripts/build.ts --check",
+    "typecheck": "bun --bun svelte-check --tsconfig ./tsconfig.json",
+    "test": "bun test tests",
+    "e2e": "bun test e2e --timeout 30000"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@types/bun": "^1.4.5",
+    "puppeteer-core": "^26.0.0",
+    "svelte": "^5.60.2",
+    "svelte-check": "^4.7.9",
+    "typescript": "^6",
+    "vite": "^8.4.1"
+  }
+}

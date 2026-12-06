@@ -28,7 +28,8 @@ idf_component_register(
         "ble_kbd.c"
         "orient.c"
     INCLUDE_DIRS "."
-    EMBED_FILES ${harness_files}
+    # The settings page (provisioning.c), built from frontend/ by `bun run build` there.
+    EMBED_FILES "settings_page.html" ${harness_files}
     LDFRAGMENTS "linker.lf"
     REQUIRES
         core
