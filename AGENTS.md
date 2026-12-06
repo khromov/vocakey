@@ -28,11 +28,11 @@ cd test/host && make test                   # every host suite + interop.py (C c
 cd test/host && make test_sm && ./test_sm   # one suite
 cd test/host && make test-linux             # same suites on glibc in the IDF container; run before pushing host-code changes
 
-cd frontend && bun install                  # once: the settings page's toolchain (Bun, Vite, Svelte 5)
+cd frontend && bun install                  # once: the settings page's toolchain (Bun, Svelte 5)
 cd frontend && bun run build                # main/settings_page.html, not in git (tools/idf.sh build runs this first)
 cd frontend && bun run test && bun run e2e  # unit tests; the page in headless Chrome against the mock device
 python3 tools/preview_portal.py             # settings page from a mock device: hotspot :4174, LAN :4175
-cd frontend && bun run dev                  # the page with hot reload on :5174, against the mock (dev:lan: PIN step)
+cd frontend && bun run dev                  # the page, rebuilt and reloaded on save: :5174 hotspot, :5175 PIN step
 tools/ui_assets.sh                          # regenerate main/ui/src/halo_assets.* from main/ui/assets/halo.conf
 tools/release.sh                            # reproduce CI's merged image into web/firmware/
 tools/idf.sh size --format json2 --output-file build/size.json \
@@ -154,8 +154,9 @@ root. A patch that stops applying fails the build and names itself.
 
 ### Settings page
 
-- `frontend/` is the source: a Svelte 5 app (TypeScript), built with Vite under Bun. `bun run build` compiles it to
-  one script and one stylesheet and puts both inline into `main/settings_page.html`, which `main/CMakeLists.txt`
+- `frontend/` is the source: a Svelte 5 app (TypeScript), bundled by Bun itself (`Bun.build` with
+  `bun-plugin-svelte`; no Vite). `bun run build` compiles it to one script and one stylesheet and puts both inline
+  into `main/settings_page.html`, which `main/CMakeLists.txt`
   embeds (`EMBED_FILES`) and `provisioning.c` sends after the `<html class=ap|lan>` line that tells the script its
   mode. The built file is not in git: the IDF container has no Bun, so `tools/idf.sh` builds it on the host before
   every firmware build, and CI in its frontend job; `main/CMakeLists.txt` stops if it is missing.

@@ -309,7 +309,7 @@ describe('hotspot', () => {
       if (r.resourceType() != 'document') return r.continue();
       const html = await (await fetch(r.url())).text();
       // As a browser older than the build's target sees the app's script: a syntax error.
-      r.respond({ status: 200, contentType: 'text/html', body: html.replace('<script>(function(){', '<script>(function(){ ?.; ') });
+      r.respond({ status: 200, contentType: 'text/html', body: html.replace(/<script>(?!onload)/, '<script> ?.; ') });
     });
     await open(AP);
     expect(await text('body')).toBe('This browser is too old for this page. Open it in a current browser.');

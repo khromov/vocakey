@@ -1,7 +1,7 @@
 # The settings page
 
 The page the device serves on its setup hotspot and, behind a PIN, on the home network: a Svelte 5 app
-(TypeScript), built with Vite and run by [Bun](https://bun.sh).
+(TypeScript), bundled and run by [Bun](https://bun.sh): `Bun.build` with `bun-plugin-svelte`, no Vite.
 
 ```sh
 bun install          # once
@@ -9,16 +9,26 @@ bun run build        # build, and write ../main/settings_page.html, which the fi
 bun run typecheck    # svelte-check
 bun run test         # unit tests (tests/)
 bun run e2e          # build, then the page in headless Chrome against the mock device (e2e/)
-bun run dev          # hot reload on :5174; run `python3 tools/preview_portal.py` first (dev:lan: the PIN step)
+bun run dev          # the page on :5174 (hotspot) and :5175 (PIN step), rebuilt and reloaded on save
 ```
 
 ## How it reaches the device
 
-`bun run build` (`scripts/build.ts`) has Vite compile `src/main.ts` into one classic script (`dist/app.js`) and one
-stylesheet (`dist/app.css`), and puts both inline into `index.html`'s shell. That becomes `main/settings_page.html`,
-which `main/CMakeLists.txt` embeds as it is (`EMBED_FILES`). `main/provisioning.c` sends
-`<!doctype html><html lang=en class=ap>` (or `class=lan`) first, then the file: the class tells the script which
-page to be. The shell's own first line stands in for that one while developing, so the build leaves it out.
+`bun run build` (`scripts/build.ts`, `scripts/page.ts`) has `Bun.build` bundle `src/main.ts` (the components
+through `bun-plugin-svelte`) into one classic script and one stylesheet, in memory, and puts both inline into
+`src/shell.html`. That becomes `main/settings_page.html`, which `main/CMakeLists.txt` embeds as it is
+(`EMBED_FILES`). `main/provisioning.c` sends `<!doctype html><html lang=en class=ap>` (or `class=lan`) first, then
+the file: the class tells the script which page to be.
+
+Bun's bundler needs one helper to make a production Svelte bundle: Svelte's runtime guards its development code with
+`if (DEV)`, `DEV` imported from `esm-env`, and Bun neither picks esm-env's production side by itself nor carries a
+constant from one module into another. So a small plugin in `scripts/page.ts` turns those imports in Svelte's own
+files into constants, found with acorn (Svelte's own parser), and Bun then drops the branches. An esm-env use it does
+not know stops the build.
+
+`bun run dev` (`scripts/dev.ts`) starts the mock device and serves the page as the device does, built the same way,
+on :5174 (hotspot) and :5175 (home network), passing the page's requests to the mock. A change under `src/` rebuilds
+it (about 0.1 s) and the browser reloads.
 
 The built file is not in git. The firmware is built in the ESP-IDF container, which has no Bun, so the page is
 built before it: by `tools/idf.sh` on the host before every firmware build (`build`, `all`, `app`), and in CI by the
@@ -35,10 +45,10 @@ Change one of those and the next build of the page follows it.
 
 ## What it supports
 
-Svelte 5's runtime needs `String.prototype.replaceAll` (Safari 13.1, Chrome 85), and the bundle is ES2020, so the
-build targets Safari 14, Chrome 87 and Firefox 78. An older browser (the hand-written page before this one worked in
-any captive-portal web view) cannot run the script; a last, plain ES3 script in the shell then says the browser is
-too old, rather than leave the page black. The page uses XMLHttpRequest, not fetch, and the stylesheet avoids flex
+Bun's bundler does not lower syntax for older browsers, so the script is what Svelte's runtime is written in:
+private class fields and methods, logical assignment, `replaceAll`. That needs Safari 15, Chrome 85 or Firefox 90.
+An older browser (the hand-written page before this one worked in any captive-portal web view) cannot run the
+script; a last, plain ES3 script in the shell then says the browser is too old, rather than leave the page black. The page uses XMLHttpRequest, not fetch, and the stylesheet avoids flex
 `gap`.
 
 ## Talking to the device

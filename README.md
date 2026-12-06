@@ -353,8 +353,8 @@ the screen and read it, PIN included.
 
 ### The settings page
 
-The page the device serves is a Svelte 5 app in `frontend/`, built with Vite
-under [Bun](https://bun.sh) into one file, `main/settings_page.html`, with its
+The page the device serves is a Svelte 5 app in `frontend/`, bundled by
+[Bun](https://bun.sh) into one file, `main/settings_page.html`, with its
 script and stylesheet inline. The firmware embeds that file as it is. It is not
 in git: `tools/idf.sh build` builds it before the firmware, and CI in a job whose
 page both firmware builds take. `tools/preview_portal.py` serves it on the
@@ -364,7 +364,7 @@ board:
 ```sh
 cd frontend && bun install        # once
 bun run build                     # main/settings_page.html (tools/idf.sh build runs this first)
-bun run dev                       # hot reload on :5174, against the mock below (dev:lan for the PIN step)
+bun run dev                       # rebuilt and reloaded on save: :5174 hotspot, :5175 PIN step (starts the mock)
 bun run test && bun run e2e       # unit tests; the page in headless Chrome against the mock
 python3 tools/preview_portal.py   # setup hotspot on :4174, home network on :4175 (prints the PIN)
 ```
@@ -440,7 +440,7 @@ tools/             idf.sh (docker build), flash.sh (native esptool; BUILD_DIR
                    bring-up builds), ui_assets.sh, gen_keymap.py (Windows .klc ->
                    keymap table), gen_keymap_mac.py, preview_portal.py (the
                    settings page from a mock device)
-frontend/          the settings page: Svelte 5 + Vite, run by Bun; built into
+frontend/          the settings page: Svelte 5, bundled by Bun; built into
                    main/settings_page.html, which the firmware embeds
 sdkconfig.bringup  the bring-up build's overrides
 web/               the installer page, published to GitHub Pages
