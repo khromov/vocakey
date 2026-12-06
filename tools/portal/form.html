@@ -307,6 +307,7 @@ background:#373C39;vertical-align:middle;text-align:center;line-height:0}
 <button type=button class='rb rx' aria-label='Remove phrase 10'><svg viewBox='0 0 24 24'>
 <path d='M7 7l10 10M17 7L7 17'/></svg></button></div>
 </div>
+<button type=button class='b q' id=pa hidden>Add phrase</button>
 <p class=h>Up to ten, sharing the space above. On the device, tap
  <i class=wb role=img aria-label='the Phrases button'><svg viewBox='0 0 24 24'>
 <path class=fb d='M5 3.5h14a2.5 2.5 0 0 1 2.5 2.5v9a2.5 2.5 0 0 1-2.5 2.5h-8l-5 4v-4H5A2.5 2.5 0 0 1 2.5 15V6A2.5 2.5 0 0 1 5 3.5z'/>
@@ -401,26 +402,28 @@ rs($('ru'),$('url'));rs($('rm'),$('model'));
 //C silently resets them: the layout to US, the send chord to Enter.
 function fill(c){sc=c;if(c.fw)$('fw').textContent='Firmware '+c.fw;
 'ssid url model lang layout sendkey orient'.split(' ').forEach(function(k){if(c[k])$(k).value=c[k]});
-if(Array.isArray(c.phrases))PH.forEach(function(p,i){p.disabled=false;p.value=c.phrases[i]||''});
-phs();
+if(Array.isArray(c.phrases)){PH.forEach(function(p,i){p.disabled=false;p.value=c.phrases[i]||''});
+phn=Math.min(c.phrases.length,PH.length)}phs();
 if(c.has_key){$('ck').hidden=false;$('kh').textContent='Leave it blank to keep the stored key.'}
 uh=tls();ins.checked=!!c.insecure;ph();sv();bt(c.bt)}
-//C Phrases: the fields in use and the first empty one, up to ten. The one being typed in stays,
-//C so a field emptied while typing does not vanish under the cursor; the device closes the gaps.
-//C A field with something in it is marked ch, which shows its x (as the reset buttons show).
+//C Phrases: the first phn fields show, the stored phrases to begin with, and no empty one; Add
+//C phrase opens the next, up to ten. Every field that shows is marked ch, which shows its x (as
+//C the reset buttons show), so one opened by mistake closes again. A field left empty, or only
+//C spaces, is sent empty, and the device drops it on save. Without the script all ten show.
 //C They stay disabled, and so out of a save, until the device's list has arrived (fill): a save
 //C after a failed or garbled load would otherwise store ten empty fields over the phrases. A
 //C form with no phrase fields keeps the stored ones.
-var PH=[];for(var i=0;i<10;i++){PH.push($('ph'+i));PH[i].disabled=true}
-function phs(){var e=0;PH.forEach(function(p){var v=/\S/.test(p.value);p.parentNode.className=v?'f ch':'f';
-p.parentNode.hidden=!v&&e++>0&&D.activeElement!=p});ubar()}
+var PH=[],phn=0;for(var i=0;i<10;i++){PH.push($('ph'+i));PH[i].disabled=true}
+function phs(){PH.forEach(function(p,i){p.parentNode.hidden=i>=phn;p.parentNode.className='f ch'});
+$('pa').hidden=PH[0].disabled||phn>=PH.length;ubar()}
+$('pa').onclick=function(){if(phn<PH.length){phn++;phs();PH[phn-1].focus()}};
 //C The x removes its phrase, and those under it move up one: what Save sends is then what the
 //C device will list, in the same order and with the same numbers. It takes Save, as every edit
-//C here does (reload the page to have it back). The button may hide (the last phrase gone), so
-//C if it had the focus, the focus goes to its field rather than off the page.
+//C here does (reload the page to have it back). A focused x whose field goes (the last one)
+//C hands the focus to Add phrase rather than off the page.
 PH.forEach(function(p,i){var x=p.parentNode.querySelector('.rx');x.onclick=function(){
-for(var j=i;j<PH.length-1;j++)PH[j].value=PH[j+1].value;PH[PH.length-1].value='';
-if(D.activeElement==x)p.focus();phs()}});
+var f=D.activeElement==x;for(var j=i;j<PH.length-1;j++)PH[j].value=PH[j+1].value;
+PH[PH.length-1].value='';phn--;phs();if(f)(i<phn?PH[i]:$('pa')).focus()}});
 //C The space they take, counted as the device counts it: each tidied as it will tidy it (control
 //C characters out, then whitespace runs one space, the ends trimmed), in bytes of UTF-8, and a
 //C byte between each two. A string the encoder refuses (a lone surrogate) counts three a unit.
@@ -435,7 +438,7 @@ $('ub').hidden=$('ubt').hidden=false;$('ub').className=o?'ub over':'ub';
 $('ubf').style.width=Math.min(100,u*100/PHMAX)+'%';$('ubt').className=o?'h warn':'h';
 $('ubt').textContent=o?c+'% of the space for phrases: shorten them to save.':
 c+'% of the space for phrases used.'}
-PH.forEach(function(p){p.oninput=p.onblur=phs});phs();
+PH.forEach(function(p){p.oninput=ubar});phs();
 //C A field the browser refuses to submit may sit in the folded service section: open it.
 $('sf').addEventListener('invalid',function(e){if($('svc').contains(e.target))$('svc').open=true},
 true);
