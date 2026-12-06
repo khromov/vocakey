@@ -437,9 +437,9 @@ static void updates_layout(const HaloView &v0) {
   option_layout(up_switch, v, 106, "Without asking", nullptr, on ? 1 : 0, up_dt);
   label(up_note[0], v, t20, MID20, on ? "Any computer this is plugged into" : "A computer that installs firmware", 170,
         on ? C_WARN : DIM);
-  label(up_note[1], v, t20, MID20, on ? "can install firmware on it," : "asks here first, and you tap", 200,
+  label(up_note[1], v, t20, MID20, on ? "can install firmware on it," : "asks the device first, and you", 200,
         on ? C_WARN : DIM);
-  label(up_note[2], v, t20, MID20, on ? "with no tap from you" : "Restart on this screen", 230, on ? C_WARN : DIM);
+  label(up_note[2], v, t20, MID20, on ? "with no tap from you" : "tap Restart to let it", 230, on ? C_WARN : DIM);
   up_dt = 0;
 }
 static void updates_draw() {
