@@ -182,8 +182,8 @@ Touch (Halo's synthetic finger; coordinates are the 368×448 screen's, as in the
 | `back` | close the top screen (Halo's `back` command: the same animation as a released back swipe) |
 | `wait` | nothing (a timed line that only marks time) |
 
-Targets: `talk` 184,224 (the big button) · `undo` 56,224 · `send` 312,224 · `settings` 184,362 (gear) ·
-`center`. The Wi-Fi page has no button of its own on the main screen: it is the first card in Settings.
+Targets: `talk` 184,224 (the big button) · `undo` 56,224 · `send` 312,224 · `settings` 104,362 (gear) ·
+`phrases` 264,362 (speech bubble) · `center`. The Wi-Fi page has no button of its own on the main screen: it is the first card in Settings.
 
 The macro **`talk S [voice SEED | quiet]`** is a dictation as the real device plays it: the big button held for S
 seconds; one frame after the finger lands (as the state machine answers) the state turns to listening with a voice
@@ -233,7 +233,7 @@ frame    25 ( 0.417 s): ui state listening; ui voice 1
 frame   157 ( 2.617 s): ui voice off; ui state transcribing
 frame   204 ( 3.400 s): ui state typing
 frame   234 ( 3.900 s): ui state ready; ui pending 1
-frame   270 ( 4.500 s): tap 184 362
+frame   270 ( 4.500 s): tap 104 362
 frame   318 ( 5.300 s): fling 184 300 1400 220 up
 frame   384 ( 6.400 s): swipe right edge
 end: 444 frames = 7.400 s

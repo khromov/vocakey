@@ -93,8 +93,9 @@ it raises its own Wi-Fi network and shows a QR code.
    on this board a software reset powers it off.
 
 Once it is on your network, the same settings page is served at the device's
-address. Open **Settings → Wi-Fi** on the device (the gear button under the
-big one, then the first card) to see that address and the six-digit **PIN**.
+address. Open **Settings → Wi-Fi** on the device (the gear button at the left
+under the big one, then the first card) to see that address and the six-digit
+**PIN**.
 The page asks for the PIN before it shows any settings,
 and the device checks it again on every save and erase; five wrong PINs lock
 the page until you open that Wi-Fi screen again. The PIN stays the same across
@@ -126,6 +127,13 @@ they do on the device, rather than on Save.
   Undo takes the phrases back one at a time, newest first, as far back as the
   last Send. Typing into another computer, or typing or an Undo being cut
   short, starts the count again.
+- **Phrases:** the speech-bubble button beside Settings opens a list of up to
+  ten fixed texts, written on the settings page under **Phrases**. Tap one and
+  it is typed, then sent with the Send key, as if dictated and sent in one go;
+  the screen goes back to the main one to show it going out. It needs a
+  computer to type into, not Wi-Fi. A dictation still waiting for Send goes
+  with it (the Send key submits both), and neither can be undone after.
+  Characters the keyboard layout cannot type are left out, as in a dictation.
 - **Power off:** hold **PWR** for four seconds. After the first second the
   screen shows a ring closing as the time runs out; let go before it closes and
   the board stays on. A short press of PWR switches it back on.
@@ -150,7 +158,7 @@ they do on the device, rather than on Save.
   the device opens its Bluetooth screen instead of recording, with the error
   tone: that is where a computer is paired. With a computer paired but out of
   range it only says "No computer connected".
-- **Settings on the device:** the gear button under the big one opens Settings — Wi-Fi,
+- **Settings on the device:** the gear button at the left under the big one opens Settings — Wi-Fi,
   Bluetooth, the keyboard layout, the Send key, Display (brightness, Always On,
   how soon the screen dims, rotation), Sound (the tones' volume, or silent) and
   About (firmware, battery, network). A swipe from the left edge goes back.
@@ -200,6 +208,7 @@ typed into the host.**
 | Bluetooth LE keyboard (NimBLE) | ✅ on hardware |
 | BOOT hold-to-talk | ✅ on hardware |
 | BOOT tap Send, PWR tap Undo | ✅ implemented; hardware validation pending |
+| Phrases: up to ten, typed and sent with one tap | ✅ implemented; hardware validation pending |
 | PWR hold to power off after 4 s, with a countdown on screen | ✅ the PMIC's setting and the countdown on hardware; the hold itself, with a finger on the button: hardware validation pending |
 | Settings page on the LAN, PIN first | ✅ on hardware, from Chromium and WebKit; on a phone: validation pending |
 | Bluetooth on the settings page | ✅ on hardware: the state and the switch, from Chromium and WebKit; Pair and Forget against a mock device only |
@@ -327,7 +336,7 @@ without a finger, and screenshots of what the panel shows. The firmware adds a
 ```sh
 python3 -m pip install --user pyserial pillow    # once
 tools/halo.py shot main.png
-tools/halo.py do "tap 184 362" "shot settings.png" "back"
+tools/halo.py do "tap 104 362" "shot settings.png" "back"
 tools/halo.py do "ui pending 1" "shot pending.png" "ui off"
 ```
 
@@ -373,6 +382,7 @@ components/core/   pure C, no esp_* headers, host-testable
   pace.c           the least time between two USB reports, from the one before
   textnorm.c       UTF-8, de-accenting, whitespace (a stray '\n' would press Enter)
   formdec.c        setup-portal form parsing; untrusted input
+  phrases.c        the settings page's phrase fields: tidied, gaps closed
   dnsreply.c       captive-portal DNS; untrusted input, fuzzed
   wav.c  multipart.c  jsonesc.c
 
@@ -383,6 +393,7 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   ui.h             the screen's C interface: setters any task may call
   ui/              the screens, C++ on Halo: ui.cpp (the model, the frame, the
                    worker), ui_record.h (main screen), ui_settings.h,
+                   ui_phrases.h (the Phrases list),
                    ui_setup.h (setup hotspot), ui_power.h (dimming, Always On),
                    ui_shape.h (the big button's wave, from HaloWatch),
                    ui_widgets.h, ui_debug.h (bring-up builds only)
@@ -391,7 +402,7 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   linker.lf        puts the statics of the screens and four other files in PSRAM
   hw_button.c      BOOT: hold to talk, tap to Send; PWR (read by Halo): tap to Undo
   orient.c         upright, upside down, or picked by the QMI8658 accelerometer
-  config_store.c   settings in NVS, plaintext (see docs/security.md)
+  config_store.c   settings and phrases in NVS, plaintext (see docs/security.md)
   provisioning.c   the settings page: SoftAP + captive portal, and on the LAN
   audio_capture.c  16 kHz mono into one static PSRAM clip, high-passed as it is
                    recorded; levelled at the release (core/cleanup.c)

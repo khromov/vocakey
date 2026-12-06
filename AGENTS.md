@@ -127,6 +127,10 @@ root. A patch that stops applying fails the build and names itself.
 4. It types over USB or BLE (`hid_kbd_link()`).
 5. `core/undo.c` tracks the dictations since the last Send. Anything that could desync the host's text from the
    stack clears it.
+6. A phrase joins at step 3. Up to 10 are written on the settings page (`core/phrases.c` tidies them) and kept in
+   NVS apart from `app_config_t`, whose copies would each grow by 4 KB. The Phrases screen (`ui_phrases.h`) posts
+   `app_sm_phrase(k)`; `app_sm.c` reads phrase k from NVS, and `hid_kbd_phrase()` types it and then the Send chord,
+   in `ST_SENDING`. It needs a host, not Wi-Fi, and leaves nothing for Undo.
 
 ### Keyboard layouts are generated, never written from memory
 
@@ -144,9 +148,9 @@ root. A patch that stops applying fails the build and names itself.
 
 `tools/portal/form.html` is the source. `main/provisioning.c` carries it as a generated C string literal: edit the
 HTML, never the literal, then run `tools/portal_page.py`. The same page is served on the setup SoftAP (captive
-portal, `core/dnsreply.c`) and on the LAN behind a PIN. Form parsing (`core/formdec.c`), DNS, and SSID escaping
-for the `/scan` JSON (`core/jsonesc.c`) all handle untrusted input; the host tests cover them, and fuzz the DNS
-replies.
+portal, `core/dnsreply.c`) and on the LAN behind a PIN. Form parsing (`core/formdec.c`, `core/phrases.c`), DNS,
+and SSID escaping for the `/scan` JSON (`core/jsonesc.c`) all handle untrusted input; the host tests cover them, and
+fuzz the DNS replies.
 
 ### Configuration
 

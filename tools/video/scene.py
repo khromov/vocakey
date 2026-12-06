@@ -25,7 +25,8 @@ TARGETS = {
     "talk": (184, 224),      # the big button
     "undo": (56, 224),
     "send": (312, 224),
-    "settings": (184, 362),  # the gear, under the big button
+    "settings": (104, 362),  # the gear, under the big button at the left
+    "phrases": (264, 362),   # the speech bubble, beside it
     "center": (184, 224),
 }
 
