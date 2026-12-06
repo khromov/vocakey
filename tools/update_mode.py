@@ -30,7 +30,8 @@ def find(pid):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--wait", type=float, default=60, help="seconds to wait for the tap on Restart")
+    # The device withdraws its question after 30 s (UPD_TIMEOUT_MS, main/ui/ui_update.h): a little longer than that
+    ap.add_argument("--wait", type=float, default=40, help="seconds to wait for the tap on Restart")
     a = ap.parse_args()
 
     port = find(JTAG)
