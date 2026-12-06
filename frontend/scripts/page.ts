@@ -52,13 +52,19 @@ export function withoutEsmEnv(code: string, path: string): string {
   return code;
 }
 
+// How many of Svelte's modules had their esm-env imports replaced, in the build under way: none means Svelte no
+// longer switches its development code off this way, and the bundle would carry it unnoticed.
+let rewritten = 0;
 const svelteProduction: BunPlugin = {
   name: 'svelte-production',
   setup(build) {
     // Svelte's runtime modules; its .svelte.js ones go to bun-plugin-svelte (none of them use esm-env today).
     build.onLoad({ filter: /[\\/]node_modules[\\/]svelte[\\/]src[\\/].*\.js$/ }, async ({ path }) => {
       if (path.endsWith('.svelte.js')) return undefined;
-      return { contents: withoutEsmEnv(await Bun.file(path).text(), path), loader: 'js' };
+      const text = await Bun.file(path).text();
+      const contents = withoutEsmEnv(text, path);
+      if (contents != text) rewritten++;
+      return { contents, loader: 'js' };
     });
   },
 };
@@ -82,6 +88,7 @@ export async function buildPage(): Promise<{ page: string; report: string }> {
 
   // bun-plugin-svelte compiles components with hot-reload code unless NODE_ENV says production.
   process.env.NODE_ENV = 'production';
+  rewritten = 0;
   const result = await Bun.build({
     entrypoints: [join(HERE, 'src/main.ts')],
     target: 'browser',
@@ -92,6 +99,11 @@ export async function buildPage(): Promise<{ page: string; report: string }> {
     throw: false,
   });
   if (!result.success) throw new PageError(result.logs.map(String).join('\n'));
+  if (!rewritten)
+    throw new PageError(
+      "no Svelte module imported esm-env, so its development code may be in the bundle: see how this Svelte " +
+        'switches it off, and teach scripts/page.ts (svelteProduction)',
+    );
 
   // The device serves this one file and nothing else (every other path gets the page again), so anything the
   // bundler made beside the script and the stylesheet (an asset, a split-off chunk) would be missing there.
