@@ -6,11 +6,13 @@
 
 #include <string.h>
 
+#include "core/hid_codes.h"
 #include "esp_check.h"
 #include "esp_hidd.h"
 #include "esp_log.h"
 #include "nvs.h"
 #include "esp_timer.h"
+#include "net_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -23,10 +25,16 @@
 
 static const char *TAG = "ble";
 
-/* advertise_locked() sends it whole in the 31-byte advertisement, beside the
- * flags, the appearance and the HID UUID: that leaves room for 18 bytes. */
-#define DEVICE_NAME "VocaKey Keyboard"
-_Static_assert(sizeof(DEVICE_NAME) - 1 <= 18, "DEVICE_NAME does not fit the advertisement");
+/* The keyboard's name in the computer's Bluetooth list: the device's name,
+ * "VocaKey-A1B2", the same as its setup hotspot's (net_device_name()). Set in
+ * ble_kbd_start(), before anything reads it. advertise_locked() sends it whole
+ * in the 31-byte advertisement, beside the flags, the appearance and the HID
+ * UUID: that leaves room for 18 bytes. A computer that paired while the name
+ * was another keeps the name it learned then until it pairs again; the bond
+ * itself is unaffected, since the address did not change. */
+#define ADV_NAME_MAX 18
+_Static_assert(DEVNAME_LEN <= ADV_NAME_MAX, "the device's name does not fit the advertisement");
+static char s_name[DEVNAME_CAP];
 #define APPEARANCE_KEYBOARD 0x03C1
 #define UUID16_HID 0x1812
 #define REPORT_ID_KBD 1
@@ -35,20 +43,110 @@ _Static_assert(sizeof(DEVICE_NAME) - 1 <= 18, "DEVICE_NAME does not fit the adve
  * allowed to pair now. With one connection slot, it must not squat on it. */
 #define ENCRYPT_DEADLINE_US (30 * 1000 * 1000)
 
-/* nimble_hidd asserts if it cannot get an mbuf for a report, so never let the
- * pool run dry: wait for the link to drain below this many free blocks. */
-#define MIN_FREE_MBUFS  6
-#define DRAIN_WAIT_MS   500
+/* The back-pressure for a link that carries fewer reports than typing hands
+ * it. The controller holds 12 reports; one it has no room for waits in the
+ * host stack, in an mbuf of the smallest msys pool (12 blocks), where every
+ * small packet comes from: os_msys_get_pkthdr() takes the first pool big
+ * enough and never falls back to the next. Were that pool to run dry,
+ * nimble_hidd could not read the protocol mode for the next report (the
+ * report fails, typing aborts) or get the report's own mbuf (it asserts). So
+ * a report waits while fewer than MIN_FREE_MBUFS of that pool's blocks are
+ * free, and is given up on ("link congested") when the link has not drained
+ * for DRAIN_WAIT_MS. (Counted over every msys pool, as it once was, the gate
+ * never closed: the larger pool's 24 untouched blocks kept the count above 6
+ * while the small one ran out.) A report waiting there holds two blocks (its
+ * ATT header and its data; the protocol mode's read borrows one and gives it
+ * back first).
+ *
+ * A release (no key, no modifier) may use that headroom: it waits only while
+ * fewer than RELEASE_MIN_FREE blocks are free, its own two and one to spare.
+ * Held back as long as a press, it could be given up on while its press still
+ * waits in the stack; that press would go out once the link recovers, with
+ * nothing behind it to let go, and the host would repeat the key. The press
+ * after it waits for MIN_FREE_MBUFS again. */
+#define MIN_FREE_MBUFS   6
+#define RELEASE_MIN_FREE 3
+#define DRAIN_WAIT_MS    500
+
+/* Advertising runs at two rates, the way Apple's Accessory Design Guidelines
+ * (R32, section 57.5) ask: fast at first, then one of their longer intervals.
+ * Fast while a host is probably looking for the board: for ADV_FAST_US after
+ * power-on, a disconnect, switching Bluetooth on or erasing the pairings, and
+ * throughout a pairing window. Slow otherwise -- a USB-only user who never
+ * paired, a paired laptop that is asleep or away -- at 211.25 ms, 4 to 6 times
+ * fewer advertising events. What a slower rate costs is reconnection time: a
+ * Mac looks for its paired keyboard with a 30 ms scan window every 300 ms (its
+ * own log), and found the board a median 1.3 s (0.1 to 3.5 s) after slow
+ * advertising began, 0.5 s at the fast rate; at Apple's 1022.5 ms it would
+ * take about five times as long. */
+#define ADV_FAST_MIN_MS 30
+#define ADV_FAST_MAX_MS 50
+#define ADV_SLOW_ITVL   338 /* 211.25 ms, in 0.625 ms units */
+#define ADV_FAST_US     (30 * 1000 * 1000)
+
+/* Changing advertising means stopping it and starting it again, and the
+ * controller may already have taken a connection from the old advertising
+ * when the stop arrives; its Connection Complete event can then come after
+ * the stop's Command Complete. Started again before that event is handled,
+ * NimBLE would credit the connection to the new advertising and forget that
+ * advertising, which the controller keeps running: the host would then drop
+ * the next connection as unclaimed and never advertise again. So a start
+ * after a stop waits this long; a late event is then handled first: with
+ * nothing advertising, NimBLE drops that connection, the host tries again
+ * and finds the new advertising. */
+#define ADV_RESTART_GAP_US (100 * 1000)
+
+/* Peripheral latency lets the board sleep through up to that many connection
+ * events in a row when it has nothing to send. Whatever it has to send goes
+ * out at the next event (measured: a report after idle is acknowledged a
+ * median 12-13 ms later at 15 ms / latency 22, as at latency 0), so keystrokes
+ * are not delayed; only what the host sends (the Caps Lock LED) can wait up to
+ * latency + 1 intervals.
+ *
+ * macOS sets it itself: about a second after a keyboard connects it moves the
+ * link to 15 ms, latency 22, timeout 2 s (its log: "LEHID-15ms"). A host that
+ * leaves the latency at 0 is asked, CONN_PARAMS_DELAY_US after the link is
+ * encrypted (when it has finished setting the link up; asked during that, the
+ * request can collide with its own procedures), for the same interval and
+ * latency, within Apple's rules for a connection parameter request (Accessory
+ * Design Guidelines R32, section 57.6): interval min >= 15 ms and a multiple
+ * of 15, max >= min + 15 ms or both 15 ms, latency <= 30, interval max x
+ * (latency + 1) <= 6 s, supervision timeout 6 to 18 s and > interval max x
+ * (latency + 1) x 3. A host that chose a latency of its own is left alone. */
+#define CONN_ITVL_MIN        12   /* 15 ms, in 1.25 ms units */
+#define CONN_ITVL_MAX        12
+#define CONN_LATENCY         22
+#define CONN_TIMEOUT         600  /* 6 s, in 10 ms units */
+#define CONN_PARAMS_DELAY_US (5 * 1000 * 1000)
+_Static_assert(CONN_ITVL_MIN * 125 % 1500 == 0 &&
+                   (CONN_ITVL_MAX >= CONN_ITVL_MIN + 12 || (CONN_ITVL_MIN == 12 && CONN_ITVL_MAX == 12)),
+               "Apple: interval rules");
+_Static_assert(CONN_LATENCY <= 30, "Apple: peripheral latency <= 30");
+_Static_assert(CONN_ITVL_MAX * 125 / 100 * (CONN_LATENCY + 1) <= 6000, "Apple: interval max x (latency + 1) <= 6 s");
+_Static_assert(CONN_TIMEOUT >= 600 && CONN_TIMEOUT <= 1800, "Apple: supervision timeout 6 to 18 s");
+_Static_assert(CONN_TIMEOUT * 10 > CONN_ITVL_MAX * 125 / 100 * (CONN_LATENCY + 1) * 3,
+               "Apple: supervision timeout > interval max x (latency + 1) x 3");
 
 /* The same keyboard as the USB descriptor: modifiers, reserved, six keys, and
- * the LED output report the host writes Caps Lock into. Report ID 1. */
+ * the LED output report the host writes Caps Lock into. Report ID 1.
+ *
+ * The six keys' range runs to HID_KEYCODE_MAX, in the items' two-byte forms
+ * (0x26 LOGICAL_MAXIMUM, 0x2A USAGE_MAXIMUM): the one-byte form is signed, and
+ * 0xFF in it would read as -1. It once stopped at 0x65, and hosts dropped
+ * ABNT2's / and ? (HID_KEY_INTL1, 0x87) as no key.
+ *
+ * A paired host keeps the map it read when it paired. A change reaches it when
+ * it pairs again, or after a Service Changed indication (macOS then reads the
+ * map again; seen on the board). */
+_Static_assert(HID_KEYCODE_MAX <= 0xFF, "a key is one byte of the report; the map below writes the low byte only");
 static const uint8_t s_report_map[] = {
     0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, REPORT_ID_KBD,
     0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
     0x95, 0x01, 0x75, 0x08, 0x81, 0x03,
     0x95, 0x05, 0x75, 0x01, 0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x91, 0x02,
     0x95, 0x01, 0x75, 0x03, 0x91, 0x03,
-    0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x65, 0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00,
+    0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x26, HID_KEYCODE_MAX, 0x00,
+    0x05, 0x07, 0x19, 0x00, 0x2A, HID_KEYCODE_MAX, 0x00, 0x81, 0x00,
     0xC0,
 };
 
@@ -58,7 +156,7 @@ static esp_hid_device_config_t s_hid_cfg = {
     .vendor_id         = 0x303A, /* Espressif, as on USB */
     .product_id        = 0x4004,
     .version           = 0x0100,
-    .device_name       = DEVICE_NAME,
+    .device_name       = s_name, /* esp_hidd keeps a copy (strdup) and does nothing else with it */
     .manufacturer_name = "VocaKey",
     .serial_number     = "000001",
     .report_maps       = s_maps,
@@ -66,6 +164,7 @@ static esp_hid_device_config_t s_hid_cfg = {
 };
 
 static esp_hidd_dev_t *s_hid;
+static struct os_mempool *s_report_pool; /* where a report's mbufs come from (MIN_FREE_MBUFS) */
 static uint8_t s_own_addr_type;
 static volatile bool s_started;
 static volatile bool s_enabled = true; /* switched on: advertises and takes connections */
@@ -76,20 +175,28 @@ static bool s_synced; /* the host has synced: advertising can start (under s_adv
 static volatile uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
 static volatile bool s_encrypted;
 static volatile uint32_t s_connections; /* ble_kbd_connections() */
+static volatile uint16_t s_conn_itvl;   /* ble_kbd_conn_interval() */
 
 /* Until when a new host may pair even though one is already paired. 64 bits,
  * so it is read and written under a spinlock: the window can be reopened from
  * any task, and is read on the host task and the state machine's. */
 static int64_t s_pair_until_us;
 static portMUX_TYPE s_window_mux = portMUX_INITIALIZER_UNLOCKED;
-static esp_timer_handle_t s_encrypt_timer, s_window_timer;
+static esp_timer_handle_t s_encrypt_timer, s_window_timer, s_params_timer;
+
+/* The advertising's rate (advertise_locked()), all under s_adv_lock. */
+static int64_t s_fast_until_us;  /* advertise fast until then, or through a pairing window */
+static int64_t s_adv_stopped_us; /* advertising was last stopped then (ADV_RESTART_GAP_US) */
+static bool s_adv_fast, s_adv_open; /* what the advertising that runs was started as */
+static esp_timer_handle_t s_adv_timer; /* calls advertise() when the fast spell ends, or the gap */
 
 /* Advertising is a sequence of calls (stop, choose, set fields, start) and it
  * is begun from four contexts: the host task (disconnects), the esp_timer task
- * (the window closing), the HID event task (sync), and whichever task calls
- * ble_kbd_open_pairing() or ble_kbd_forget_all(). Each NimBLE call is
- * thread-safe on its own; this keeps the sequences from interleaving, and keeps
- * a bond count read mid-erase from choosing the wrong mode.
+ * (the window closing, the fast spell ending), the HID event task (sync), and
+ * whichever task calls ble_kbd_open_pairing() or ble_kbd_forget_all(). Each
+ * NimBLE call is thread-safe on its own; this keeps the sequences from
+ * interleaving, and keeps a bond count read mid-erase from choosing the wrong
+ * mode.
  *
  * NimBLE invokes gap_event() without its own host lock held, and nothing here
  * waits for the host task while holding this one, so the two cannot deadlock.
@@ -145,29 +252,56 @@ static bool pairable(void)
     return bond_count() == 0 || esp_timer_get_time() < pair_until();
 }
 
+static void adv_timer_in(int64_t us)
+{
+    (void)esp_timer_stop(s_adv_timer); /* ESP_ERR_INVALID_STATE if it is not running */
+    esp_timer_start_once(s_adv_timer, (uint64_t)us);
+}
+
 /* Discoverable (shows up in the host's Bluetooth list) only while a new host
- * may pair. Otherwise still connectable, so a paired host can reconnect.
- * Under s_adv_lock. */
+ * may pair. Otherwise still connectable, so a paired host can reconnect. Fast
+ * or slow as ADV_FAST_US says. Leaves advertising that is already as it should
+ * be alone. Under s_adv_lock. */
 static void advertise_locked(void)
 {
     if (!s_synced || !s_enabled || s_conn != BLE_HS_CONN_HANDLE_NONE) {
         return;
     }
-    if (ble_gap_adv_active()) {
-        ble_gap_adv_stop();
-    }
-
+    const int64_t now = esp_timer_get_time();
     const bool open = pairable();
     /* Read by the security manager when a pairing request arrives: outside the
      * window a new host can only pair without bonding, and gap_event drops it. */
     ble_hs_cfg.sm_bonding = open ? 1 : 0;
 
+    /* The window timer re-advertises when a pairing window shuts; this timer,
+     * when a fast spell outlasts the window. */
+    const int64_t window_until = pair_until();
+    const bool fast = now < s_fast_until_us || now < window_until;
+    if (now < s_fast_until_us && s_fast_until_us > window_until) {
+        adv_timer_in(s_fast_until_us - now);
+    } else {
+        (void)esp_timer_stop(s_adv_timer);
+    }
+
+    if (ble_gap_adv_active()) {
+        if (fast == s_adv_fast && open == s_adv_open) {
+            return;
+        }
+        ble_gap_adv_stop();
+        s_adv_stopped_us = now;
+    }
+    const int64_t gap = s_adv_stopped_us + ADV_RESTART_GAP_US - now;
+    if (gap > 0) {
+        adv_timer_in(gap); /* then from the top again */
+        return;
+    }
+
     struct ble_hs_adv_fields f = {0};
     f.flags = (open ? BLE_HS_ADV_F_DISC_GEN : 0) | BLE_HS_ADV_F_BREDR_UNSUP;
     f.appearance = APPEARANCE_KEYBOARD;
     f.appearance_is_present = 1;
-    f.name = (uint8_t *)DEVICE_NAME;
-    f.name_len = strlen(DEVICE_NAME);
+    f.name = (uint8_t *)s_name;
+    f.name_len = strlen(s_name);
     f.name_is_complete = 1;
     ble_uuid16_t hid = BLE_UUID16_INIT(UUID16_HID);
     f.uuids16 = &hid;
@@ -183,14 +317,17 @@ static void advertise_locked(void)
     struct ble_gap_adv_params p = {0};
     p.conn_mode = BLE_GAP_CONN_MODE_UND;
     p.disc_mode = open ? BLE_GAP_DISC_MODE_GEN : BLE_GAP_DISC_MODE_NON;
-    p.itvl_min  = BLE_GAP_ADV_ITVL_MS(30);
-    p.itvl_max  = BLE_GAP_ADV_ITVL_MS(50);
+    p.itvl_min  = fast ? BLE_GAP_ADV_ITVL_MS(ADV_FAST_MIN_MS) : ADV_SLOW_ITVL;
+    p.itvl_max  = fast ? BLE_GAP_ADV_ITVL_MS(ADV_FAST_MAX_MS) : ADV_SLOW_ITVL;
     rc = ble_gap_adv_start(s_own_addr_type, NULL, BLE_HS_FOREVER, &p, gap_event, NULL);
     if (rc != 0) {
         ESP_LOGE(TAG, "advertising failed to start: %d", rc);
         return;
     }
-    ESP_LOGI(TAG, "advertising (%s)", open ? "pairable" : "paired hosts only");
+    s_adv_fast = fast;
+    s_adv_open = open;
+    ESP_LOGI(TAG, "advertising (%s, %s)", open ? "pairable" : "paired hosts only",
+             fast ? "fast" : "every 211 ms");
 }
 
 static void advertise(void)
@@ -200,11 +337,64 @@ static void advertise(void)
     adv_unlock();
 }
 
+/* Advertise fast for ADV_FAST_US from now (and now, if nobody is connected). */
+static void advertise_fast(void)
+{
+    adv_lock();
+    s_fast_until_us = esp_timer_get_time() + ADV_FAST_US;
+    advertise_locked();
+    adv_unlock();
+}
+
 static void window_closed(void *arg)
 {
     (void)arg;
     ESP_LOGI(TAG, "pairing window closed");
     advertise(); /* re-advertise as not discoverable, if nobody is connected */
+}
+
+static void adv_timer_fired(void *arg)
+{
+    (void)arg;
+    advertise(); /* slow now, or the restart gap is over */
+}
+
+/* The connection's interval, peripheral latency and supervision timeout, in one
+ * line: what the host chose, or agreed to. The interval is kept for the typing
+ * pace (ble_kbd_conn_interval()). */
+static void log_link(const char *what, uint16_t conn)
+{
+    struct ble_gap_conn_desc d;
+    if (ble_gap_conn_find(conn, &d) != 0) {
+        return;
+    }
+    s_conn_itvl = d.conn_itvl;
+    const unsigned itvl = d.conn_itvl * 125u; /* 1.25 ms units, in 0.01 ms */
+    ESP_LOGI(TAG, "%s: interval %u.%02u ms, latency %u, timeout %u ms", what, itvl / 100, itvl % 100,
+             d.conn_latency, d.supervision_timeout * 10u);
+}
+
+static void ask_for_params(void *arg)
+{
+    (void)arg;
+    const uint16_t conn = s_conn;
+    struct ble_gap_conn_desc d;
+    if (!link_secure(conn) || ble_gap_conn_find(conn, &d) != 0) {
+        return; /* gone; a new link asks for itself once it is encrypted */
+    }
+    if (d.conn_latency != 0) {
+        return; /* the host chose a latency itself (macOS does) */
+    }
+    const struct ble_gap_upd_params p = {
+        .itvl_min            = CONN_ITVL_MIN,
+        .itvl_max            = CONN_ITVL_MAX,
+        .latency             = CONN_LATENCY,
+        .supervision_timeout = CONN_TIMEOUT,
+    };
+    const int rc = ble_gap_update_params(conn, &p);
+    if (rc != 0) {
+        ESP_LOGW(TAG, "link parameters not requested: %d", rc);
+    }
 }
 
 static void encrypt_deadline(void *arg)
@@ -236,7 +426,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             ble_gap_terminate(s_conn, BLE_ERR_REM_USER_CONN_TERM);
             return 0;
         }
-        ESP_LOGI(TAG, "host connected");
+        log_link("host connected", s_conn);
         /* The flags are cleared on DISCONNECT, not here: ENC_CHANGE and
          * SUBSCRIBE for this link may already have been handled. */
         if (link_secure(s_conn)) {
@@ -254,8 +444,18 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         ESP_LOGI(TAG, "host disconnected (reason 0x%x)", event->disconnect.reason);
         s_conn = BLE_HS_CONN_HANDLE_NONE;
         s_encrypted = false;
+        s_conn_itvl = 0;
         esp_timer_stop(s_encrypt_timer);
-        advertise();
+        esp_timer_stop(s_params_timer);
+        advertise_fast(); /* the host may well be back in a moment */
+        return 0;
+
+    case BLE_GAP_EVENT_CONN_UPDATE:
+        if (event->conn_update.status != 0) {
+            ESP_LOGW(TAG, "link parameters not changed: %d", event->conn_update.status);
+            return 0;
+        }
+        log_link("link parameters", event->conn_update.conn_handle);
         return 0;
 
     case BLE_GAP_EVENT_ENC_CHANGE:
@@ -276,6 +476,11 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         s_encrypted = true;
         esp_timer_stop(s_encrypt_timer);
         ESP_LOGI(TAG, "link encrypted with a paired host");
+        /* Peripheral latency, once the host is done setting the link up:
+         * asked for in the middle of that, it can collide with the host's own
+         * procedures (PHY, data length) and be refused. */
+        (void)esp_timer_stop(s_params_timer);
+        esp_timer_start_once(s_params_timer, CONN_PARAMS_DELAY_US);
         return 0;
 
     case BLE_GAP_EVENT_SUBSCRIBE:
@@ -347,7 +552,21 @@ esp_err_t ble_kbd_start(void)
 
     ESP_RETURN_ON_ERROR(nimble_port_init(), TAG, "nimble init");
 
-    ble_svc_gap_device_name_set(DEVICE_NAME);
+    /* The pool a report's mbufs come from: the one any small packet comes
+     * from, so ask for one and see. */
+    struct os_mbuf *om = os_msys_get_pkthdr(0, 0);
+    ESP_RETURN_ON_FALSE(om != NULL, ESP_ERR_NO_MEM, TAG, "mbuf");
+    s_report_pool = om->om_omp->omp_pool;
+    os_mbuf_free_chain(om);
+
+    /* The GAP service's Device Name, which a host reads when it connects: the
+     * name in the advertisement. NimBLE keeps a name set before its GAP
+     * service is registered (in esp_hidd_dev_init() below); its own default,
+     * CONFIG_BT_NIMBLE_SVC_GAP_DEVICE_NAME, is only for a name never set. */
+    net_device_name(s_name, sizeof(s_name));
+    if (ble_svc_gap_device_name_set(s_name) != 0) {
+        ESP_LOGE(TAG, "device name %s not set", s_name);
+    }
     ble_svc_gap_device_appearance_set(APPEARANCE_KEYBOARD);
 
     /* Just Works, bonded, LE Secure Connections. The board has a screen but
@@ -371,6 +590,10 @@ esp_err_t ble_kbd_start(void)
     ESP_RETURN_ON_ERROR(esp_timer_create(&enc, &s_encrypt_timer), TAG, "timer");
     const esp_timer_create_args_t win = {.callback = window_closed, .name = "ble_pair"};
     ESP_RETURN_ON_ERROR(esp_timer_create(&win, &s_window_timer), TAG, "timer");
+    const esp_timer_create_args_t adv = {.callback = adv_timer_fired, .name = "ble_adv"};
+    ESP_RETURN_ON_ERROR(esp_timer_create(&adv, &s_adv_timer), TAG, "timer");
+    const esp_timer_create_args_t prm = {.callback = ask_for_params, .name = "ble_params"};
+    ESP_RETURN_ON_ERROR(esp_timer_create(&prm, &s_params_timer), TAG, "timer");
 
     set_pair_until(esp_timer_get_time() + (int64_t)BLE_PAIR_WINDOW_S * 1000000);
     esp_timer_start_once(s_window_timer, (uint64_t)BLE_PAIR_WINDOW_S * 1000000);
@@ -390,6 +613,8 @@ bool ble_kbd_ready(void)
 
 uint32_t ble_kbd_connections(void) { return s_connections; }
 
+uint16_t ble_kbd_conn_interval(void) { return s_conn_itvl; }
+
 void ble_kbd_set_enabled(bool on)
 {
     if (on) {
@@ -399,7 +624,7 @@ void ble_kbd_set_enabled(bool on)
             return;
         }
         ESP_LOGI(TAG, "switched on");
-        advertise(); /* now, or as soon as the host stack has synced */
+        advertise_fast(); /* now, or as soon as the host stack has synced */
         return;
     }
     s_enabled = false;
@@ -410,6 +635,7 @@ void ble_kbd_set_enabled(bool on)
     adv_lock();
     if (ble_gap_adv_active()) {
         ble_gap_adv_stop();
+        s_adv_stopped_us = esp_timer_get_time();
     }
     const uint16_t conn = s_conn;
     if (conn != BLE_HS_CONN_HANDLE_NONE) {
@@ -433,7 +659,11 @@ ble_kbd_status_t ble_kbd_status(void)
 
 bool ble_kbd_send_report(uint8_t mod, uint8_t key)
 {
-    for (int waited = 0; os_msys_num_free() < MIN_FREE_MBUFS; waited++) {
+    if (!s_started) {
+        return false;
+    }
+    const int need = mod == 0 && key == 0 ? RELEASE_MIN_FREE : MIN_FREE_MBUFS;
+    for (int waited = 0; s_report_pool->mp_num_free < need; waited++) {
         if (!ble_kbd_ready() || waited >= DRAIN_WAIT_MS) {
             ESP_LOGW(TAG, "report not sent: %s", ble_kbd_ready() ? "link congested" : "host gone");
             return false;
@@ -504,7 +734,9 @@ void ble_kbd_forget_all(void)
         ESP_LOGW(TAG, "all Bluetooth pairings erased");
     }
     /* No bonds now, so pairable again -- now if nobody is connected, else on
-     * the disconnect that the terminate above brings. */
+     * the disconnect that the terminate above brings. Fast: a new host is
+     * probably about to look. */
+    s_fast_until_us = esp_timer_get_time() + ADV_FAST_US;
     advertise_locked();
     adv_unlock();
 }
@@ -516,6 +748,7 @@ void ble_kbd_set_enabled(bool on) { (void)on; }
 bool ble_kbd_enabled(void) { return false; }
 bool ble_kbd_ready(void) { return false; }
 uint32_t ble_kbd_connections(void) { return 0; }
+uint16_t ble_kbd_conn_interval(void) { return 0; }
 ble_kbd_status_t ble_kbd_status(void) { return BLE_KBD_OFF; }
 bool ble_kbd_bonded(void) { return false; }
 bool ble_kbd_send_report(uint8_t mod, uint8_t key) { (void)mod; (void)key; return false; }

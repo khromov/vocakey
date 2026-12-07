@@ -18,6 +18,12 @@
  * There is one connection slot: while a host is connected the board does not
  * advertise at all, so a second host can pair only once the first lets go.
  *
+ * Advertising is fast while a host is probably looking (for 30 s after
+ * power-on, a disconnect or switching on, and through a pairing window) and
+ * slower otherwise. A connected host that does not set peripheral latency
+ * itself (macOS does) is asked for it, so an idle link wakes the radio less
+ * often. ble_kbd.c has the numbers.
+ *
  * Every function here is safe from any task. */
 #pragma once
 
@@ -57,6 +63,11 @@ bool ble_kbd_ready(void);
  * briefly it was down: the way to tell "still the link that text was typed
  * over" from "connected again". Safe from any task. */
 uint32_t ble_kbd_connections(void);
+
+/* The connection interval the host chose, in units of 1.25 ms (as the stack
+ * gives it), or 0 while no host is connected. Updated whenever the host
+ * changes it. Safe from any task. */
+uint16_t ble_kbd_conn_interval(void);
 
 ble_kbd_status_t ble_kbd_status(void);
 

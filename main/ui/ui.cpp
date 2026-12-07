@@ -5,8 +5,11 @@
 //   ui_widgets.h   text placement, the press animation, button, slider, switch, card list
 //   ui_shape.h     the big button's wave and ring (HaloWatch's player rasteriser)
 //   ui_settings.h  Settings and the screens it opens
+//   ui_phrases.h   Phrases: the stored phrases, one tap types one
 //   ui_record.h    the main screen
 //   ui_setup.h     the setup hotspot's screen
+//   ui_off.h       PWR held: the countdown to the power going off
+//   ui_update.h    the computer asks to flash new firmware: Restart into the bootloader, or not
 //   ui_power.h     brightness and dimming
 //   ui_debug.h     bring-up builds only: the `ui` console command
 //
@@ -14,7 +17,8 @@
 // screen that changed; whatever a screen owns is touched only from those two. Other tasks reach the screen through
 // ui.h's setters, which write `model` under a spinlock; update() takes a copy, M, once a frame. Anything slow or
 // blocking that a tap asks for — NVS, the Wi-Fi API, Bluetooth — is handed to the worker task as a job, and what the
-// worker learns comes back the same way, as `info` / I.
+// worker learns comes back the same way, as `info` / I. BOOT and PWR, pressed while a menu is open, come the same way
+// too: the button task hands the press over (ui_menu_take) and the frame acts on it (menu_keys, core/menukey.h).
 #include <Halo.h>
 
 #include "src/halo_assets.h"
@@ -26,6 +30,7 @@ extern "C" {
 #include "beeper.h"
 #include "ble_kbd.h"
 #include "config_store.h"
+#include "core/menukey.h"
 #include "diagnostics.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
@@ -33,6 +38,7 @@ extern "C" {
 #include "hid_kbd.h"
 #include "net_wifi.h"
 #include "orient.h"
+#include "perf_bench.h"
 #include "pmic.h"
 #include "provisioning.h"
 #include "qrcode.h"
@@ -109,6 +115,7 @@ static Model M;      // the frame task's copy, taken at the start of update
 static portMUX_TYPE model_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile int model_level;         // the microphone, 0..100, fifty times a second: no lock, the last one wins
 static volatile bool model_hw_button;    // BOOT or PWR was pressed
+static volatile bool model_prefs_taken;  // the worker took a settings file's preferences: the screen wakes (ui_power.h)
 // The setup screen's QR code: a row of modules per word, bit x — module x. [0] — as made (under model_mux), [1] — the
 // frame task's copy
 #define QR_MAX 64
@@ -123,12 +130,43 @@ struct Info {
   int host = 0;      // hid_host_t: where a keystroke would go now
   bool ble_bonded = false;
   int layout = 0, send_key = 0, orient = 0;  // the stored settings: an index into LAYOUTS, send_key_t, orient_t
+  bool update_unasked = false;               // and "Update firmware without asking" (Settings, Updates)
 };
 static Info info;  // written by the worker, under info_mux
 static Info I;     // the frame task's copy
 static portMUX_TYPE info_mux = portMUX_INITIALIZER_UNLOCKED;
-static volatile uint32_t info_gen;
+static volatile uint32_t info_gen;  // goes up when info changes: the frame task then takes a copy
 static uint32_t info_seen;
+static bool info_same(const Info &a, const Info &b) {  // every field of Info
+  return a.sta == b.sta && !strcmp(a.ssid, b.ssid) && !strcmp(a.ip, b.ip) && !strcmp(a.pin, b.pin) && a.host == b.host &&
+         a.ble_bonded == b.ble_bonded && a.layout == b.layout && a.send_key == b.send_key && a.orient == b.orient &&
+         a.update_unasked == b.update_unasked;
+}
+// The device's name, "VocaKey-A1B2" (net_device_name): what the computer's Bluetooth list calls the keyboard, and the
+// setup hotspot's network. Read once, in ui_init, before the worker and the frame task exist, and never written again:
+// the frame task reads it with no lock (through DEV_NAME(), which demo mode answers with a made-up one)
+static char dev_name[DEVNAME_CAP];
+
+// The worker's findings changed: the frame task takes them, at the next refresh even while the screen is still
+static void info_changed() {
+  info_gen = info_gen + 1;
+  halo_frame_wake();
+}
+
+// ---------- The phrases, for the Phrases screen: how many, and the start of each ----------
+// The worker reads them from the store (all of them, 4 KB) and hands the screen what a card shows of each, cut to the
+// cards' 48 bytes (phrase_preview, core/phrases.h). A tap names a phrase by its place in the list; the state machine
+// reads the phrase itself from the store (app_sm_phrase). No initialisers: zeroed, so in .bss, which is PSRAM
+struct PhraseList {
+  int n;
+  uint32_t gen;  // the list's generation in the store (config_each_phrase): a tap names its phrase by place and this
+  char s[PHRASES_MAX][48];
+};
+static PhraseList phrase_list;  // written by the worker, under phrase_mux
+static PhraseList P;            // the frame task's copy
+static portMUX_TYPE phrase_mux = portMUX_INITIALIZER_UNLOCKED;
+static volatile uint32_t phrase_gen;  // goes up when phrase_list changes: the frame task then takes a copy
+static uint32_t phrase_seen;
 
 // The preferences this screen owns (config_store keeps them): changed on the frame task, saved by the worker a
 // moment after the last change
@@ -145,10 +183,18 @@ enum : uint32_t {
   JOB_BEEP = 1 << 4,        // the volume changed: apply it and let it be heard
   JOB_INFO = 1 << 5,        // look again now
   JOB_BLE_SWITCH = 1 << 6,  // Bluetooth was switched on or off (prefs.bluetooth)
+  JOB_PHRASES = 1 << 7,     // read the phrases again
+  JOB_BOOTLOADER = 1 << 8,  // restart into the ROM bootloader, to be flashed (ui_update.h: the person said yes)
+  JOB_UPDATE_ASKED = 1 << 9,  // a computer asked to flash: ask on the screen, or restart if set not to ask
 };
 static volatile uint32_t jobs;
 static volatile int job_layout = -1, job_send_key = -1, job_orient = -1;  // a stored setting to change (−1 — none)
+static volatile int job_unasked = -1;  // "Update firmware without asking" switched on the device: 0 / 1 (−1 — no)
 static volatile int bt_request = -1;     // the Bluetooth switch thrown from the settings page: 0 / 1 (−1 — no)
+static ui_prefs_t prefs_request;         // ui_set_prefs: every preference at once, under prefs_req_mux
+static uint32_t prefs_request_erase;     // and the store's erase count at the save that brought them
+static bool prefs_requested;
+static portMUX_TYPE prefs_req_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint32_t bt_show_until;  // ui_show_bluetooth: open its screen, until this halo_ms() | 1 (0 — no)
 static void job(uint32_t bits) {
   if (DEMO) return;  // demo mode: the worker does nothing for the screens
@@ -182,18 +228,33 @@ static const LayoutChoice LAYOUTS[] = {
 };
 #define N_LAYOUTS (int)(sizeof(LAYOUTS) / sizeof(LAYOUTS[0]))
 
-// What the screens take from outside and send out of the UI: the microphone's level, the battery, an event for the
-// state machine, a tone. A bring-up build passes them through ui_debug.h, whose overrides and demo mode stand in
+// ---------- BOOT and PWR while a menu is open (core/menukey.h) ----------
+// The button task hands a press over as the top or the bottom one (ui_menu_take), if it is the menu's; the frame acts on
+// it at its next frame (menu_keys, below the screens), and says each frame, for the presses after it, what is open
+static volatile uint32_t mk_queue;  // the presses since the last frame: 1 << menukey_role_t
+// What is open, as of the last frame, in one byte so that a press never sees half of one frame and half of the next:
+// MK_SHOWN — a menu is on the screen, and not closing; MK_CLOSING — the first screen over the main one is closing to it
+enum : uint8_t { MK_SHOWN = 1, MK_CLOSING = 2 };
+static volatile uint8_t mk_state;
+static volatile uint32_t mk_at;     // when the frame said so (esp_timer, ms; 32 bits, read whole by the button task)
+
+// What the screens take from outside and send out of the UI: the microphone's level, the battery, the device's name,
+// an event for the state machine, a tone. A bring-up build passes them through ui_debug.h, whose overrides and demo
+// mode stand in
 #if UI_DEBUG
 #include "ui_debug.h"
 #define MIC_LEVEL() dbg_level()
 #define BATTERY() dbg_battery()
+#define DEV_NAME() dbg_name()
 #define SM_POST(e) dbg_post(e)
+#define PHRASE_POST(k) dbg_phrase(k, P.gen)
 #define TONE(t) dbg_tone(t)
 #else
 #define MIC_LEVEL() model_level
 #define BATTERY() halo_battery()
+#define DEV_NAME() dev_name
 #define SM_POST(e) app_sm_post(e)
+#define PHRASE_POST(k) app_sm_phrase(k, P.gen)
 #define TONE(t) beeper_play(t)
 #endif
 
@@ -206,11 +267,29 @@ static HaloView shifted(const HaloView &v) {
   return s;
 }
 
+// halo_nav_back(), noted for bt_show_tick (below): the back starts only in the next frame's update
+static bool nav_backing;
+static void nav_back() {
+  nav_backing = true;
+  halo_nav_back();
+}
+
+// A screen's single drawing items are declared as Item, not HaloItem. HaloItem's members have default initialisers
+// (scale 1, alpha 1, ...), so a plain static one is constant-initialised: it lands in .data, which stays in internal
+// RAM (linker.lf moves only .bss to PSRAM). A constructor that is not constexpr makes the initialisation dynamic: the
+// object lands in .bss, in PSRAM, and the same defaults are written into it before app_main, as they already are for
+// the items inside this file's Buttons, Sliders and Options
+struct Item : HaloItem {
+  Item() {}
+};
+
 #include "ui_widgets.h"
 
 #include "ui_shape.h"
 
 #include "ui_settings.h"
+
+#include "ui_phrases.h"
 
 #include "ui_record.h"
 
@@ -218,21 +297,56 @@ static HaloView shifted(const HaloView &v) {
 
 #include "ui_off.h"
 
+#include "ui_update.h"
+
 #include "ui_power.h"
 
+// ---------- BOOT and PWR in a menu: what this frame does with them ----------
+// What covers the screen decides (core/menukey.h): the uppermost of the power-off countdown, the question to flash (up
+// until it has faded, so that a press while it is still on the screen does nothing to what is under it), the setup
+// screen, a screen over the main one (not one already closing to it: the press is then for the main screen, where it
+// does nothing). lit — the screen as it was when the presses came, before this frame's power_tick lit it for them: a
+// press on a dimmed or dark screen only lights it. The bottom one first, each against the screen as the one before left
+// it: both at once, and the top one finds whatever the bottom one did
+static void menu_keys(uint32_t keys, bool lit) {
+  for (const menukey_role_t role : {MENUKEY_BOTTOM, MENUKEY_TOP}) {
+    if (!(keys & 1u << role)) continue;
+    menukey_ctx_t c = {};
+    c.layer = off_up                                    ? MENUKEY_LAYER_COUNTDOWN
+              : upd_up                                  ? MENUKEY_LAYER_UPDATE
+              : M.setup                                 ? MENUKEY_LAYER_SETUP
+              : !halo_nav_at_home() && !halo_nav_closing() ? MENUKEY_LAYER_SCREEN
+                                                        : MENUKEY_LAYER_MAIN;
+    c.lit = lit;
+    c.update_asking = upd_asking();
+    c.setup_back = M.setup_exit;
+    const menukey_action_t a = menukey_action(role, &c);
+    ESP_LOGI(TAG, "%s button in a menu: %s", role == MENUKEY_TOP ? "top" : "bottom", menukey_action_name(a));
+    switch (a) {
+      case MENUKEY_BACK: nav_back(); break;  // from the screen in place, or from the one opening (once it is in place)
+      case MENUKEY_NOT_NOW: upd_not_now(); break;
+      case MENUKEY_SETUP_BACK: SM_POST(EV_SETUP_EXIT); break;  // as its Back button does
+      case MENUKEY_NOTHING: break;
+    }
+  }
+}
+
 // ---------- The frame ----------
-enum { FR_NAV, FR_SETUP, FR_DARK, FR_OFF };
+enum { FR_NAV, FR_SETUP, FR_DARK, FR_OFF, FR_UPDATE };
 static int fr_mode = FR_NAV;  // what draw() draws: set at the end of update, so both see the same frame
 
 // A press could not start a dictation for want of a computer (ui_show_bluetooth): the Bluetooth screen, over whatever
 // is open — unless it is what is open, which it is if it was laid out in the frame before this one. Halo opens a
 // screen only when no transition is under way, so the request is kept, for a second at most, until the screen has in
-// fact been entered. Every frame the screens are up, before they are updated
+// fact been entered. Every frame the screens are up, before they are updated.
+// A screen that asked to go back in the frame before (nav_back: a phrase was tapped, and that is what found no
+// computer) is still up now: Halo starts the back in this frame's update, after this, and a screen opened now would be
+// the one it closes. So not this frame; from the next the back is under way, and Halo opens nothing until it is over
 static void bt_show_tick() {
-  const bool open = bt_laid;
-  bt_laid = false;
+  const bool open = bt_laid, backing = nav_backing;
+  bt_laid = nav_backing = false;
   const uint32_t until = bt_show_until;
-  if (!until) return;
+  if (!until || backing) return;
   if (open || (int32_t)(halo_ms() - until) > 0) {
     bt_show_until = 0;
     return;
@@ -257,26 +371,56 @@ static void model_take() {
     I = info, info_seen = info_gen;
     portEXIT_CRITICAL(&info_mux);
   }
+  if (phrase_gen != phrase_seen) {
+    portENTER_CRITICAL(&phrase_mux);
+    P = phrase_list, phrase_seen = phrase_gen;
+    portEXIT_CRITICAL(&phrase_mux);
+  }
 #if UI_DEBUG
   dbg_apply();
 #endif
 }
 
 static void update(float dt) {
+  power_finger_raw();    // the finger as the touch chip has it: power_tick moves the one that woke a dimmed screen
   halo_finger_update();  // the finger — once a frame, first
   diag_beat_ui();
   model_take();
+  // BOOT and PWR pressed in a menu since the last frame, and whether the screen was lit for them: fully, not on its
+  // way to dimmed or dark, which halfway through already looks it. Such a press lights the screen, in this same frame
+  // (power_tick takes it as a hardware button's): a menu's press needs no ui_note_hw_button, whose frame could come after
+  // this one
+  const uint32_t keys = __atomic_exchange_n(&mk_queue, 0, __ATOMIC_RELAXED);
+  const bool lit = pw_mode == PW_ACTIVE;
+  if (keys) model_hw_button = true;
   off_tick(dt);     // PWR held down: the countdown to the power chip switching the board off
-  power_tick(dt);   // dimming and brightness; hides a touch that only woke the screen
+  upd_tick(dt);     // the computer asks to flash new firmware
+  power_tick(dt);   // dimming and brightness; hides a touch that only woke a black screen
   record_tick(dt);  // the main screen follows the state machine whatever is on top of it
-  const int mode = off_up ? FR_OFF : pw_mode == PW_DARK ? FR_DARK : M.setup ? FR_SETUP : FR_NAV;
+  const int mode = off_up            ? FR_OFF
+                   : pw_mode == PW_DARK ? FR_DARK
+                   : upd_up             ? FR_UPDATE
+                   : M.setup            ? FR_SETUP
+                                        : FR_NAV;
   if (mode != fr_mode) fr_mode = mode, halo_damage_all();  // another layer: everything from scratch
+  if (keys) menu_keys(keys, lit);
   if (mode == FR_NAV) bt_show_tick();
   switch (mode) {
     case FR_OFF: off_update(); break;
+    case FR_UPDATE: upd_update(dt); break;
     case FR_SETUP: setup_update(dt); break;
     case FR_NAV: halo_nav_update(dt); break;  // transitions, the top screen's update, the screens' layout
   }
+  // For the presses after this frame: what is open. Closing: the first screen over the main one on its way back to
+  // it, or the question fading out after its answer (or its time running out) — still the bottom button's, so that a
+  // second Back or Not now is not an Undo, and no longer the top one's, which is for what is under it (a dictation,
+  // upright, on the main screen). menukey_is_menus. The power-off countdown is not a menu: over a menu, that menu's
+  // presses go to it and do nothing (menu_keys); over the main screen, BOOT does what it always did there
+  const bool nav_closing = halo_nav_closing();
+  const bool shown = upd_until || M.setup || (!halo_nav_at_home() && !nav_closing);
+  const bool closing = !shown && (nav_closing || upd_up);
+  mk_state = (shown ? MK_SHOWN : 0) | (closing ? MK_CLOSING : 0);
+  mk_at = (uint32_t)(esp_timer_get_time() / 1000);
 #if UI_DEBUG
   dbg_frame();  // `ui grab`: this frame, whole, for the computer
 #endif
@@ -285,6 +429,7 @@ static void update(float dt) {
 static void draw() {  // for each band with changes, on a black background
   switch (fr_mode) {
     case FR_OFF: off_draw(); break;
+    case FR_UPDATE: upd_draw(); break;
     case FR_SETUP: setup_draw(); break;
     case FR_NAV: halo_nav_draw(); break;
   }
@@ -309,20 +454,50 @@ static void info_refresh(bool with_config) {
       for (int i = 0; i < N_LAYOUTS; i++)
         if (!strcmp(config_kbd_layout(&cfg), LAYOUTS[i].id)) n.layout = i;
       n.send_key = (int)cfg.send_key, n.orient = (int)cfg.orientation;
+      n.update_unasked = cfg.update_unasked;
+      memset(&cfg, 0, sizeof(cfg));  // it held both secrets
     }
   }
   portENTER_CRITICAL(&info_mux);
   memcpy(n.pin, info.pin, sizeof(n.pin));  // the PIN is set by its own jobs
+  const bool same = info_same(n, info);
   info = n;
   portEXIT_CRITICAL(&info_mux);
-  info_gen = info_gen + 1;
+  if (!same) info_changed();
+}
+
+// The phrases from the store, for the screen: the start of each, read one at a time (config_each_phrase). A list that
+// could not be read leaves the one shown
+static void phrases_refresh() {
+  static PhraseList n;  // in PSRAM (ui is in linker.lf), not on this task's stack
+  memset(&n, 0, sizeof(n));  // every byte, the ones after each preview's end too: the lists are compared whole
+  const esp_err_t err = config_each_phrase(
+      [](int k, const char *text, void *arg) {
+        PhraseList &l = *(PhraseList *)arg;
+        if (k >= PHRASES_MAX) return;
+        phrase_preview(text, l.s[k], sizeof(l.s[k]));
+        l.n = k + 1;
+      },
+      &n, &n.gen);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "could not read the phrases");
+    return;
+  }
+  portENTER_CRITICAL(&phrase_mux);
+  const bool same = !memcmp(&n, &phrase_list, sizeof(n));
+  if (!same) phrase_list = n;
+  portEXIT_CRITICAL(&phrase_mux);
+  if (!same) {
+    phrase_gen = phrase_gen + 1;
+    halo_frame_wake();
+  }
 }
 
 static void info_pin(const char *pin) {
   portENTER_CRITICAL(&info_mux);
   strlcpy(info.pin, pin, sizeof(info.pin));
   portEXIT_CRITICAL(&info_mux);
-  info_gen = info_gen + 1;
+  info_changed();
 }
 
 // A stored setting changed on the device. It is written in one step (config_update), so that a save from the
@@ -331,19 +506,21 @@ static void info_pin(const char *pin) {
 // settings (info) follows at once: the picker has already shown the choice, and the twice-a-second look at the
 // network would otherwise publish the old one again until the stored settings are next read
 struct SettingEdit {
-  int layout, send_key, orient;  // −1 — leave as stored
+  int layout, send_key, orient, unasked;  // −1 — leave as stored
 };
-static void store_setting(int layout, int send_key, int orient) {
+static void store_setting(int layout, int send_key, int orient, int unasked, uint32_t erase_seen) {
   SettingEdit e = {layout >= 0 && layout < N_LAYOUTS ? layout : -1, send_key >= 0 && send_key < SEND_KEY_COUNT ? send_key : -1,
-                   orient >= 0 && orient < ORIENT_COUNT ? orient : -1};
+                   orient >= 0 && orient < ORIENT_COUNT ? orient : -1, unasked == 0 || unasked == 1 ? unasked : -1};
   const esp_err_t err = config_update(
       [](app_config_t *cfg, void *arg) {
         const SettingEdit &e = *(const SettingEdit *)arg;
         if (e.layout >= 0) strlcpy(cfg->kbd_layout, LAYOUTS[e.layout].id, sizeof(cfg->kbd_layout));
         if (e.send_key >= 0) cfg->send_key = (send_key_t)e.send_key;
         if (e.orient >= 0) cfg->orientation = (orient_t)e.orient;
+        if (e.unasked >= 0) cfg->update_unasked = e.unasked == 1;
       },
-      &e);
+      &e, erase_seen);
+  if (err == ESP_ERR_INVALID_STATE) return;  // erased meanwhile: the erase wins, and the worker reads the store again
   if (err != ESP_OK) {  // the screens go back to what is stored when it is next read (the worker, 0.4 s on)
     ESP_LOGE(TAG, "could not store the setting");
     return;
@@ -352,8 +529,9 @@ static void store_setting(int layout, int send_key, int orient) {
   if (e.layout >= 0) info.layout = e.layout;
   if (e.send_key >= 0) info.send_key = e.send_key;
   if (e.orient >= 0) info.orient = e.orient;
+  if (e.unasked >= 0) info.update_unasked = e.unasked == 1;
   portEXIT_CRITICAL(&info_mux);
-  info_gen = info_gen + 1;
+  info_changed();
   // Which way up does not wait for the state machine, which holds a reload back while a dictation is in flight
   if (e.orient >= 0) orient_set_mode((orient_t)e.orient);
   app_sm_post(EV_SETTINGS_CHANGED);
@@ -385,6 +563,7 @@ static void worker_task(void *) {
   if (config_load_ui_prefs(&prefs) != ESP_OK) ESP_LOGW(TAG, "preferences not read; using the defaults");
   beeper_set_volume(prefs.beep_volume);
   settings_build();
+  phrases_build();
   record_build();
   setup_build();
   off_build();
@@ -392,6 +571,9 @@ static void worker_task(void *) {
   halo_nav_begin(RECORD);  // home is the main screen; Settings and the rest open over it, back — from the left edge
 #if UI_DEBUG
   halo_command("ui", dbg_command);
+  // The measurement harness (perf_bench.h, test/device/README.md)
+  halo_command("stt", perf_stt_command);
+  halo_command("kbd", perf_kbd_command);
 #endif
 
   HaloConfig cfg;
@@ -408,15 +590,15 @@ static void worker_task(void *) {
 #endif
   start_ok = halo_begin(update, draw, cfg);
   if (start_ok) {
-    // The clock stays at full speed. Halo would drop it to 80 MHz whenever the screen is still, by writing the clock
-    // registers directly. HaloWatch does that with its radios off; with Wi-Fi and Bluetooth running it is untried,
-    // and a third of the speed would also slow an upload or a burst of typing that happens under a still screen
+    // The clock stays at full speed while the screen is lit. Halo would drop it to 80 MHz whenever the screen is
+    // still, a dictation's upload or typing under a lit screen included; ui_power.h lets it do that only while the
+    // screen is dimmed or dark (pw_cpu)
     halo_cpu_scaling(false);
   }
   xSemaphoreGive(started);
 
   uint32_t info_at = 0, config_at = 0, erase_seen = config_erase_count();
-  bool config_seen = false;
+  bool config_seen = false, phrases_seen = false;
   for (;;) {
     // Its port commands and log (bring-up builds), then a 5 ms nap. Also when Halo refused to start: this loop is
     // what tells it, five seconds in, that the start was a good one, so that the next one is normal again
@@ -430,10 +612,106 @@ static void worker_task(void *) {
     const int bt = __atomic_exchange_n(&bt_request, -1, __ATOMIC_RELAXED);
     if (bt >= 0 && !DEMO && (prefs.bluetooth != 0) != (bt != 0)) {
       prefs.bluetooth = bt != 0;
-      prefs_changed();
+      // Stored at once, not a moment later as a tap on the screen is: the page may export right after, and reads the
+      // switch back from the store (a later save of the screen's own changes, if one is due, writes the same)
+      const ui_prefs_t p = prefs;
+      const esp_err_t err = config_save_ui_prefs(&p, erase_seen);
+      if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) ESP_LOGE(TAG, "could not store the preferences");
       job(JOB_BLE_SWITCH | JOB_INFO);
     }
-    const uint32_t todo = __atomic_exchange_n(&jobs, 0, __ATOMIC_RELAXED);
+    // Every preference at once, from a settings file imported on the settings page (the state machine hands them over
+    // once a save of it can apply): what a tap on each control would do, so the screen follows at its next frame (an
+    // open Display or Sound screen's slider too), the tones take the volume and the switch is thrown if it moved. Stored
+    // at once, not a moment later as a slider's drag is: the page reads them back from the store, for the next export
+    portENTER_CRITICAL(&prefs_req_mux);
+    const bool asked = prefs_requested;
+    const ui_prefs_t ask = prefs_request;
+    const uint32_t ask_erase = prefs_request_erase;
+    prefs_requested = false;
+    portEXIT_CRITICAL(&prefs_req_mux);
+    // Against the erase count of the save that brought them, not this loop's: an erase from the page after that save
+    // makes them the device's as it was, and the store refuses them
+    const esp_err_t ask_err = asked && !DEMO ? config_save_ui_prefs(&ask, ask_erase) : ESP_OK;
+    if (asked && !DEMO && ask_err == ESP_ERR_INVALID_STATE) {
+      ESP_LOGW(TAG, "a settings file's preferences dropped: the device was erased after the save that brought them");
+    } else if (asked && !DEMO) {
+      if (ask_err != ESP_OK) ESP_LOGE(TAG, "could not store the preferences");
+      const bool bt_switched = (ask.bluetooth != 0) != (prefs.bluetooth != 0);
+      // The file's values win over a change made on the screen and not saved yet: this replaces it. prefs_save_at stays
+      // as it is, so that a change the frame task makes after this line is still saved; a save already due writes the
+      // file's values again
+      prefs = ask;
+      // The screen wakes, as for a button: dimmed or dark, it was so under the old Always On and dimming, which the
+      // frame looks at only on the way there; lit, the time to dim starts again under the new ones
+      model_prefs_taken = true;
+      halo_frame_wake();
+      beeper_set_volume(prefs.beep_volume);
+      // The rest of the save (rotation, layout, Send key, Updates) is in the store now too: the screens read it again
+      uint32_t bits = JOB_INFO;
+      if (bt_switched) bits |= JOB_BLE_SWITCH;
+      job(bits);
+      ESP_LOGI(TAG, "preferences taken from a settings file");
+    }
+    // An erase from the settings page wipes the preferences, the settings and the PIN along with the credentials.
+    // What is held here is then of the device as it was: a preference changed a moment ago and not yet saved must not
+    // be written over the defaults, nor a stored setting changed on the screen and not yet stored (the store itself
+    // refuses either if it slips in after this look), the defaults are read in, the screens' copy of the stored
+    // settings follows ("without asking" is off again), and the PIN the Wi-Fi screen shows is no longer the one that
+    // works — that screen asks for the new one when it is up. First of all: what follows must see the store as it is
+    const uint32_t erased = config_erase_count();
+    if (erased != erase_seen) {
+      erase_seen = erased;
+      prefs_save_at = 0;
+      job_layout = -1;
+      job_send_key = -1;
+      job_orient = -1;
+      job_unasked = -1;
+      ui_prefs_t p = prefs;
+      if (config_load_ui_prefs(&p) == ESP_OK) {
+        const bool bt_changed = p.bluetooth != prefs.bluetooth;
+        prefs = p;
+        halo_frame_wake();
+        beeper_set_volume(p.beep_volume);
+        if (bt_changed) job(JOB_BLE_SWITCH);
+      }
+      info_pin("");
+      info_refresh(true);
+      phrases_refresh();  // gone with the rest
+    }
+    // A stored setting changed on the screen, stored before any job is looked at: a request to flash that arrives as
+    // "without asking" is switched off must find it off in the store
+    const int layout = __atomic_exchange_n(&job_layout, -1, __ATOMIC_RELAXED);
+    const int send_key = __atomic_exchange_n(&job_send_key, -1, __ATOMIC_RELAXED);
+    const int orient = __atomic_exchange_n(&job_orient, -1, __ATOMIC_RELAXED);
+    const int unasked = __atomic_exchange_n(&job_unasked, -1, __ATOMIC_RELAXED);
+    const bool stored = layout >= 0 || send_key >= 0 || orient >= 0 || unasked >= 0;
+    if (stored) store_setting(layout, send_key, orient, unasked, erase_seen);
+    uint32_t todo = __atomic_exchange_n(&jobs, 0, __ATOMIC_RELAXED);
+    // A computer asked to flash. Whether to ask is read from the store now, not from what the screens last read
+    // (info): a page that just switched "without asking" off must be obeyed at once. Asked: the question goes up.
+    // Not to be asked: the layer shows the restart, and the device goes, as if Restart had been tapped
+    if (todo & JOB_UPDATE_ASKED) {
+      static app_config_t cfg;  // large: not on this task's stack
+      // In demo mode (begun since the request) only the question: demo mode never restarts anything
+      const bool unasked = !DEMO && config_load(&cfg) == ESP_OK && cfg.update_unasked;
+      memset(&cfg, 0, sizeof(cfg));  // it held both secrets
+      if (unasked) ESP_LOGW(TAG, "set to update without asking: restarting into the bootloader");
+      upd_unasked = unasked;
+      __atomic_fetch_add(&upd_asked, 1, __ATOMIC_RELAXED);
+      halo_frame_wake();
+      if (unasked) todo |= JOB_BOOTLOADER;
+    }
+    // Restart, on the question the computer's request raised. Typing stops first: the typing task lets go of any key
+    // it holds while USB and Bluetooth are still up (a key left down over Bluetooth would repeat on the computer until
+    // the link timed out). Then the network is left, as switching off does, so that the access point lets the device
+    // straight back in after the flash (net_wifi.c); the half second is for both. Never returns
+    if (todo & JOB_BOOTLOADER) {
+      ESP_LOGW(TAG, "restarting into the ROM bootloader, to be flashed");
+      net_wifi_leave();
+      // Again and again: a typing job that starts meanwhile clears the flag it finds (hid_kbd.c)
+      for (int i = 0; i < 10; i++) hid_kbd_abort(), vTaskDelay(pdMS_TO_TICKS(50));
+      hid_kbd_restart_to_bootloader();
+    }
     if (todo & (JOB_PIN | JOB_PIN_NEW)) {
       char pin[8] = "";
       if (todo & JOB_PIN_NEW) provisioning_new_pin(pin, sizeof(pin));
@@ -450,28 +728,9 @@ static void worker_task(void *) {
     if (todo & JOB_BLE_PAIR) ble_kbd_open_pairing();
 #endif
     if (todo & JOB_BEEP) beeper_set_volume(prefs.beep_volume), beeper_play(BEEP_PRESS);
-    const int layout = __atomic_exchange_n(&job_layout, -1, __ATOMIC_RELAXED);
-    const int send_key = __atomic_exchange_n(&job_send_key, -1, __ATOMIC_RELAXED);
-    const int orient = __atomic_exchange_n(&job_orient, -1, __ATOMIC_RELAXED);
-    const bool stored = layout >= 0 || send_key >= 0 || orient >= 0;
-    if (stored) store_setting(layout, send_key, orient);
-    // An erase from the settings page wipes the preferences and the PIN along with the credentials. What is held here
-    // is then of the device as it was: a preference changed a moment ago and not yet saved must not be written over
-    // the defaults (the store itself refuses one that slips in after this look), the defaults are read in, and the
-    // PIN the Wi-Fi screen shows is no longer the one that works — that screen asks for the new one when it is up
-    const uint32_t erased = config_erase_count();
-    if (erased != erase_seen) {
-      erase_seen = erased;
-      prefs_save_at = 0;
-      ui_prefs_t p = prefs;
-      if (config_load_ui_prefs(&p) == ESP_OK) {
-        const bool bt_changed = p.bluetooth != prefs.bluetooth;
-        prefs = p;
-        beeper_set_volume(p.beep_volume);
-        if (bt_changed) job(JOB_BLE_SWITCH);
-      }
-      info_pin("");
-    }
+    // The phrases: once at the start, so that the list is there when it is first opened; then whenever it opens, and
+    // after a save from the settings page
+    if ((todo & JOB_PHRASES) || !phrases_seen) phrases_refresh(), phrases_seen = true;
     const uint32_t save_at = prefs_save_at;
     if (save_at && (int32_t)(halo_ms() - save_at) >= 0) {
       prefs_save_at = 0;
@@ -541,11 +800,16 @@ extern "C" size_t halo_serial_out(const uint8_t *buf, size_t n) {
 #endif
 
 // ---------- ui.h ----------
+// A setter that changes something wakes the frames (halo_frame_wake): a still screen computes a frame only every few
+// refreshes (ui_power.h), and what is told here shows, or wakes the screen, at the next refresh, as on a moving one.
+// The state machine repeats several of them twice a second whether or not anything changed; those wake nothing. The
+// microphone's level, two hundred times a second, never does: only a recording shows it (and the screen is not still)
 extern "C" esp_err_t ui_init(void) {
 #if !CONFIG_VOCAKEY_ENABLE_HID
   // Halo's screenshot and trace dumps are binary: the console must not turn their 0x0A bytes into CR LF
   usb_serial_jtag_vfs_set_tx_line_endings(ESP_LINE_ENDINGS_LF);
 #endif
+  net_device_name(dev_name, sizeof(dev_name));  // here, on app_main's task: the frame task only reads it
   started = xSemaphoreCreateBinary();
   if (!started) return ESP_ERR_NO_MEM;
   // Core 1: Halo's interrupts (the panel's TE line, its DMA, the touch chip) land on the core that starts it, and
@@ -555,11 +819,14 @@ extern "C" esp_err_t ui_init(void) {
   return start_ok ? ESP_OK : ESP_FAIL;
 }
 
-#define MODEL_SET(field, value)       \
-  do {                                \
-    portENTER_CRITICAL(&model_mux);   \
-    model.field = (value);            \
-    portEXIT_CRITICAL(&model_mux);    \
+#define MODEL_SET(field, value)               \
+  do {                                        \
+    const auto v_ = (value);                  \
+    portENTER_CRITICAL(&model_mux);           \
+    const bool changed_ = model.field != v_;  \
+    model.field = v_;                         \
+    portEXIT_CRITICAL(&model_mux);            \
+    if (changed_) halo_frame_wake();          \
   } while (0)
 
 extern "C" void ui_set_state(app_state_t state) {
@@ -568,8 +835,10 @@ extern "C" void ui_set_state(app_state_t state) {
   // the new one only once it has stored samples, which is after the press tone it leaves out, some frames from now.
   // Zeroed together with the state, no frame can show "Listening" over the last recording's timer and ring
   if (state == ST_RECORDING && model.state != ST_RECORDING) model.clip_ms = 0;
+  const bool changed = model.state != state;
   model.state = state;
   portEXIT_CRITICAL(&model_mux);
+  if (changed) halo_frame_wake();
 }
 
 extern "C" void ui_set_level(int percent) {
@@ -583,6 +852,46 @@ extern "C" void ui_set_clip(uint32_t ms, int peak) {
 
 extern "C" void ui_note_hw_button(void) {
   model_hw_button = true;
+  halo_frame_wake();
+}
+
+extern "C" bool ui_menu_take(bool boot) {
+  // The top or the bottom one as the picture is turned now: as the person holding it saw the two when they pressed.
+  // What is open as the last frame left it, if that was under a second ago: frames run at least 15 times a second,
+  // dimmed or dark, so an older one means a frame task that has stopped, and BOOT then dictates as it does with no
+  // screen at all
+  // mk_at first, the clock after: a frame that runs between the two then only makes the clock later. The other way
+  // round a frame could stamp mk_at after the clock was read, and the difference wrap to a stale one
+  const uint32_t at = mk_at;
+  if (!start_ok || (int32_t)((uint32_t)(esp_timer_get_time() / 1000) - at) > 1000) return false;
+  const menukey_role_t role = menukey_role(boot, halo_flipped());
+  const uint8_t st = mk_state;
+  if (!menukey_is_menus(role, st & MK_SHOWN, st & MK_CLOSING)) return false;
+  __atomic_fetch_or(&mk_queue, 1u << role, __ATOMIC_RELAXED);
+  halo_frame_wake();
+  return true;
+}
+
+extern "C" void ui_ask_update(void) {
+  // The worker reads whether to ask, and then raises the question (upd_asked). Demo mode: the question, always
+  // (its own counter, not the model, which demo mode does not read), and nothing that could restart. Demo mode asked
+  // for and not yet begun (it begins at the next frame) counts: `ui demo 1` and then at once `ui ask update`
+#if UI_DEBUG
+  const bool demo_now = DEMO || dbg.want_demo;
+#else
+  const bool demo_now = DEMO;
+#endif
+  if (demo_now) {
+    upd_unasked = false;
+    __atomic_fetch_add(&upd_asked, 1, __ATOMIC_RELAXED);
+    halo_frame_wake();
+    return;
+  }
+  __atomic_fetch_or(&jobs, JOB_UPDATE_ASKED, __ATOMIC_RELAXED);
+}
+
+extern "C" void ui_full_speed(void) {
+  pw_cpu(true);  // ui_power.h
 }
 
 extern "C" void ui_set_wifi(bool connected) {
@@ -607,8 +916,10 @@ extern "C" void ui_set_pending(bool pending) {
 
 static void model_text(char *dst, size_t cap, const char *text) {
   portENTER_CRITICAL(&model_mux);
+  const bool changed = strncmp(dst, text ? text : "", cap - 1) != 0;
   strlcpy(dst, text ? text : "", cap);
   portEXIT_CRITICAL(&model_mux);
+  if (changed) halo_frame_wake();
 }
 
 extern "C" void ui_set_status(const char *text) {
@@ -621,8 +932,10 @@ extern "C" void ui_set_error(const char *text) {
 
 extern "C" void ui_clear_msg(void) {
   portENTER_CRITICAL(&model_mux);
+  const bool changed = model.status[0] || model.error[0];
   model.status[0] = model.error[0] = 0;
   portEXIT_CRITICAL(&model_mux);
+  if (changed) halo_frame_wake();
 }
 
 // The QR code's modules, as the generator hands them over
@@ -655,6 +968,7 @@ extern "C" void ui_show_setup(const prov_info_t *info, bool can_exit) {
   model.prov = *info;
   model.setup = true, model.setup_exit = can_exit, model.setup_gen++;
   portEXIT_CRITICAL(&model_mux);
+  halo_frame_wake();
 }
 
 extern "C" void ui_show_main(void) {
@@ -663,10 +977,25 @@ extern "C" void ui_show_main(void) {
 
 extern "C" void ui_show_bluetooth(void) {
   bt_show_until = (halo_ms() + 1000) | 1;
+  halo_frame_wake();
 }
 
 extern "C" void ui_set_bluetooth(bool on) {
   bt_request = on;
+}
+
+extern "C" void ui_set_prefs(const ui_prefs_t *p, uint32_t erase_count) {
+  portENTER_CRITICAL(&prefs_req_mux);
+  prefs_request = *p;
+  prefs_request_erase = erase_count;
+  prefs_requested = true;
+  portEXIT_CRITICAL(&prefs_req_mux);
+}
+
+extern "C" void ui_phrases_changed(void) {
+  // Not job(): in demo mode too. Reading them only changes the list the screen shows outside demo mode, and a demo
+  // that ignored the save would leave the old list up after it
+  __atomic_fetch_or(&jobs, JOB_PHRASES, __ATOMIC_RELAXED);
 }
 
 extern "C" uint8_t ui_pwr_event(void) {
@@ -675,7 +1004,16 @@ extern "C" uint8_t ui_pwr_event(void) {
   // Held past a tap, PWR is on its way to switching the board off, which the power chip does whatever mode this is
   // in: the countdown (ui_off.h) shows in demo mode too, and lights a dimmed screen
   off_event(ev);
-  if (ev & HALO_PWR_LONG) model_hw_button = true;
-  if (DEMO) return 0;  // demo mode: PWR's Undo stays on the board
-  return (ev & HALO_PWR_CLICK ? UI_PWR_CLICK : 0) | (ev & HALO_PWR_LONG ? UI_PWR_LONG : 0);
+  const uint8_t net = off_network();
+  if (ev & HALO_PWR_LONG) {
+    model_hw_button = true;
+    halo_frame_wake();  // a tap wakes it by the caller's ui_note_hw_button(), after its tone
+  }
+  // A tap with a menu open is the menu's: handed to it here, where it is told once whether a menu is open, so that it
+  // cannot also be taken for an Undo by a caller that looks again and finds the menu just closed. In demo mode too
+  const uint8_t menu = (ev & HALO_PWR_CLICK) && ui_menu_take(false) ? UI_PWR_MENU : 0;
+  // Demo mode: PWR's Undo stays on the board, and so does the network (a rejoin still goes out: harmless if nothing
+  // was left, and the way back if demo mode began during the hold)
+  if (DEMO) return (net & UI_PWR_STAY) | menu;
+  return (ev & HALO_PWR_CLICK && !menu ? UI_PWR_CLICK : 0) | (ev & HALO_PWR_LONG ? UI_PWR_LONG : 0) | net | menu;
 }

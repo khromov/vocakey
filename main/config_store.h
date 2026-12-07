@@ -18,6 +18,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/phrases.h"
 #include "esp_err.h"
 
 #ifdef __cplusplus
@@ -34,8 +35,11 @@ extern "C" {
 #define CONFIG_STT_LANGUAGE_CAP 16
 #define CONFIG_KBD_LAYOUT_CAP  16
 
+/* The settings page (frontend/) reads these, and each field's limit above, from this file when it
+ * is built (before every firmware build): the endpoint and model fields start with them, and their
+ * reset buttons put them back. */
 #define CONFIG_DEFAULT_STT_URL   "https://api.openai.com/v1/audio/transcriptions"
-#define CONFIG_DEFAULT_STT_MODEL "gpt-4o-mini-transcribe"
+#define CONFIG_DEFAULT_STT_MODEL "gpt-transcribe"
 
 /* What the Send button strikes. Enter is the safe default; the modified forms
  * are what chat apps (Slack, Discord, iMessage on macOS) bind to "send" so a
@@ -82,8 +86,21 @@ typedef struct {
      * with, not a preference of ours: the host interprets our scancodes
      * through whatever layout it has set. */
     char kbd_layout[CONFIG_KBD_LAYOUT_CAP];
+    /* "Accept any certificate": an https:// endpoint is used without checking
+     * its certificate at all, for a server with a self-signed one. Off by
+     * default, and off in a record that predates it. It is stored as a
+     * fingerprint of the endpoint it was turned on for, and reads back on
+     * only while the endpoint is still that one: a URL changed any other way
+     * (firmware that does not know the switch, say) is checked again. */
+    bool stt_insecure;
     send_key_t send_key;
     orient_t orientation; /* never a legacy value after config_load() */
+    /* "Update firmware without asking": a computer's request to restart into
+     * the bootloader (core/updreq.h) is acted on at once, with no question on
+     * the screen. Off by default, and off in a record that predates it: any
+     * computer the keyboard is plugged into can then flash it. Set on the
+     * device (Settings, Updates) or on the settings page. */
+    bool update_unasked;
 } app_config_t;
 
 /* Reads NVS into *cfg. Missing keys yield empty strings, not an error.
@@ -99,7 +116,11 @@ esp_err_t config_save(const app_config_t *cfg);
  * with the lock held: it must only touch *cfg. Returns what the load or the
  * save returned; after a failed load nothing is saved. */
 typedef void (*config_edit_fn)(app_config_t *cfg, void *arg);
-esp_err_t config_update(config_edit_fn edit, void *arg);
+/* erase_count is config_erase_count() as the caller last saw it: if the store
+ * has been erased since, nothing is saved and ESP_ERR_INVALID_STATE comes
+ * back, so that an edit made before an erase cannot write itself into the
+ * erased store (config_save_ui_prefs does the same). */
+esp_err_t config_update(config_edit_fn edit, void *arg, uint32_t erase_count);
 
 /* True once an SSID is stored. The API key is allowed to be absent for local
  * transcription servers that do not use bearer authentication. */
@@ -109,7 +130,6 @@ bool config_is_provisioned(const app_config_t *cfg);
  * to the OpenAI defaults so firmware upgrades preserve existing behaviour. */
 const char *config_stt_url(const app_config_t *cfg);
 const char *config_stt_model(const app_config_t *cfg);
-bool config_stt_uses_tls(const app_config_t *cfg);
 
 /* Empty maps to "us" — records written before layouts were configurable keep
  * typing exactly as they did. */
@@ -117,8 +137,9 @@ const char *config_kbd_layout(const app_config_t *cfg);
 
 /* Preferences set on the device itself, by the UI. Same namespace as the rest
  * (so "Erase stored credentials" resets them too), but loaded and saved on
- * their own: the settings page never reads or writes them, and saving one
- * never rewrites the credentials. */
+ * their own, and saving one never rewrites the credentials. The settings page
+ * reads them only for a settings file, and a save from an imported one hands
+ * them to the UI through the state machine (ui_set_prefs), which stores them. */
 #define UI_PREFS_BRIGHTNESS_MAX     8
 #define UI_PREFS_DIM_NEVER          0 /* dim_s: the screen never dims */
 #define UI_PREFS_DIM_MIN_S          15
@@ -128,6 +149,14 @@ const char *config_kbd_layout(const app_config_t *cfg);
 #define UI_PREFS_DEFAULT_DIM_S      30
 #define UI_PREFS_DEFAULT_BEEP_VOL   65
 #define UI_PREFS_DEFAULT_BLUETOOTH  1
+
+/* The dimming times the Display screen offers (ui_settings.h's DIM_S): the
+ * only ones a settings file's save may set, so that the screen can name what
+ * is stored. */
+static inline bool ui_prefs_dim_offered(unsigned s)
+{
+    return s == UI_PREFS_DIM_NEVER || s == 15 || s == 30 || s == 60 || s == 300;
+}
 
 typedef struct {
     uint8_t  brightness;  /* 0..8, a step index; default 6 */
@@ -146,6 +175,37 @@ esp_err_t config_load_ui_prefs(ui_prefs_t *out);
  * they are preferences of the device as it was before the erase, nothing is
  * written, and the answer is ESP_ERR_INVALID_STATE. */
 esp_err_t config_save_ui_prefs(const ui_prefs_t *prefs, uint32_t erase_count);
+
+/* The phrases (core/phrases.h), written on the settings page. Kept apart from
+ * app_config_t, whose copies (the state machine's, the settings page's, the
+ * UI's) would otherwise each carry 4 KB of them, and in the same namespace, so
+ * an erase takes them. Stored as one NVS value, so that a save replaces the
+ * whole list or, failing, leaves the old one: never half of each.
+ *
+ * The list: in its stored order, with no empty ones. Nothing stored (or no
+ * namespace yet) is no phrases.
+ *
+ * Its generation: a number that changes with every save of the phrases and
+ * every erase, since power-on. A phrase is named by its place in the list (k,
+ * from 0), and a place means a phrase only in the list it was read from: a
+ * reader that names one later says which generation it read.
+ *
+ * config_each_phrase() hands them over one at a time, so that a reader that
+ * wants only the start of each needs no room for all ten: fn gets each phrase
+ * in turn, `text` valid only during the call, and runs with the store's lock
+ * held, so it must not call into config_*. *gen (may be NULL): the list's
+ * generation. */
+typedef void (*config_phrase_fn)(int k, const char *text, void *arg);
+esp_err_t config_each_phrase(config_phrase_fn fn, void *arg, uint32_t *gen);
+esp_err_t config_load_phrases(phrases_t *out, uint32_t *gen);
+/* Phrase k of the list of generation `gen` into out (PHRASES_BYTES_MAX + 1
+ * bytes for any phrase to fit). ESP_ERR_INVALID_STATE: the list has changed
+ * since; ESP_ERR_NOT_FOUND: it is shorter; ESP_ERR_INVALID_SIZE: the phrase
+ * does not fit in out (nothing of it is copied). */
+esp_err_t config_load_phrase(int k, uint32_t gen, char *out, size_t cap);
+/* The whole list, replacing the stored one. ESP_ERR_INVALID_SIZE: it is over
+ * PHRASES_BYTES_MAX (phrases_add() never makes such a list). */
+esp_err_t config_save_phrases(const phrases_t *phrases);
 
 /* The LAN settings page's PIN. Kept in the same namespace as everything else,
  * so erasing the credentials takes it too. Load returns ESP_ERR_NOT_FOUND

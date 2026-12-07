@@ -4,11 +4,12 @@ VocaKey
 Formerly TapTalk Keyboard, forked from jrfferreira/taptalk-keyboard
 (https://github.com/jrfferreira/taptalk-keyboard).
 
-The original source in this repository is dedicated to the public domain under
-CC0 1.0 Universal. See LICENSE.
+The original source in this repository is under the MIT License. See LICENSE.
+The upstream project it was forked from was dedicated to the public domain under
+CC0 1.0 Universal.
 
 The exceptions are derived from HaloWatch (see below) and stay under its MIT
-License:
+License, with HaloWatch's copyright notice:
 
   components/halo/patches/*.patch
     Changes to HaloWatch's Halo library, applied at build time to a copy of its

@@ -18,7 +18,18 @@ test/host/test_formdec
 test/host/test_dnsreply
 test/host/test_jsonesc
 test/host/test_typeplan
+test/host/test_pace
 test/host/test_undo
+test/host/test_tonegate
+test/host/test_cleanup
+test/host/test_sttresp
+test/host/test_typesnap
+test/host/test_phrases
+test/host/test_updreq
+test/host/test_menukey
+test/host/test_devname
+test/host/test_cleanup_equiv
+test/host/test_cleanup_equiv_o2
 test/host/gen_fixtures
 *.dSYM/
 

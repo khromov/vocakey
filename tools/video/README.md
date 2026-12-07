@@ -45,7 +45,9 @@ Rules:
   never `power`, `boot`, `flip` or `ui demo 0` in the middle of work. Scenes cannot contain them. (`pwr long` and
   `pwr edge` type nothing: they put up and take down the countdown that holding PWR shows, with no power-off behind
   it. In demo mode, like every other synthetic press.)
-- Demo mode cannot stop the **physical BOOT button**: it starts a real dictation. Nobody touches the board during a
+- `ui key boot|pwr` presses BOOT or PWR for an open menu (the bottom one goes back, or is Not now on the update
+  question), and nothing when no menu takes it. It acts as a real press would, so it is demo mode only, like `tap`.
+- Demo mode cannot stop the **physical BOOT button**: on the main screen it starts a real dictation. Nobody touches the board during a
   take (a real finger on the glass would also become part of the take).
 - Demo mode is not stored: a reset or a reflash ends it (and the next capture turns it on again).
 - Flash only bring-up builds (`sdkconfig.bringup`); never the HID build, never `esptool erase-*`.
@@ -165,9 +167,9 @@ States and the world (each is a `ui` override; they can also be used at any time
 | `clip auto\|MS\|from MS` | the recording's length (timer and ring); auto counts from when the state turned to listening; `from MS` counts the same way but starts at MS, as if the recording were already that far along |
 | `ssid TEXT`, `ip TEXT`, `pin TEXT` | what the Wi-Fi pages show |
 | `setup on\|back\|off` | the setup screen (back: with its Back button) |
-| `hotspot SSID PASSWORD` | the setup screen's network and QR code (world line or any time) |
+| `hotspot SSID PASSWORD` | the setup screen's network and QR code, and the name the Bluetooth page shows (on the device they are one name; VocaKey-5E1A, made up, until a scene gives one) (world line or any time) |
 | `set KEY N` | a setting as the screens show it: layout 0–13, sendkey 0–3, rotation 0–2, bright 0–8, alwayson 0/1, dim (s, 0 never), volume 0–100, bluetooth 0/1 |
-| `ui …` | a `ui` override directly (state, setup, pending, wifi, ble, bonded, host, usb, level, voice, clip, batt, error, status, ssid, ip, pin, set, hotspot) |
+| `ui …` | a `ui` override directly (state, setup, pending, wifi, ble, bonded, host, usb, level, voice, clip, batt, error, status, ssid, ip, pin, set, hotspot, phrases) |
 
 Touch (Halo's synthetic finger; coordinates are the 368×448 screen's, as in the PNGs):
 
@@ -182,8 +184,8 @@ Touch (Halo's synthetic finger; coordinates are the 368×448 screen's, as in the
 | `back` | close the top screen (Halo's `back` command: the same animation as a released back swipe) |
 | `wait` | nothing (a timed line that only marks time) |
 
-Targets: `talk` 184,224 (the big button) · `undo` 56,224 · `send` 312,224 · `settings` 184,362 (gear) ·
-`center`. The Wi-Fi page has no button of its own on the main screen: it is the first card in Settings.
+Targets: `talk` 184,224 (the big button) · `undo` 56,224 · `send` 312,224 · `settings` 104,362 (gear) ·
+`phrases` 264,362 (speech bubble) · `center`. The Wi-Fi page has no button of its own on the main screen: it is the first card in Settings.
 
 The macro **`talk S [voice SEED | quiet]`** is a dictation as the real device plays it: the big button held for S
 seconds; one frame after the finger lands (as the state machine answers) the state turns to listening with a voice
@@ -202,7 +204,7 @@ Places on the other screens (at rest):
 |---|---|
 | Settings list, scrolled to the top | Wi-Fi card y 188 · Bluetooth card y 300 (x anywhere 30–338); the rest after scrolling |
 | Wi-Fi page | New PIN 184,316 · Setup hotspot 184,390 |
-| Bluetooth page | the switch 184,106 · Pair a computer 184,316 · Forget computer 184,390 (tap twice within 3 s) |
+| Bluetooth page | the switch 184,134 · Pair a computer 184,316 · Forget computer 184,390 (tap twice within 3 s) |
 | Display page | brightness − 60,142 / + 308,142 · Always On 184,228 · Dim after 184,300 · Rotation 184,372 |
 | Sound page | volume − 60,212 / + 308,212 |
 | Setup screen | Back 62,44 |
@@ -233,7 +235,7 @@ frame    25 ( 0.417 s): ui state listening; ui voice 1
 frame   157 ( 2.617 s): ui voice off; ui state transcribing
 frame   204 ( 3.400 s): ui state typing
 frame   234 ( 3.900 s): ui state ready; ui pending 1
-frame   270 ( 4.500 s): tap 184 362
+frame   270 ( 4.500 s): tap 104 362
 frame   318 ( 5.300 s): fling 184 300 1400 220 up
 frame   384 ( 6.400 s): swipe right edge
 end: 444 frames = 7.400 s
@@ -368,11 +370,12 @@ in `ui.cpp` and the screens that compile to the identical shipping code when `CO
 
 | command | |
 |---|---|
-| `ui` | status: `ui: demo=… want=… grab=… home=… frames=… clock_us=…` and the overrides |
+| `ui` | status: `ui: demo=… want=… grab=… home=… menu=… closing=… flip=… frames=… clock_us=…` and the overrides |
 | `ui demo 1\|0` | demo mode, taken at the start of the next frame (so the clock must run, or a `step` must come, for it to change; `ui` shows `want` at once and `demo` when it has) |
 | `ui state/setup/pending/wifi/ble/bonded/host/usb/level/voice/clip/batt/error/status/ssid/ip/pin …` | overrides (see the header) |
 | `ui set KEY N`, `ui hotspot SSID PASS` | demo mode only |
 | `ui off` | every override off — demo mode stays as it is |
+| `ui key boot\|pwr` | BOOT or PWR pressed for an open menu (`core/menukey.h`); nothing when no menu takes it. Like `tap`: demo mode only |
 | `ui grab on\|off` | render every computed frame (1 MB of PSRAM, 12 KB internal RAM while on) / stop and free |
 | `ui grab [key] [N]` | send frame N since `ui grab on` (waits up to 2 s), as changes or whole |
 | `ui grab again` | the last frame sent, whole |

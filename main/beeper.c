@@ -5,11 +5,14 @@
 
 #include "audio_capture.h"
 #include "board.h"
+#include "core/tonegate.h"
 #include "esp_codec_dev.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "psram_task.h"
 
 static const char *TAG = "beep";
 
@@ -27,21 +30,44 @@ typedef struct {
     uint16_t ms;
 } tone_spec_t;
 
+#define RELEASE_MS 40
+/* The longest a tone can be (MAX_MS). It once asked for 70 ms, which render()
+ * cut to 60, so 60 ms is what has always played. */
+#define ERROR_MS 60
+_Static_assert(BEEP_PRESS_MS <= MAX_MS && RELEASE_MS <= MAX_MS && ERROR_MS <= MAX_MS,
+               "a tone longer than MAX_MS is cut short by render()");
+
 /* A press that starts a recording should sound like a start: brief and bright.
  * The release falls, so the pair reads as open-then-close without either being
  * long enough to intrude. */
 static const tone_spec_t TONES[] = {
     [BEEP_PRESS]   = {.freq_a = 1320, .freq_b = 0, .ms = BEEP_PRESS_MS},
-    [BEEP_RELEASE] = {.freq_a = 880, .freq_b = 0, .ms = 40},
+    [BEEP_RELEASE] = {.freq_a = 880, .freq_b = 0, .ms = RELEASE_MS},
     /* Falling, like the release, but two notes and longer. 440/330 Hz for 55 ms
      * was inaudible on this board's speaker, which barely reproduces anything
      * that low -- and with the screen dark, this tone is the only error report. */
-    [BEEP_ERROR]   = {.freq_a = 880, .freq_b = 622, .ms = 70},
+    [BEEP_ERROR]   = {.freq_a = 880, .freq_b = 622, .ms = ERROR_MS},
 };
 #define TONE_COUNT (sizeof(TONES) / sizeof(TONES[0]))
 
+/* How long the microphone still hears a tone after its last sample has left
+ * for the codec. The tone itself is done quickly: measured on the board, the
+ * press tone is heard from 9-13 ms after it is asked for until 43-47 ms, and
+ * is at the noise floor 2-4 ms later. But the room sends it back: in 8 real
+ * dictations a copy about 50 dB down, from the walls, arrived 40-55 ms after
+ * the tone and was over by 80-100 ms after it was asked for. Levelling raises
+ * that by 27-40 dB, into a faint beep at the start of the clip. 70 ms of
+ * ringing mutes until about 110 ms after the tone is asked for. Nobody starts
+ * talking that soon after hearing it, so a few ms too many cost nothing. */
+#define RING_US 70000
+
 static esp_codec_dev_handle_t s_spk;
 static QueueHandle_t s_queue;
+
+/* When the speaker sounds, for the recorder (beeper_window()). Updated by
+ * beeper_play() on any task and by the beeper task. */
+static portMUX_TYPE s_win_lock = portMUX_INITIALIZER_UNLOCKED;
+static tonegate_window_t s_win;
 static int16_t s_pcm[TONE_COUNT][MAX_SAMPLES];
 static size_t s_len[TONE_COUNT];
 
@@ -116,11 +142,19 @@ static void beep_task(void *arg)
             continue;
         }
         if (s_spk == NULL || (size_t)tone >= TONE_COUNT || s_len[tone] == 0 || s_volume == 0) {
+            portENTER_CRITICAL(&s_win_lock);
+            tonegate_dropped(&s_win);
+            portEXIT_CRITICAL(&s_win_lock);
             continue; /* muted since it was queued: drop it */
         }
         apply_volume();
-        const int bytes = (int)(s_len[tone] * sizeof(int16_t));
-        const int written = esp_codec_dev_write(s_spk, s_pcm[tone], bytes);
+        const int bytes      = (int)(s_len[tone] * sizeof(int16_t));
+        const int64_t now    = esp_timer_get_time();
+        const int written    = esp_codec_dev_write(s_spk, s_pcm[tone], bytes);
+        const int64_t length = (int64_t)s_len[tone] * 1000000 / RATE;
+        portENTER_CRITICAL(&s_win_lock);
+        tonegate_played(&s_win, now, length, BOARD_AUDIO_DMA_US, RING_US);
+        portEXIT_CRITICAL(&s_win_lock);
         if (written != ESP_CODEC_DEV_OK) {
             ESP_LOGW(TAG, "write failed (%d)", written);
         }
@@ -132,9 +166,26 @@ void beeper_play(beep_t tone)
     if (s_queue == NULL || s_spk == NULL || s_volume == 0) {
         return;
     }
+    /* Asked for before it is queued: the beeper task may play it the moment
+     * it is, and the recorder must already know a tone is coming. */
+    portENTER_CRITICAL(&s_win_lock);
+    tonegate_asked(&s_win, esp_timer_get_time());
+    portEXIT_CRITICAL(&s_win_lock);
     /* Never block. The caller may be the UI task on a touch-down; a dropped
      * beep is nothing, a stalled UI task is a frozen screen. */
-    (void)xQueueSend(s_queue, &tone, 0);
+    if (xQueueSend(s_queue, &tone, 0) != pdTRUE) {
+        portENTER_CRITICAL(&s_win_lock);
+        tonegate_dropped(&s_win);
+        portEXIT_CRITICAL(&s_win_lock);
+    }
+}
+
+void beeper_window(int64_t *from_us, int64_t *until_us)
+{
+    portENTER_CRITICAL(&s_win_lock);
+    *from_us  = s_win.from_us;
+    *until_us = s_win.until_us;
+    portEXIT_CRITICAL(&s_win_lock);
 }
 
 esp_err_t beeper_init(void)
@@ -173,9 +224,13 @@ esp_err_t beeper_init(void)
     if (s_queue == NULL) {
         return ESP_ERR_NO_MEM;
     }
-    /* Core 1, with audio. esp_codec_dev_write blocks for the duration of the
-     * tone, which is why it does not run on a caller's task. */
-    xTaskCreatePinnedToCore(beep_task, "beeper", 3072, NULL, 4, NULL, 1);
+    /* Core 1, with audio. Above every task that reacts to the same press (the
+     * state machine, the recorder), so the tone goes out the moment it is
+     * asked for. Writing it takes microseconds: there are free DMA buffers for
+     * a whole tone, and esp_codec_dev_write blocks only if tones queue up.
+     * Its stack is in PSRAM (psram_task.h): never start a flash operation
+     * (NVS...) from this task. */
+    task_create_psram_stack(beep_task, "beeper", 3072, NULL, 7, NULL, 1);
 
     ESP_LOGI(TAG, "speaker up: %d Hz, %d tones", RATE, (int)TONE_COUNT);
     return ESP_OK;

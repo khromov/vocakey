@@ -3,7 +3,8 @@
 //
 // It is not a screen in the navigation: the state machine puts it up (ui_show_setup) and takes it down
 // (ui_show_main) whatever is open, so it is a layer of its own that covers everything while M.setup is set; what was
-// open stays as it was underneath. It never dims.
+// open stays as it was underneath. It never dims. Where it has Back, the bottom hardware button is Back too
+// (core/menukey.h); the top one does nothing here.
 // Included from ui.cpp.
 
 // Top to bottom, over the whole height of the screen
@@ -16,7 +17,7 @@
 #define SU_PASS_Y 376.0f
 #define SU_URL_Y 412.0f
 
-static HaloItem su_head, su_hint, su_bg, su_ssid, su_pass, su_url;
+static Item su_head, su_hint, su_bg, su_ssid, su_pass, su_url;
 static Button su_back;
 static char su_ssid_s[40], su_pass_s[40], su_url_s[40];
 static uint32_t su_gen;

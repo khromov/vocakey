@@ -2,10 +2,13 @@
 
 #include <stdbool.h>
 
+#include "core/tonegate.h"
 #include "driver/i2s_std.h"
 #include "esp_check.h"
 #include "esp_codec_dev_defaults.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
 
 static const char *TAG = "board";
 
@@ -31,6 +34,40 @@ static i2s_chan_handle_t s_tx, s_rx;
 static bool s_tx_on, s_rx_on;
 static const audio_codec_data_if_t *s_data_if;
 static esp_codec_dev_handle_t s_mic, s_spk;
+
+/* 18 buffers of 5 ms: the same 90 ms the driver's default of 6 x 15 ms gave
+ * the microphone to ride out a stalled reader, in the same internal RAM. */
+#define DMA_BUFFERS 18
+
+/* When the microphone's buffers finished, for board_mic_read(). Written by
+ * the driver's callback, read by the capture task (on either core), so under
+ * a lock. RX_TIMES covers more buffers than the driver can hold unread. */
+#define RX_TIMES 32
+static portMUX_TYPE s_rx_lock = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t s_rx_done;    /* buffers finished since the channel was made */
+static uint32_t s_rx_dropped; /* of those, thrown away unread */
+static int64_t s_rx_done_at[RX_TIMES];
+static miclock_t s_miclock;
+
+static bool on_rx_done(i2s_chan_handle_t chan, i2s_event_data_t *event, void *ctx)
+{
+    (void)chan, (void)event, (void)ctx;
+    const int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL_ISR(&s_rx_lock);
+    s_rx_done_at[s_rx_done % RX_TIMES] = now;
+    s_rx_done++;
+    portEXIT_CRITICAL_ISR(&s_rx_lock);
+    return false;
+}
+
+static bool on_rx_dropped(i2s_chan_handle_t chan, i2s_event_data_t *event, void *ctx)
+{
+    (void)chan, (void)event, (void)ctx;
+    portENTER_CRITICAL_ISR(&s_rx_lock);
+    s_rx_dropped++;
+    portEXIT_CRITICAL_ISR(&s_rx_lock);
+    return false;
+}
 
 esp_err_t board_i2c_bus(i2c_master_bus_handle_t *out)
 {
@@ -101,6 +138,8 @@ esp_err_t board_audio_init(void)
     /* Send zeros when the writer falls behind, so a stalled beep goes quiet
      * instead of looping the last DMA buffer through the speaker. */
     chan_cfg.auto_clear = true;
+    chan_cfg.dma_frame_num = BOARD_AUDIO_DMA_FRAMES;
+    chan_cfg.dma_desc_num  = DMA_BUFFERS;
     ESP_RETURN_ON_ERROR(i2s_new_channel(&chan_cfg, &s_tx, &s_rx), TAG, "I2S%d channels",
                         (int)I2S_PORT);
 
@@ -125,6 +164,11 @@ esp_err_t board_audio_init(void)
     }
     if (err == ESP_OK) {
         err = i2s_channel_init_std_mode(s_rx, &std_cfg);
+    }
+    if (err == ESP_OK) {
+        /* Before enabling: the driver takes callbacks only on a stopped channel. */
+        const i2s_event_callbacks_t cbs = {.on_recv = on_rx_done, .on_recv_q_ovf = on_rx_dropped};
+        err = i2s_channel_register_event_callback(s_rx, &cbs, NULL);
     }
     if (err == ESP_OK) {
         err = i2s_channel_enable(s_rx);
@@ -242,4 +286,37 @@ esp_codec_dev_handle_t board_codec_speaker(void)
         s_spk = new_es8311("speaker", ESP_CODEC_DEV_WORK_MODE_DAC, ESP_CODEC_DEV_TYPE_IN_OUT);
     }
     return s_spk;
+}
+
+int board_mic_read(int16_t *pcm, int64_t *last_us)
+{
+    if (s_mic == NULL) {
+        return ESP_CODEC_DEV_WRONG_STATE;
+    }
+    portENTER_CRITICAL(&s_rx_lock);
+    const uint32_t before = s_rx_done;
+    portEXIT_CRITICAL(&s_rx_lock);
+
+    const int64_t t0 = esp_timer_get_time();
+    const int err    = esp_codec_dev_read(s_mic, pcm, BOARD_AUDIO_DMA_FRAMES * sizeof(int16_t));
+    const int64_t t1 = esp_timer_get_time();
+    if (err != ESP_CODEC_DEV_OK) {
+        return err;
+    }
+
+    /* A read that found a buffer waiting returns in microseconds; one that
+     * had to wait for the next took most of a buffer's 5 ms. */
+    const bool waited = t1 - t0 >= BOARD_AUDIO_DMA_US / 2;
+    int64_t at        = t1;
+    portENTER_CRITICAL(&s_rx_lock);
+    const uint32_t after = s_rx_done;
+    if (after != 0) {
+        const uint32_t idx = miclock_next(&s_miclock, before, after, s_rx_dropped, waited);
+        const uint32_t age = after - 1 - idx;
+        at = age < RX_TIMES ? s_rx_done_at[idx % RX_TIMES]
+                            : s_rx_done_at[(after - 1) % RX_TIMES] - (int64_t)age * BOARD_AUDIO_DMA_US;
+    }
+    portEXIT_CRITICAL(&s_rx_lock);
+    *last_us = at;
+    return ESP_CODEC_DEV_OK;
 }

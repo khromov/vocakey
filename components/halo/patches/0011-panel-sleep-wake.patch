@@ -1,0 +1,162 @@
+diff --git a/libraries/Halo/src/Halo.h b/libraries/Halo/src/Halo.h
+index 2661211..00a5323 100644
+--- a/libraries/Halo/src/Halo.h
++++ b/libraries/Halo/src/Halo.h
+@@ -57,10 +57,12 @@ bool halo_begin(HaloUpdate update, HaloDraw draw, const HaloConfig &cfg = HaloCo
+ void halo_loop();  // in loop(): commands from the port, the log, instruments
+ void halo_brightness(uint8_t level);
+ // Screen: turn the panel off (commands 0x28 and Sleep In 0x10: the panel stops scanning, its boosters stop, the TE
+-// signal goes quiet — frames run on a timeout, 20 a second) — the board keeps running and update is called, but
+-// nothing is drawn or sent (the CPU drops to 80 MHz) and touches are not taken; on — Sleep Out, the registers again
+-// and 0x29, the whole screen redrawn: the picture is visible ~120 ms later. For a smooth brightness change —
+-// halo_brightness every frame
++// signal goes quiet — update runs by the clock instead, 20 times a second, 15 with halo_frame_every(4), and at once
++// on halo_frame_wake) — the board keeps running and update is called, but nothing is drawn or sent (the CPU drops to
++// 80 MHz) and touches are not taken (halo_finger stays up; halo_touch_samples still has them); on — at the next
++// update: Sleep Out, the registers again, the whole screen redrawn into the panel's memory and only then 0x29, so the
++// first picture shown is the new one, whole: ~10 ms after the request for the first band, visible ~120 ms after Sleep
++// Out (the panel's boosters). For a smooth brightness change — halo_brightness every frame
+ void halo_display_on(bool on);
+ bool halo_display_is_on();
+ // The panel's Idle Mode (0x39; off — 0x38): it refreshes at 15 Hz instead of 60 and shows only 8 colours — each channel
+diff --git a/libraries/Halo/src/halo_display.cpp b/libraries/Halo/src/halo_display.cpp
+index 0b6a3a0..d31f203 100644
+--- a/libraries/Halo/src/halo_display.cpp
++++ b/libraries/Halo/src/halo_display.cpp
+@@ -236,10 +236,13 @@ void hd_wait_idle() {
+ }
+ 
+ static uint8_t cur_bright;  // the last brightness sent (re-sent after a Sleep Out or a reset)
++static bool asleep;          // Sleep In sent last, not Sleep Out (hd_set_power)
+ 
+ void hd_set_brightness(uint8_t level) {  // the bus is free (between frames)
+   cur_bright = level;
+-  own_cmd(0x51, level, 1);
++  // Asleep, only kept: Sleep Out sends it (hd_panel_setup), and the frame that wakes the panel asks for its brightness
++  // before it asks for the wake
++  if (!asleep) own_cmd(0x51, level, 1);
+ }
+ 
+ void hd_panel_setup(bool on);
+@@ -247,11 +250,11 @@ void hd_te_idle(bool on);
+ 
+ // Off: Display Off (0x28) and Sleep In (0x10). Display Off alone only blanks the picture — the panel goes on scanning
+ // at 60 Hz with its boosters and oscillator running (its TE keeps coming); Sleep In stops them (~0.1 mA, CO5300
+-// datasheet). On: Sleep Out (0x11), 5 ms, then the registers again (Sleep Out reloads the extended ones) and Display
+-// On; the boosters are up ~120 ms later. Between Sleep In and Sleep Out the panel wants 120 ms either way: a quick
+-// off-on waits here (in the frame task, between frames). The picture in the panel's memory stays. After Sleep In the
+-// panel wants 5 ms before any other command (both datasheets, 10h: its supplies and clocks settle)
+-static bool asleep;
++// datasheet). On: Sleep Out (0x11), 5 ms, then the registers again (Sleep Out reloads the extended ones), the picture
++// still off: what the panel's memory holds is from before the sleep, so the frame task sends Display On (hd_show)
++// only once a whole new picture has gone in; the boosters are up ~120 ms after Sleep Out. Between Sleep In and Sleep
++// Out the panel wants 120 ms either way: a quick off-on waits here (in the frame task, between frames). After Sleep In
++// the panel wants 5 ms before any other command (both datasheets, 10h: its supplies and clocks settle)
+ static DRAM_ATTR volatile bool idle;  // the panel is in Idle Mode (0x39 sent last, not 0x38); te_isr reads it too
+ static uint32_t slp_ms;  // when Sleep In or Sleep Out was sent
+ 
+@@ -262,7 +265,7 @@ void hd_set_power(bool on) {
+   if (on) {
+     own_cmd(0x11, 0, 0);
+     delay(6);
+-    hd_panel_setup(true);
++    hd_panel_setup(false);
+   } else {
+     own_cmd(0x28, 0, 0);
+     own_cmd(0x10, 0, 0);
+@@ -271,6 +274,10 @@ void hd_set_power(bool on) {
+   asleep = !on, slp_ms = millis();
+ }
+ 
++void hd_show() {  // Display On: the picture in the panel's memory is shown from its next scan
++  own_cmd(0x29, 0, 0);
++}
++
+ int hd_mode() {  // for the power report: bit 0 — asleep (hd_set_power), bit 1 — Idle Mode (0x39 sent last, not 0x38)
+   return (asleep ? 1 : 0) | (idle ? 2 : 0);
+ }
+diff --git a/libraries/Halo/src/halo_frame.cpp b/libraries/Halo/src/halo_frame.cpp
+index 45273b6..aced83a 100644
+--- a/libraries/Halo/src/halo_frame.cpp
++++ b/libraries/Halo/src/halo_frame.cpp
+@@ -409,6 +409,7 @@ static void frame_task(void *) {
+   uint32_t plan_te = hd_te_count() + 1, plan_show = plan_te, show_t = trace_now(), last_show = 0;
+   bool plan_chase = false, sticky = false;
+   bool lit = true;  // the panel is on (hd_set_power): while it is off nothing is drawn
++  bool unveil = false;  // the panel has just woken, Display still Off: Display On once this frame is in its memory
+   int roomy = 0;  // how many frames in a row, going behind, would easily have made it ahead
+   int still = 0;  // frames in a row with nothing to draw (halo_frame_every)
+   float lead_avg = 16000;  // from computing a frame to showing it, us, on average
+@@ -427,7 +428,11 @@ static void frame_task(void *) {
+     // Wait for our TE; if it already came while the previous frame was drawing (heavy, behind the scan) — start at once
+     // The wait is a period and a half, 50 ms at least: in the panel's Idle Mode (Always On) TE comes 15 times a second,
+     // and a fixed 50 ms ran out before every one of them — two ticks per refresh, one of them out of step with the scan
+-    hd_wait_te(plan_te, max((uint32_t)50, hd_te_period() * 3 / 2000));
++    // Asleep (halo_display_on(false)) the panel sends no TE: nothing to wait for — the frames come by the clock (at
++    // the end of the loop), and the one that wakes the panel goes straight on to Sleep Out. It used to wait out the
++    // 50 ms here first
++    if (lit) hd_wait_te(plan_te, max((uint32_t)50, hd_te_period() * 3 / 2000));
++    else plan_te = plan_show = hd_te_count();
+     const uint32_t te = hd_te_count();
+     if (!stats.ticks && !report.ticks) hc_stage(6);  // first frame
+     stats.ticks++, lab_ticks++;
+@@ -441,9 +446,15 @@ static void frame_task(void *) {
+     }
+     if (bright_req >= 0) hd_set_brightness(bright_req), bright_req = -1;
+     if (power_req >= 0) {
+-      lit = power_req, power_req = -1;
+-      hd_set_power(lit);
+-      if (lit) halo_damage_all();  // nothing was drawn while it was off: the whole picture again
++      const bool on = power_req;
++      power_req = -1;
++      // Nothing was drawn while it was off: the whole picture again. Woken from its sleep, the panel shows it only once
++      // all of it has gone in (unveil, after this frame's bands): until then its memory holds the last picture from
++      // before the sleep, and Display On at Sleep Out showed that, then the new one coming in over it
++      if (on) halo_damage_all();
++      if (on && !lit) unveil = true;
++      lit = on;
++      hd_set_power(on);
+     }
+     if (idle_req >= 0) hd_command(idle_req ? 0x39 : 0x38), idle_req = -1;
+     if (flip_want != hf_flip) hf_flip = !hf_flip, halo_damage_all();  // the panel holds the picture the other way up
+@@ -550,6 +561,7 @@ static void frame_task(void *) {
+     } else {
+       sticky = false, roomy = 0;  // nothing is moving — the mode can be switched unnoticed
+     }
++    if (unveil) hd_show(), unveil = false;  // the whole picture is in the panel (hd_wait_idle): shown from its next scan
+     if (rec_cur && bands) {
+       if (!rec_over) {
+         const uint32_t v[1] = {frame_us};
+@@ -569,7 +581,17 @@ static void frame_task(void *) {
+     // unless a wake comes first. Then it goes on as after any frame: the next one at the next TE
+     uint32_t te_from = te;
+     const int every = frame_every;
+-    if (every > 1 && still >= STILL_FRAMES && !bands && !vt_paused) {
++    if (!lit) {
++      // Asleep: no TE comes. The next update by the clock, `every` refreshes from now (16.7 ms each, 50 ms at least:
++      // what the TE wait's time-out gave before) — 15 a second at 4, as with the panel scanning, 20 at 1 — and at once
++      // on a wake (halo_frame_wake)
++      __atomic_store_n(&frame_idle, true, __ATOMIC_SEQ_CST);
++      ulTaskNotifyTake(pdTRUE, 0);  // an old notification (a TE as its wait timed out) does not count: frame_wake does
++      if (!__atomic_load_n(&frame_wake, __ATOMIC_SEQ_CST))
++        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(max(50, every * 50 / 3)));
++      __atomic_store_n(&frame_idle, false, __ATOMIC_SEQ_CST);
++      te_from = hd_te_count();
++    } else if (every > 1 && still >= STILL_FRAMES && !bands && !vt_paused) {
+       const uint32_t per = hd_te_period();
+       __atomic_store_n(&frame_idle, true, __ATOMIC_SEQ_CST);
+       if (!__atomic_load_n(&frame_wake, __ATOMIC_SEQ_CST))
+diff --git a/libraries/Halo/src/halo_internal.h b/libraries/Halo/src/halo_internal.h
+index dba0921..f17d2f5 100644
+--- a/libraries/Halo/src/halo_internal.h
++++ b/libraries/Halo/src/halo_internal.h
+@@ -61,7 +61,8 @@ uint32_t hd_te_period();
+ uint32_t hd_te_rise();
+ uint32_t hd_te_blank();                    // the TE pause: the row scan starts when it ends
+ void hd_set_brightness(uint8_t level);       // between frames (called by the engine)
+-void hd_set_power(bool on);                  // panel visible / off — also between frames
++void hd_set_power(bool on);                  // panel asleep / awake, between frames (awake: still Display Off)
++void hd_show();                              // Display On: what the panel's memory holds is shown
+ int hd_mode();                               // bit 0 — the panel is asleep (hd_set_power), bit 1 — in its Idle Mode
+ int hd_buffers();
+ // Power lab (halo_powerlab.cpp) — also between frames: any panel command (data < 0 — none), the registers set after

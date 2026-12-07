@@ -111,8 +111,12 @@ void app_main(void)
     }
 
     /* After audio: microphone first, then speaker, is the order the ES8311's
-     * two halves are known to come up in. */
+     * two halves are known to come up in. Opening the speaker resets the
+     * microphone's gain on the shared chip, so it is set again right after. */
     beeper_init();
+    if (err == ESP_OK) {
+        audio_capture_apply_gain();
+    }
 
     /* After the beeper, so the very first press already clicks. Not fatal:
      * the on-screen button still works without it. */

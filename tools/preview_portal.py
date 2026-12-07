@@ -2,10 +2,11 @@
 """Serve the device's settings page on a computer, so it can be reviewed and
 tested without flashing a board.
 
-The page lives as C string literals in main/provisioning.c. This extracts them,
-decodes the C escapes, assembles them the way the firmware sends them, and
-answers the page's requests from a mock device. Both of the device's modes run
-at once:
+The page is main/settings_page.html, built from frontend/ (`bun run build`
+there; not in git), which the firmware embeds as it is and sends after the line that says
+its mode (PAGE_TOP_* in main/provisioning.c). This sends them the same way,
+and answers the page's requests from a mock device. Both of the device's modes
+run at once:
 
     python3 tools/preview_portal.py               # hotspot :4174, home network :4175
     python3 tools/preview_portal.py --delay 600   # slow answers, to see the waits
@@ -37,6 +38,12 @@ browser tab can do it):
 Bluetooth: the hotspot's device starts with nothing paired ("Ready to pair"),
 the home network's with a computer connected. /bt answers as post_bt() does.
 
+The settings file: /config and /unlock carry the device's name and the
+preferences set on it (the hotspot's device has the defaults, the home
+network's its own), which an export writes into the file. A save from an
+imported file brings those preferences back as five more fields; the device
+applies them once it is quiet, the mock at once.
+
 Checking a change by hand, on the home-network page: a wrong PIN says how
 many tries are left; the fifth locks it, and the right PIN is then refused too
 until /__device/wifi; a remembered PIN goes straight in; /__device/new-pin and
@@ -55,7 +62,10 @@ from urllib.parse import unquote_to_bytes
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "main" / "provisioning.c"
+PAGE = ROOT / "main" / "settings_page.html"
+KEYMAP = ROOT / "components" / "core"
 CAPS = ROOT / "main" / "config_store.h"
+PHRASES_H = ROOT / "components" / "core" / "include" / "core" / "phrases.h"
 
 # What the device would send after json_escape(). The first two are the reason
 # the page must use textContent and never innerHTML.
@@ -68,11 +78,20 @@ MOCK_SCAN = [
 ]
 
 FRESH = {"ssid": "", "pass": "", "key": "", "url": "", "model": "", "lang": "",
-         "layout": "", "sendkey": 0, "orient": 0}
+         "layout": "", "sendkey": 0, "orient": 0, "insecure": 0, "unasked": 0, "phrases": []}
 SET_UP = {"ssid": "HomeWiFi-5G", "pass": "correct horse", "key": "sk-mock-0000",
           "url": "https://api.openai.com/v1/audio/transcriptions",
-          "model": "gpt-4o-mini-transcribe", "lang": "", "layout": "se-mac",
-          "sendkey": 1, "orient": 4}
+          "model": "gpt-transcribe", "lang": "", "layout": "se-mac",
+          "sendkey": 1, "orient": 4, "insecure": 0, "unasked": 0,
+          "phrases": ["On my way!", 'Quote " and back\\slash', "Sounds good, thanks!"]}
+# The preferences set on the device itself (ui_prefs_t), but for the Bluetooth switch, which is the mock's bt_on: the
+# defaults (UI_PREFS_DEFAULT_*), which an erase puts back, and the set-up device's.
+FRESH_PREFS = {"bright": 6, "aon": 1, "dim": 30, "beep": 65}
+SET_UP_PREFS = {"bright": 4, "aon": 0, "dim": 60, "beep": 40}
+# Each device's name (core/devname.h: its hotspot's and its Bluetooth keyboard's, made from its MAC address).
+DEVICE_ID = {"ap": "VocaKey-1A2B", "lan": "VocaKey-3C4D"}
+# What a save may carry of them, and the most each may be (post_save; form_get_uint in core/formdec.c).
+PREFS_MAX = {"bright": 8, "aon": 1, "dim": 300, "beep": 100, "ble": 1}
 
 
 # ---------------------------------------------------------------- the C file
@@ -113,26 +132,44 @@ def extract(name: str) -> str:
     return b"".join(decode_c_escapes(p) for p in parts).decode("utf-8")
 
 
+def uncommented(path: Path) -> str:
+    """C source without its comments, so a #define or a table entry inside one is not read as real. String and
+    character literals are stepped over whole: the default endpoint holds a "//"."""
+    return re.sub(r"(\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*')|/\*.*?\*/|//[^\n]*",
+                  lambda m: m[1] or "", path.read_text(), flags=re.S)
+
+
 def define(path: Path, name: str) -> int:
-    m = re.search(rf"#define\s+{name}\s+(\d+)", path.read_text())
+    m = re.search(rf"^[ \t]*#define\s+{name}\s+(\d+)", uncommented(path), re.M)
     if not m:
         sys.exit(f"could not find {name} in {path}")
     return int(m.group(1))
 
 
-MAX_BODY = define(SRC, "MAX_BODY")
+PHRASES_MAX = define(PHRASES_H, "PHRASES_MAX")
+PHRASES_BYTES_MAX = define(PHRASES_H, "PHRASES_BYTES_MAX")
+# post_save's buffer: the settings, then each phrase's "&phN=" and their space as %XX, twice over (provisioning.c).
+MAX_BODY = define(SRC, "MAX_BODY_SETTINGS") + PHRASES_MAX * 6 + 3 * 2 * PHRASES_BYTES_MAX
 PIN_MAX_FAILS = define(SRC, "PIN_MAX_FAILS")
 # Each field's buffer in app_config_t, terminator included, as form_get sees it.
 FIELD_CAP = {"ssid": define(CAPS, "CONFIG_SSID_CAP"), "pass": define(CAPS, "CONFIG_PASS_CAP"),
              "key": define(CAPS, "CONFIG_API_KEY_CAP"), "url": define(CAPS, "CONFIG_STT_URL_CAP"),
              "model": define(CAPS, "CONFIG_STT_MODEL_CAP"),
              "lang": define(CAPS, "CONFIG_STT_LANGUAGE_CAP"),
-             "layout": define(CAPS, "CONFIG_KBD_LAYOUT_CAP"), "clearkey": 8, "sendkey": 8,
-             "orient": 8, "pin": 8}
+             "layout": define(CAPS, "CONFIG_KBD_LAYOUT_CAP"), "clearkey": 8, "clearpass": 8, "insecure": 8, "unasked": 8,
+             "sendkey": 8, "orient": 8, "pin": 8, **{k: 8 for k in PREFS_MAX},
+             **{f"ph{i}": PHRASES_BYTES_MAX + 1 for i in range(PHRASES_MAX)}}
+
+
+NO_PAGE = (f"{PAGE.relative_to(ROOT)} is missing: build it with `bun run build` in frontend/ "
+           "(it is not in git; tools/idf.sh builds it before the firmware)")
 
 
 def page(mode: str) -> bytes:
-    return (extract("PAGE_TOP_LAN" if mode == "lan" else "PAGE_TOP_AP") + extract("PAGE_FORM")).encode()
+    """send_form(): the mode line, then the page as the firmware embeds it. Read on every request, so a
+    `bun run build` shows at the next reload."""
+    body = PAGE.read_bytes() if PAGE.exists() else f"<p>{NO_PAGE}</p>".encode()
+    return extract("PAGE_TOP_LAN" if mode == "lan" else "PAGE_TOP_AP").encode() + body
 
 
 def result(name: str) -> bytes:
@@ -140,7 +177,14 @@ def result(name: str) -> bytes:
 
 
 def layouts() -> set:
-    return set(re.findall(r"<option value=([\w-]+)>", extract("PAGE_FORM").split("id=layout")[1].split("</select>")[0]))
+    """keymap_by_name(): the names of the layouts in keymap_layouts[] (components/core/keymap.c)."""
+    names = {}
+    for f in KEYMAP.glob("keymap_*.c"):
+        m = re.search(r'keymap_layout_t\s+(keymap_\w+)\s*=\s*\{[^}]*?\.name\s*=\s*"([^"]+)"', f.read_text())
+        if m:
+            names[m[1]] = m[2]
+    table = re.search(r"keymap_layouts\[\]\s*=\s*\{([^}]*)\}", uncommented(KEYMAP / "keymap.c"))[1]
+    return {names[sym] for sym in re.findall(r"&(keymap_\w+)", table)}
 
 
 # ---------------------------------------------------------------- the device
@@ -154,14 +198,36 @@ def form_get(body: bytes, name: str):
             if re.search(rb"%(?![0-9A-Fa-f]{2})", v):
                 return False
             raw = unquote_to_bytes(v.replace(b"+", b" "))
-            if len(raw) + 1 > FIELD_CAP.get(name, 8):
+            if b"\x00" in raw or len(raw) + 1 > FIELD_CAP.get(name, 8):  # core/formdec.c refuses a NUL
                 return False
             return raw.decode("latin-1")
     return None
 
 
+def tidy(raw: str) -> str:
+    """textnorm_clean() on a phrase: whitespace runs one space, the ends trimmed, C0 controls and
+    broken UTF-8 gone. form_get() hands the bytes over as latin-1."""
+    text = raw.encode("latin-1").decode("utf-8", "ignore")
+    text = "".join(c for c in text if ord(c) >= 0x20 or c in "\r\n\t")
+    return re.sub(r"[ \r\n\t\u00a0]+", " ", text).strip(" ")
+
+
 def printable(s: str) -> bool:
     return all(0x21 <= ord(c) <= 0x7E for c in s)
+
+
+def form_uint(raw, top: int):
+    """form_get_uint(): None when absent, False when not at most five digits up to `top`, else the number."""
+    if raw is None or raw is False:
+        return raw
+    if not re.fullmatch(r"[0-9]{1,5}", raw) or int(raw) > top:
+        return False
+    return int(raw)
+
+
+def old_unasked(d, sent):
+    """post_save(): "unasked" absent keeps what is stored (the page sends it only when changed there)."""
+    return d.cfg.get("unasked", 0) if sent is None else int(sent == "1")
 
 
 def new_pin() -> str:
@@ -179,6 +245,7 @@ class Device:
 
     def reset(self):
         self.cfg = dict(SET_UP if self.mode == "lan" else FRESH)
+        self.prefs = dict(SET_UP_PREFS if self.mode == "lan" else FRESH_PREFS)
         self.pin = FIXED_PIN or new_pin()
         self.fails, self.locked = 0, False
         # ble_kbd.c in three facts: the switch, a computer is paired, it is connected; and
@@ -186,11 +253,20 @@ class Device:
         self.bt_on, self.bt_bonded, self.bt_linked = True, self.mode == "lan", self.mode == "lan"
         self.bt_window = False
 
+    def erase(self):
+        """post_erase(): config_erase() takes the settings and the preferences (the defaults come back, Bluetooth on),
+        ble_kbd_forget_all() every pairing."""
+        self.cfg = dict(FRESH)
+        self.prefs = dict(FRESH_PREFS)
+        self.bt_on = True
+        self.bt_bonded = self.bt_linked = self.bt_window = False
+
     def bt(self, on=None) -> dict:
-        """bt_json(): st is ble_kbd_status()."""
+        """bt_json(): st is ble_kbd_status(), name the device's (net_device_name(): made up here)."""
         pairable = not self.bt_bonded or self.bt_window
         st = 0 if not self.bt_on else 2 if self.bt_linked else 1 if pairable else 0
-        return {"on": int(self.bt_on if on is None else on), "bonded": int(self.bt_bonded), "st": st}
+        return {"on": int(self.bt_on if on is None else on), "bonded": int(self.bt_bonded), "st": st,
+                "name": DEVICE_ID[self.mode]}
 
     def bt_do(self, what: str):
         """post_bt(): the answer, or None for an unknown `do`."""
@@ -208,11 +284,14 @@ class Device:
 
     def config_json(self) -> bytes:
         c = self.cfg
-        return json.dumps({"fw": "preview", "ssid": c["ssid"], "url": c["url"], "model": c["model"],
+        return json.dumps({"id": DEVICE_ID[self.mode], "fw": "preview", "ssid": c["ssid"], "url": c["url"],
+                           "model": c["model"],
                            "lang": c["lang"], "layout": c["layout"], "sendkey": c["sendkey"],
-                           "orient": c["orient"], "has_pass": int(bool(c["pass"])),
-                           "has_key": int(bool(c["key"])), "lan": int(self.mode == "lan"),
-                           "bt": self.bt()},
+                           "orient": c["orient"], "insecure": c["insecure"], "unasked": c["unasked"],
+                           "has_pass": int(bool(c["pass"])),
+                           "has_key": int(bool(c["key"])), "key": c["key"], "pass": c["pass"],
+                           "lan": int(self.mode == "lan"),
+                           "phrases": c["phrases"], "prefs": dict(self.prefs, ble=int(self.bt_on)), "bt": self.bt()},
                           separators=(",", ":")).encode()
 
     def try_pin(self, given) -> tuple:
@@ -331,7 +410,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/bt":
                 return self.bluetooth(d, data)
             if d.mode == "ap" and path == "/erase":
-                d.cfg = dict(FRESH)
+                d.erase()
                 say("[ap] erased")
                 return self.html(result("PAGE_ERASED"))
             if data is None:
@@ -342,7 +421,7 @@ class Handler(BaseHTTPRequestHandler):
                     say(f"[lan] {path} refused: {verdict} PIN ({d.fails} wrong so far)")
                     return self.text(403, extract("MSG_PIN_LOCKED" if verdict == "locked" else "MSG_PIN_WRONG"))
             if path == "/erase":
-                d.cfg = dict(FRESH)
+                d.erase()
                 d.pin = ""
                 say("[lan] erased; the device would now open its setup hotspot")
                 return self.html(result("PAGE_ERASED_LAN"))
@@ -388,22 +467,42 @@ class Handler(BaseHTTPRequestHandler):
                     ("key", "The API key is too long."), ("url", "The endpoint is too long."),
                     ("model", "The model name is too long."),
                     ("lang", "The language code is too long."),
-                    ("layout", "The form arrived malformed."), ("clearkey", "The form arrived malformed.")]
+                    ("layout", "The form arrived malformed."), ("clearkey", "The form arrived malformed."),
+                    ("clearpass", "The form arrived malformed."),
+                    ("insecure", "The form arrived malformed."), ("unasked", "The form arrived malformed.")]
         for k, msg in too_long:
             if f[k] is False:
                 return self.text(400, msg)
+        # The device's own preferences: only from an imported settings file, and then all five.
+        prefs = {k: form_uint(f[k], top) for k, top in PREFS_MAX.items()}
+        sent = [v for v in prefs.values() if v is not None]
+        if (any(v is False for v in sent) or len(sent) not in (0, len(PREFS_MAX))
+                or (sent and prefs["dim"] not in (0, 15, 30, 60, 300))):  # ui_prefs_dim_offered()
+            return self.text(400, "The form arrived malformed.")
+        phrases = [f[f"ph{i}"] for i in range(PHRASES_MAX)]  # core/phrases.c: phrases_from_form()
+        tidied = [t for t in (tidy(v) for v in phrases if v) if t]
+        need = sum(len(t.encode()) for t in tidied) + max(0, len(tidied) - 1)
+        if any(v is False for v in phrases):
+            return self.text(400, "The phrases are too long together. Shorten them to save.")
+        if need > PHRASES_BYTES_MAX:
+            pct = (need * 100 + PHRASES_BYTES_MAX - 1) // PHRASES_BYTES_MAX
+            return self.text(400, f"The phrases take {pct}% of their space. Shorten them to save.")
         url, model, lang = f["url"] or "", f["model"] or "", f["lang"] or ""
         if not f["ssid"]:
             return self.text(400, "Enter the name of the Wi-Fi network.")
         if not url or not printable(url) or "@" in url or not url.startswith(("https://", "http://")):
             return self.text(400, "The endpoint must be an http:// or https:// address, with no spaces or @.")
+        if f["key"] and not printable(f["key"]):
+            return self.text(400, "The API key must have no spaces.")
         if not model or not printable(model):
             return self.text(400, "Enter a model name, with no spaces.")
         if not printable(lang):
             return self.text(400, "The language code must have no spaces, as in en or pt.")
         if f["layout"] and f["layout"] not in layouts():
             return self.text(400, "This firmware does not have that keyboard layout.")
-        new = dict(FRESH, ssid=f["ssid"], url=url, model=model, lang=lang, layout=f["layout"] or "")
+        new = dict(FRESH, ssid=f["ssid"], url=url, model=model, lang=lang, layout=f["layout"] or "",
+                   insecure=int(f["insecure"] == "1" and url.startswith("https://")),
+                   unasked=old_unasked(d, f["unasked"]))
         try:
             sk = int(f["sendkey"] or 0)
             new["sendkey"] = sk if 0 <= sk < 4 else 0
@@ -415,10 +514,22 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             pass
         old = d.cfg
-        new["pass"] = f["pass"] or (old["pass"] if new["ssid"] == old["ssid"] else "")
+        new["pass"] = f["pass"] or (old["pass"] if new["ssid"] == old["ssid"] and not f["clearpass"] else "")
         new["key"] = f["key"] or ("" if f["clearkey"] else old["key"])
+        # None of the fields: a page without phrases, and the stored ones stay.
+        if all(v is None for v in phrases):
+            new["phrases"] = old["phrases"]
+        else:
+            new["phrases"] = tidied
         changed = new["ssid"] != old["ssid"] or new["pass"] != old["pass"]
         d.cfg = new
+        if sent:
+            # The device holds them until it is quiet, then the screens take them as if set there (and store them):
+            # here, at once.
+            d.prefs = {k: prefs[k] for k in FRESH_PREFS}
+            if bool(prefs["ble"]) != d.bt_on:
+                d.bt_do("on" if prefs["ble"] else "off")
+            say(f"[{d.mode}] preferences from a settings file: {prefs}")
         shown = {k: ("•" * len(v) if k in ("pass", "key") and v else v) for k, v in new.items()}
         say(f"[{d.mode}] saved {shown}")
         if d.mode == "ap":
@@ -448,9 +559,11 @@ if __name__ == "__main__":
     FIXED_PIN = a.pin
     hot = serve("ap", a.port, a.delay / 1000)
     lan = serve("lan", a.port + 1, a.delay / 1000)
-    sizes = ", ".join(f"{n} {len(extract(n).encode())}" for n in
-                      ("PAGE_FORM", "PAGE_MSG_TOP", "PAGE_SAVED", "PAGE_SAVED_LAN",
-                       "PAGE_SAVED_LAN_NET", "PAGE_ERASED", "PAGE_ERASED_LAN"))
+    if not PAGE.exists():
+        print(f"warning: {NO_PAGE}", file=sys.stderr)
+    sizes = ", ".join([f"settings_page.html {PAGE.stat().st_size if PAGE.exists() else 'missing'}"] + [f"{n} {len(extract(n).encode())}" for n in
+                      ("PAGE_MSG_TOP", "PAGE_SAVED", "PAGE_SAVED_LAN",
+                       "PAGE_SAVED_LAN_NET", "PAGE_ERASED", "PAGE_ERASED_LAN")])
     print(f"bytes: {sizes}")
     print(f"setup hotspot  http://127.0.0.1:{a.port}    (mock scan, {len(MOCK_SCAN)} networks; fresh device)")
     print(f"home network   http://127.0.0.1:{a.port + 1}    PIN {DEVICES['lan'].pin}  "

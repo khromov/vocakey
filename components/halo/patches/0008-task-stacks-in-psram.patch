@@ -1,0 +1,37 @@
+diff --git a/libraries/Halo/src/halo_frame.cpp b/libraries/Halo/src/halo_frame.cpp
+index 2bbef89..6594b86 100644
+--- a/libraries/Halo/src/halo_frame.cpp
++++ b/libraries/Halo/src/halo_frame.cpp
+@@ -800,7 +800,14 @@ bool halo_begin(HaloUpdate update, HaloDraw draw, const HaloConfig &c) {
+   halo_command("redraw", [](const char *) { halo_damage_all(); });
+   halo_command("prof", [](const char *) { hp_on = !hp_on; });
+   if (cfg.two_cores) xTaskCreatePinnedToCore(helper_task, "halo_helper", 4096, nullptr, 10, nullptr, 0);
+-  xTaskCreatePinnedToCore(frame_task, "halo_frames", 6144, nullptr, 5, &frame_handle, 1);
++  // Its stack in PSRAM, 6 KB of internal RAM back (the TCB stays internal: xTaskCreatePinnedToCoreWithCaps). A task
++  // with its stack there must never start a flash operation (NVS, esp_partition, spi_flash, OTA): with the cache off
++  // there is no PSRAM, and spi_flash asserts it. The frame task does none, and neither may update() or draw(), which
++  // run on it: the sketch hands that to a task of its own. Nor may it sleep: ESP-IDF refuses light sleep from such a
++  // stack, so halo_sleep and the power lab's nap would not sleep (VocaKey uses neither). Internal RAM if PSRAM is short
++  if (xTaskCreatePinnedToCoreWithCaps(frame_task, "halo_frames", 6144, nullptr, 5, &frame_handle, 1,
++                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
++    xTaskCreatePinnedToCore(frame_task, "halo_frames", 6144, nullptr, 5, &frame_handle, 1);
+   LOG("halo: started, free internal %u KB, psram %u KB\n", heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024,
+       heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
+   return true;
+diff --git a/libraries/Halo/src/halo_touch.cpp b/libraries/Halo/src/halo_touch.cpp
+index c3db3e9..783a91d 100644
+--- a/libraries/Halo/src/halo_touch.cpp
++++ b/libraries/Halo/src/halo_touch.cpp
+@@ -454,7 +454,11 @@ bool ht_begin() {
+                       __ATOMIC_RELAXED);
+   });
+ 
+-  xTaskCreatePinnedToCore(touch_task, "halo_touch", 3072, nullptr, 12, &task, 0);
++  // Its stack in PSRAM, as the frame task's (halo_frame.cpp): I2C and the log, never a flash operation, and none may
++  // be added here. Internal RAM if PSRAM is short
++  if (xTaskCreatePinnedToCoreWithCaps(touch_task, "halo_touch", 3072, nullptr, 12, &task, 0,
++                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
++    xTaskCreatePinnedToCore(touch_task, "halo_touch", 3072, nullptr, 12, &task, 0);
+   gpio_config_t io = {};
+   io.pin_bit_mask = 1ull << HALO_PIN_TP_INT;
+   io.mode = GPIO_MODE_INPUT;

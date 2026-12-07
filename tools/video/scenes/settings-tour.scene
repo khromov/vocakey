@@ -1,6 +1,6 @@
 # Settings on the device, in one continuous take: Bluetooth off and on, the keyboard layout picker, the list flying
 # to its end, Display (brightness, Always On), then back up the list to Wi-Fi and its setup hotspot with the QR
-# code. 18.0 s.
+# code. 18.5 s.
 #
 # Starts on the settled Ready screen that dictation.scene ends on (the showcase cuts from one to the other unseen).
 # In demo mode nothing reaches the radio or the stored settings; what the device would answer is scripted.
@@ -10,9 +10,9 @@ hotspot VocaKey-5E1A 27183645       # world: the setup network the QR code joins
 0      state ready
 0.2    tap settings                 # the gear: the list opens
 0.8    tap 184 300                  # the Bluetooth card
-1.5    tap 292 106                  # the switch: off …
+1.5    tap 292 134                  # the switch: off …
 +0.1   bluetooth off                # … the link goes: "Typing goes over USB"
-2.6    tap 292 106                  # on: "Turning on" …
+2.6    tap 292 134                  # on: "Turning on" …
 3.2    bluetooth connected          # … and the paired computer is back
 3.9    swipe back                   # from the left edge: back to the list
 4.4    drag 184 330 184 200 0.35    # the list up a little: Keyboard into reach
@@ -20,18 +20,19 @@ hotspot VocaKey-5E1A 27183645       # world: the setup network the QR code joins
 5.7    fling up 2600 220            # a flick: the layouts fly past
 7.2    tap 184 300                  # a layout: checked, and the picker closes itself
 8.0    fling up 1800 200            # the list flies to its end and settles back
-9.1    tap 184 132                  # Display
-9.8    tap 308 142                  # brightness +
-10.15  tap 308 142                  # + again: full
-10.7   tap 292 228                  # Always On's switch: off …
-11.4   tap 292 228                  # … and on
-12.1   swipe back                   # the list again, still at its end
-12.6   fling down 2600 300          # back up to its top
-13.5   tap 184 188                  # the Wi-Fi card: "Home", its address, the PIN (all the default world's)
-14.2   tap 184 390                  # Setup hotspot …
+9.0    drag 184 150 184 262 0.35    # one card back down: the list ends with Updates, below Sound
+9.6    tap 184 132                  # Display, back where it was
+10.3   tap 308 142                  # brightness +
+10.65  tap 308 142                  # + again: full
+11.2   tap 292 228                  # Always On's switch: off …
+11.9   tap 292 228                  # … and on
+12.6   swipe back                   # the list again, one card from its end
+13.1   fling down 2600 300          # back up to its top
+14.0   tap 184 188                  # the Wi-Fi card: "Home", its address, the PIN (all the default world's)
+14.7   tap 184 390                  # Setup hotspot …
 +0.1   setup back                   # … the state machine's answer: the setup screen, with Back
-16.4   tap 62 44                    # Back
+16.9   tap 62 44                    # Back
 +0.1   setup off
-16.9   swipe back                   # the list
-17.4   swipe back                   # the main screen
-18.0   end
+17.4   swipe back                   # the list
+17.9   swipe back                   # the main screen
+18.5   end

@@ -43,7 +43,7 @@ int main(int argc, char **argv)
     /* The exact bytes net_stt.c will put on the wire: preamble, the WAV
      * above, then the epilogue. */
     multipart_t mp;
-    if (!multipart_build(&mp, "----vocakeyBOUNDARY", "gpt-4o-mini-transcribe", "text", "en",
+    if (!multipart_build(&mp, "----vocakeyBOUNDARY", "gpt-transcribe", "json", "en",
                          "audio.wav", sizeof(buf))) {
         return 1;
     }

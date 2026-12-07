@@ -189,6 +189,30 @@ TEST_MAIN("keymap", {
         CHECK_EQ_INT(r, KEYMAP_SKIPPED);
     }
 
+    /* --- every key a layout strikes is inside the report descriptors' range ---
+     * A host takes a key above HID_KEYCODE_MAX as no key: Bluetooth's map once
+     * stopped at 0x65 and lost ABNT2's / and ? (HID_KEY_INTL1, 0x87). The whole
+     * BMP through each layout's own lookup (resolve() only ever returns what
+     * lookup() does for some codepoint), which holds every table's entries. */
+    int top_key = 0;
+    for (size_t li = 0; li < keymap_layouts_count; li++) {
+        for (uint32_t c = 0; c <= 0xFFFF; c++) {
+            hid_seq_t q = {0};
+            if (!keymap_layouts[li]->lookup(c, &q)) {
+                continue;
+            }
+            for (uint8_t i = 0; i < q.n && i < KEYMAP_MAX_STEPS; i++) {
+                if (q.steps[i].key > top_key) {
+                    top_key = q.steps[i].key;
+                }
+            }
+        }
+    }
+    CHECK(top_key <= HID_KEYCODE_MAX);
+    s = resolve(&keymap_abnt2, '/', &r); /* the scan above reaches past 0x65 */
+    CHECK_EQ_INT(s.steps[0].key, HID_KEY_INTL1);
+    CHECK(top_key >= HID_KEY_INTL1);
+
     /* --- ABNT2 spot checks, against the KBDBR tables --- */
     /* ç has its own key; no composition and no de-accent fallback. */
     s = resolve(&keymap_abnt2, 0x00E7, &r);

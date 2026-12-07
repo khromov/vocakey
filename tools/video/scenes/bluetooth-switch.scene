@@ -8,9 +8,9 @@ bonded on                      # world: a computer is paired (the default world 
 0      state ready
 0.5    tap settings
 1.5    tap 184 300             # the Bluetooth card (second on the list at rest; Wi-Fi is at y 188)
-2.6    tap 184 106             # the switch: off …
+2.6    tap 184 134             # the switch: off …
 +0.1   bluetooth off           # … and the link goes
-3.8    tap 184 106             # on again: "Turning on" while the link is down
+3.8    tap 184 134             # on again: "Turning on" while the link is down
 5.0    bluetooth connected     # the computer is back: "Connected"
 6.2    swipe back
 7.0    swipe back

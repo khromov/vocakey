@@ -1,10 +1,23 @@
 # Where the linker puts parts of this component that should not go to their default place.
 #
-# The screens (ui/ui.cpp) keep a few hundred drawing items and their strings as zero-initialised statics: about 20 KB
-# that only the display engine's frame task and the UI worker touch, never an interrupt handler. Internal RAM is the
-# pool this board runs out of first, so they go to PSRAM.
-[mapping:vocakey_ui]
+# Internal RAM is the pool this board runs out of first, so the zero-initialised statics (.bss) of the files below go
+# to PSRAM. Only .bss moves: an initialised static is .data and stays internal (every spinlock is one, and has to be),
+# which is why the screens declare their drawing items as `Item`, not `HaloItem` (ui/ui.cpp). A file belongs here only
+# if no static of it is touched by an interrupt handler or by DMA, or used while the flash cache is off:
+#   ui            the screens' items, strings and state (about 16 KB): Halo's frame task and the UI worker
+#   beeper        the three tones' samples (5.8 KB): the beeper task, and i2s_channel_write copies them into the
+#                 driver's own DMA buffers
+#   provisioning  the settings page's config copies and Wi-Fi scan list (2.4 KB): the httpd and dns tasks (a save's form
+#                 body and the phrases come from the PSRAM heap, for as long as the request runs)
+#   config_store  config_update's copy of the settings (NVS writes from PSRAM go through esp_flash's bounce buffer)
+#   app_sm        the state machine's copy of the settings and its Undo stack: the sm task, read by other tasks
+# board.c (written in the I2S receive interrupt) and audio_capture.c (the recorder's chunk buffers) stay internal.
+[mapping:vocakey_psram_bss]
 archive: libmain.a
 entries:
     if SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
         ui (extram_bss)
+        beeper (extram_bss)
+        provisioning (extram_bss)
+        config_store (extram_bss)
+        app_sm (extram_bss)

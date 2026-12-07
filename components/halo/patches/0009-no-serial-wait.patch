@@ -1,0 +1,32 @@
+diff --git a/libraries/Halo/src/halo_core.cpp b/libraries/Halo/src/halo_core.cpp
+index a8cd00d..0602eed 100644
+--- a/libraries/Halo/src/halo_core.cpp
++++ b/libraries/Halo/src/halo_core.cpp
+@@ -210,7 +210,9 @@ void hc_begin(const char *name) {
+ #endif
+   Serial.begin(115200);
+   serial_wait(false);
+-  delay(300);
++  // No 300 ms for a terminal to open a USB CDC port that has just appeared: the console here is ESP-IDF's, up since
++  // the bootloader (the shim's begin does nothing), and the app's start waits for halo_begin, so all of it would come
++  // 300 ms later. The chips keep their own waits: the expander's resets (ht_bus_begin) and the panel's (hd_begin)
+   LOG("%s start\n", name);
+   const esp_reset_reason_t why = esp_reset_reason();
+   const bool crashed = why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_WDT;
+diff --git a/libraries/Halo/src/halo_frame.cpp b/libraries/Halo/src/halo_frame.cpp
+index 6594b86..9715cdb 100644
+--- a/libraries/Halo/src/halo_frame.cpp
++++ b/libraries/Halo/src/halo_frame.cpp
+@@ -776,8 +776,10 @@ bool halo_begin(HaloUpdate update, HaloDraw draw, const HaloConfig &c) {
+   hc_boot_done();
+   hu_begin();
+   hl_begin();  // command power (halo_powerlab.cpp)
+-  half_go = xSemaphoreCreateBinary();
+-  half_done = xSemaphoreCreateBinary();
++  if (cfg.two_cores) {  // the helper's hand-off (helper_task, and the halved band in frame_task): nothing else uses them
++    half_go = xSemaphoreCreateBinary();
++    half_done = xSemaphoreCreateBinary();
++  }
+   halo_trace_name(TR_FRAME, "frame", 'X');
+   halo_trace_name(TR_PREPARE, "prepare", 'X');
+   halo_trace_name(TR_BAND, "band", 'X');

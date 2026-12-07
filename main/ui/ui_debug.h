@@ -18,9 +18,15 @@
 //   ui batt N|off|real [charging]       the battery: N %, none, or the real one
 //   ui dim             dim now (not in demo mode)                       ui off   every override off (what shows
 //                      then: the device itself, or in demo mode the device as it was when demo mode began)
-//   ui                 what is on: demo, grab, home (the main screen is up), frames, the clock, the overrides
+//   ui                 what is on: demo, grab, home (the main screen is up), menu and closing (whose a BOOT or PWR
+//                      press is: ui_menu_take), flip, frames, the clock, the overrides
 //   ui pmic            the power chip's registers, to the log (read only)
 //   ui show bluetooth  open the Bluetooth screen, as a press does that finds no computer to type into
+//   ui ask update      the question a computer's request to flash raises (ui_update.h), as from the keyboard's
+//                      console in a shipping build. Restart restarts into the bootloader (not in demo mode)
+//   ui key boot|pwr    a press of BOOT or PWR as the button task offers it to the menus (ui_menu_take, core/menukey.h):
+//                      which of the two is the top one follows the rotation. One the menus do not take is not simulated
+//                      (the real press would talk, Send or Undo). Halo's own `pwr` is the real PWR tap
 //   ui model state NAME | clip MS   not an override: what the state machine (ui_set_state) and the capture task
 //                      (ui_set_clip) tell the screen, said by hand, to see what the screen makes of their order.
 //                      Nothing records or types; the state machine itself is not told, and its next transition
@@ -34,13 +40,18 @@
 // plays exactly as for real, and a setting changed on the screen visibly changes — in a copy, put back when demo mode
 // ends. The overrides above supply the states. What the screen shows stops following the hardware (the model and the
 // worker's findings are held as they were, the overrides on top), the microphone is silent unless `ui level` or
-// `ui voice` says otherwise, the recording's length counts itself, the PIN is blank unless `ui pin` sets one, and the
-// screen never dims. A real BOOT press still starts a real dictation: nobody touches the board during a take.
+// `ui voice` says otherwise, the recording's length counts itself, the PIN is blank unless `ui pin` sets one, the
+// device's name on the Bluetooth screen is a made-up one (`ui hotspot`), and the screen never dims. A real BOOT press
+// on the main screen still starts a real dictation: nobody touches the board during a take.
 //   ui demo 1|0        on / off (off by default, and after every reset)
 //   ui set KEY N       demo mode only — a setting as the screens show it: layout (0..13), sendkey (0..3), rotation
 //                      (0 upright, 1 upside down, 2 automatic), bright (0..8), alwayson (0|1), dim (seconds, 0 never),
 //                      volume (0..100), bluetooth (0|1)
-//   ui hotspot SSID PASS   demo mode only — the setup screen's network and its QR code (show it with ui setup 3)
+//   ui hotspot SSID PASS   demo mode only — the setup screen's network and its QR code (show it with ui setup 3), and
+//                      the name the Bluetooth screen shows, which on the device is the same: VocaKey-5E1A (made up)
+//                      until this gives another
+//   ui phrases N|all   demo mode only — the Phrases list: the first N of its made-up phrases (0 — none, the empty
+//                      list; all, as demo mode starts and after ui off). The stored ones never show in demo mode
 //
 // Frames to the computer, exact and lossless (tools/video/capture.py). With Halo's clock paused, `step 1` computes one
 // frame; while grabbing is on, the frame task then renders that frame whole (the same bands and draw() as Halo's
@@ -114,12 +125,14 @@ static struct {
   volatile uint32_t set_bits = 0;   // `ui set` values waiting for the frame task
   volatile int set_val[SET_N] = {};
   volatile uint32_t hotspot = 0;    // a demo hotspot was made (how many so far)
+  volatile int phrases = -1;        // demo mode: how many made-up phrases the Phrases list shows (−1 — all)
   volatile uint32_t frames = 0;     // frames computed since power-on (updates)
   // The frame task's own
   int level_now = 0;                // the microphone as this frame sees it
   bool was_rec = false;
   uint32_t rec_us = 0;              // when the state turned to listening (halo_us)
   uint32_t voice_seed = 0, hotspot_seen = 0;
+  char name[PROV_AP_SSID_CAP] = "VocaKey-5E1A";  // demo mode's device name: made up, or the last `ui hotspot`'s SSID
   Voice v = {};
   Model m0 = {};                    // demo mode: the device as it was when demo mode began, which the overrides
   Info i0 = {};                     // stand on
@@ -167,9 +180,14 @@ static int voice_level(Voice &v) {  // once a frame
   return (int)lroundf(sqrtf(fminf(v.meter, 1)) * 100);
 }
 
-// ---------- What the screens take from outside and send out (ui.cpp's MIC_LEVEL, BATTERY, SM_POST, TONE) ----------
+// ---------- What the screens take from outside and send out (ui.cpp's MIC_LEVEL, BATTERY, DEV_NAME, SM_POST, TONE) ---
 static int dbg_level() {
   return dbg.level_now;
+}
+// The device's name. Never the board's own in demo mode: there, the setup hotspot's network as `ui hotspot` last made
+// it up (on the device the two are one name), and VocaKey-5E1A until it has
+static const char *dbg_name() {
+  return demo ? dbg.name : dev_name;
 }
 static HaloBattery dbg_battery() {
   const int b = dbg.batt;
@@ -185,6 +203,20 @@ static void dbg_post(app_event_t e) {
 static void dbg_tone(beep_t t) {
   if (!demo) beeper_play(t);
 }
+static void dbg_phrase(int k, uint32_t gen) {
+  if (!demo) app_sm_phrase(k, gen);
+}
+
+// Demo mode's phrases: made up, so that a recording never shows the stored ones
+static const char *const DEMO_PHRASES[] = {
+    "On my way!",
+    "Sounds good, thanks!",
+    "Running five minutes late, sorry",
+    "Can we move this to tomorrow?",
+    "Looks good to me, merging now",
+    "Thanks for the quick review!",
+};
+#define N_DEMO_PHRASES (int)(sizeof(DEMO_PHRASES) / sizeof(DEMO_PHRASES[0]))
 
 // ---------- Frames to the computer ----------
 // The frame task does the work as it renders: each band is drawn into internal RAM (as Halo draws one for the panel and
@@ -434,8 +466,9 @@ static void dbg_text(volatile bool &has, char *dst, size_t cap, const char *s) {
 }
 
 static void dbg_status() {
-  LOG("ui: demo=%d want=%d grab=%d home=%d frames=%lu clock_us=%lu\n", demo, dbg.want_demo, gr.armed,
-      halo_nav_at_home(), (unsigned long)dbg.frames, (unsigned long)halo_us());
+  LOG("ui: demo=%d want=%d grab=%d home=%d menu=%d closing=%d flip=%d frames=%lu clock_us=%lu\n", demo, dbg.want_demo,
+      gr.armed, halo_nav_at_home(), mk_state & MK_SHOWN ? 1 : 0, mk_state & MK_CLOSING ? 1 : 0, halo_flipped(),
+      (unsigned long)dbg.frames, (unsigned long)halo_us());
   LOG("ui: state=%d setup=%d pending=%d wifi=%d ble=%d bonded=%d host=%d usb=%d level=%d voice=%lu clip=%d batt=%d\n",
       dbg.state, dbg.setup, dbg.pending, dbg.wifi, dbg.ble, dbg.bonded, dbg.host, dbg.usb, dbg.level,
       (unsigned long)dbg.voice, dbg.clip, dbg.batt);
@@ -505,6 +538,7 @@ static void dbg_command(const char *a) {
       *p = -1;
     for (volatile bool *p : {&dbg.has_error, &dbg.has_status, &dbg.has_ssid, &dbg.has_ip, &dbg.has_pin}) *p = false;
     dbg.batt = -2;
+    dbg.phrases = -1;
     dbg.voice = 0;
     dbg.clip_from = 0;
   } else if (!strcmp(key, "demo")) {
@@ -520,6 +554,9 @@ static void dbg_command(const char *a) {
     if (!dbg.want_demo) LOG("ui set: demo mode only (ui demo 1)\n");
     else if (k == SET_N) LOG("ui set layout|sendkey|rotation|bright|alwayson|dim|volume|bluetooth N\n");
     else dbg.set_val[k] = val, __atomic_fetch_or(&dbg.set_bits, 1u << k, __ATOMIC_RELEASE);
+  } else if (!strcmp(key, "phrases")) {
+    if (!dbg.want_demo) LOG("ui phrases N: demo mode only (ui demo 1)\n");
+    else dbg.phrases = !strncmp(rest, "all", 3) ? -1 : v;
   } else if (!strcmp(key, "hotspot")) {
     prov_info_t p = {};
     if (!dbg.want_demo || sscanf(rest, "%23s %15s", p.ssid, p.pass) != 2) {
@@ -543,6 +580,12 @@ static void dbg_command(const char *a) {
     pmic_log_registers("now");
   } else if (!strcmp(key, "show") && !strcmp(rest, "bluetooth")) {
     ui_show_bluetooth();
+  } else if (!strcmp(key, "ask") && !strcmp(rest, "update")) {
+    ui_ask_update();
+  } else if (!strcmp(key, "key")) {
+    const bool boot = !strcmp(rest, "boot");
+    if (!boot && strcmp(rest, "pwr")) LOG("ui key boot|pwr\n");
+    else if (!ui_menu_take(boot)) LOG("ui key: not a menu's press: %s would %s; not simulated\n", boot ? "BOOT" : "PWR", boot ? "talk" : "undo");
   } else if (!strcmp(key, "model")) {
     char what[8] = "", val[16] = "";
     int st = -2;
@@ -555,8 +598,9 @@ static void dbg_command(const char *a) {
     else LOG("ui model state NAME | clip MS\n");
   } else {
     LOG("ui [state|setup|pending|wifi|ble|bonded|host|usb|level|voice|clip|batt|error|status|ssid|ip|pin|dim|off|"
-        "demo|set|hotspot|grab|pmic|show|model] ... (main/ui/ui_debug.h)\n");
+        "demo|set|hotspot|phrases|grab|pmic|show|ask|key|model] ... (main/ui/ui_debug.h)\n");
   }
+  halo_frame_wake();  // an override shows at the next refresh, on a still screen too (ui_power.h)
 }
 
 // ---------- The frame task ----------
@@ -576,9 +620,11 @@ static void dbg_latch() {
     dbg.save_pending = prefs_save_at != 0;
     prefs_save_at = 0;
     dbg.batt_real = halo_battery();
-  } else {  // the real ones back; the model and the worker's findings are taken afresh
+  } else {  // the real ones back; the model, the worker's findings and the phrases are taken afresh
     prefs = dbg.prefs;
     info_seen = info_gen - 1;
+    phrase_seen = phrase_gen - 1;
+    dbg.phrases = -1;  // the next demo starts with all of its phrases again
   }
   demo = want;
   if (!want && dbg.save_pending) prefs_changed();
@@ -608,6 +654,7 @@ static void dbg_apply() {
     M.prov = model.prov, M.setup_gen = model.setup_gen;
     memcpy(qr_rows[1], qr_rows[0], sizeof(qr_rows[0])), qr_n[1] = qr_n[0];
     portEXIT_CRITICAL(&model_mux);
+    strlcpy(dbg.name, M.prov.ssid, sizeof(dbg.name));  // the Bluetooth screen's name, as on the device
   }
 
   // Demo mode holds the device as it was when it began, with the overrides on top. Put back every frame, so that an
@@ -619,6 +666,10 @@ static void dbg_apply() {
     memcpy(M.error, dbg.m0.error, sizeof(M.error)), memcpy(M.status, dbg.m0.status, sizeof(M.status));
     I.sta = dbg.i0.sta, I.ble_bonded = dbg.i0.ble_bonded, I.host = dbg.i0.host;
     memcpy(I.ssid, dbg.i0.ssid, sizeof(I.ssid)), memcpy(I.ip, dbg.i0.ip, sizeof(I.ip));
+    const int np = dbg.phrases < 0 || dbg.phrases > N_DEMO_PHRASES ? N_DEMO_PHRASES : (int)dbg.phrases;
+    memset(&P, 0, sizeof(P));
+    P.n = np;
+    for (int k = 0; k < np; k++) strlcpy(P.s[k], DEMO_PHRASES[k], sizeof(P.s[k]));
   }
   if (dbg.state >= 0 && dbg.state < ST_COUNT) M.state = (app_state_t)(int)dbg.state;
   if (dbg.setup >= 0) M.setup = dbg.setup & 1, M.setup_exit = dbg.setup > 1 ? true : M.setup_exit;  // 3 — with Back

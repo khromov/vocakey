@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VocaKey audio tap</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel-2: #1e222b; --line: #2a2f3a;
+    --text: #e6e8ee; --dim: #9098a8; --faint: #5d6575;
+    --accent: #7cc4ff; --ok: #6fd39a; --warn: #f2c14e; --bad: #ff6b6b;
+    --wave: #7cc4ff; --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+  header { position: sticky; top: 0; z-index: 5; background: rgba(15,17,21,.92); backdrop-filter: blur(8px);
+           border-bottom: 1px solid var(--line); padding: 12px 24px; display: flex; gap: 20px;
+           align-items: center; flex-wrap: wrap; }
+  h1 { font-size: 16px; margin: 0; font-weight: 600; letter-spacing: .01em; }
+  .status { color: var(--dim); font-size: 13px; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+  .dot.on { background: var(--ok); box-shadow: 0 0 0 3px rgba(111,211,154,.15); }
+  .dot.off { background: var(--bad); }
+  .controls { margin-left: auto; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  label.toggle { display: flex; gap: 6px; align-items: center; color: var(--dim); cursor: pointer; user-select: none; }
+  select, input[type=text], textarea {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+    padding: 5px 8px; font: inherit; }
+  textarea { width: 100%; resize: vertical; min-height: 34px; font-size: 13px; }
+  main { max-width: 1200px; margin: 0 auto; padding: 20px 24px 80px; }
+  section.summary { margin-bottom: 22px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 0 0 8px; font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
+  th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--dim); font-weight: 500; font-size: 12px; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--panel); }
+  tbody tr.active { background: var(--panel-2); }
+  .hint { color: var(--faint); font-size: 12px; margin-top: 6px; }
+  .no-clips { color: var(--dim); text-align: center; padding: 80px 20px; border: 1px dashed var(--line); border-radius: 12px; }
+  .no-clips code { color: var(--text); }
+
+  .clip { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px;
+          margin-bottom: 14px; outline: none; }
+  .clip.selected { border-color: #3d5a78; box-shadow: 0 0 0 1px #3d5a78; }
+  .clip.fresh { animation: fresh 1.6s ease-out; }
+  @keyframes fresh { from { border-color: var(--accent); } }
+  .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .play { width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--accent); color: #0b1a29;
+          cursor: pointer; display: grid; place-items: center; flex: none; }
+  .play svg { width: 14px; height: 14px; }
+  .when { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .meta { color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .badge { font-size: 11px; padding: 2px 7px; border-radius: 999px; border: 1px solid currentColor; text-transform: uppercase; letter-spacing: .05em; }
+  /* status-*, never the bare status: "empty" is also a word a page wants for other things */
+  .badge.status-ok { color: var(--ok); } .badge.status-empty { color: var(--warn); }
+  .badge.status-fail, .badge.status-unknown, .badge.status-not-started { color: var(--bad); }
+  .variant { width: 130px; font-size: 12px; padding: 3px 7px; }
+  .ab { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .ab[hidden] { display: none; }
+  .ab button { background: none; border: 0; color: var(--dim); font: inherit; font-size: 12px; padding: 4px 9px; cursor: pointer; }
+  .ab button.on { background: var(--panel-2); color: var(--text); }
+  .spacer { flex: 1; }
+  .stars { display: flex; gap: 2px; }
+  .stars button { background: none; border: 0; padding: 2px; cursor: pointer; color: var(--faint); font-size: 18px; line-height: 1; }
+  .stars button.on { color: var(--warn); }
+  .icon { background: none; border: 1px solid var(--line); color: var(--dim); border-radius: 6px; padding: 4px 8px;
+          cursor: pointer; font: inherit; font-size: 12px; text-decoration: none; }
+  .icon:hover { color: var(--text); border-color: var(--faint); }
+  .transcript { margin: 10px 0 10px 48px; font-size: 15px; }
+  .transcript.err { color: var(--bad); }
+  .transcript.none { color: var(--faint); font-style: italic; }
+  .viz { position: relative; margin-left: 48px; border-radius: 8px; overflow: hidden; background: #08090c; cursor: pointer; }
+  .viz canvas { display: block; width: 100%; }
+  .viz .wave { height: 96px; }
+  .viz .spec { height: 140px; }
+  .viz .head { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; opacity: .85; pointer-events: none; display: none; }
+  .viz .axis { position: absolute; left: 6px; font: 10px var(--mono); color: rgba(255,255,255,.55); pointer-events: none; }
+  .stats { margin: 10px 0 0 48px; display: flex; flex-wrap: wrap; gap: 6px 16px; font: 12px var(--mono); color: var(--dim); }
+  .stats b { color: var(--text); font-weight: 500; }
+  .stats .bad { color: var(--bad); }
+  .notes { margin: 10px 0 0 48px; }
+  kbd { font: 11px var(--mono); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; color: var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>VocaKey audio tap</h1>
+  <div class="status"><span class="dot" id="dot"></span><span id="status">connecting…</span></div>
+  <div class="controls">
+    <label class="toggle" title="Raise each clip to −1 dBFS peak while listening. The pictures and numbers stay absolute.">
+      <input type="checkbox" id="normalize" checked> Normalize playback</label>
+    <label class="toggle" title="Play each new clip as soon as it arrives">
+      <input type="checkbox" id="autoplay"> Auto-play new clips</label>
+    <select id="filter"><option value="">All variants</option></select>
+  </div>
+</header>
+<main>
+  <section class="summary" id="summary" hidden>
+    <h2>Variants</h2>
+    <table>
+      <thead><tr>
+        <th>Variant</th><th>Clips</th><th>Peak</th><th>Speech</th><th>Noise floor</th><th>SNR</th>
+        <th>Clipped</th><th>Transcribed</th><th>STT time</th><th>Rating</th>
+      </tr></thead>
+      <tbody id="summary-body"></tbody>
+    </table>
+    <div class="hint">Medians per variant, levels in dBFS. Speech is the loudest 5% of 20 ms frames, noise floor the quietest 10%.
+      Click a row to show only that variant. Keys: <kbd>↑</kbd>/<kbd>↓</kbd> move, <kbd>space</kbd> play, <kbd>1</kbd>–<kbd>5</kbd> rate, <kbd>0</kbd> clear. A dictation typed into this page is ignored.</div>
+  </section>
+  <div id="list"></div>
+</main>
+
+<template id="clip-tpl">
+  <article class="clip" tabindex="-1">
+    <div class="row">
+      <button class="play" title="Play (space)"></button>
+      <span class="when"></span>
+      <span class="meta dur"></span>
+      <span class="badge"></span>
+      <input class="variant" type="text" maxlength="40" title="Variant label: edit to re-group this clip">
+      <span class="meta stt"></span>
+      <span class="ab" hidden title="The same dictation as uploaded, and as recorded before the device levelled it">
+        <button data-v="up" class="on">Uploaded</button><button data-v="raw">Before clean-up</button></span>
+      <span class="spacer"></span>
+      <div class="stars"></div>
+      <a class="icon dl" download>WAV</a>
+      <button class="icon del" title="Move to clips/.trash">Delete</button>
+    </div>
+    <div class="transcript"></div>
+    <div class="viz">
+      <canvas class="wave"></canvas>
+      <canvas class="spec"></canvas>
+      <span class="axis" style="top:98px">8k</span>
+      <span class="axis" style="top:160px">4k</span>
+      <span class="axis" style="bottom:3px">0 Hz</span>
+      <div class="head"></div>
+    </div>
+    <div class="stats"></div>
+    <div class="notes"><textarea rows="1" placeholder="Notes: hiss, hum, clipped start, muffled…"></textarea></div>
+  </article>
+</template>
+
+<script>
+"use strict";
+const PLAY = '<svg viewBox="0 0 14 14"><path d="M3 1.5v11l9.5-5.5z" fill="currentColor"/></svg>';
+const PAUSE = '<svg viewBox="0 0 14 14"><path d="M3 1.5h3v11H3zM8 1.5h3v11H8z" fill="currentColor"/></svg>';
+/* The spectrogram's colour scale, in dBFS per bin. Fixed, so that two clips
+ * (or two variants) can be compared by eye. */
+const SPEC_LO = -120, SPEC_HI = -30;
+
+const $ = (s, el = document) => el.querySelector(s);
+const st = {
+  rev: "", clips: [], loaded: false, cards: new Map(), audio: new Map(),
+  filter: "", selected: null, ctx: null, playing: null,
+};
+
+/* ---------- data ---------- */
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, opts);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+  return r.json();
+}
+
+async function poll() {
+  let j;
+  try {
+    j = await api(`/api/clips?rev=${st.rev}`);
+  } catch (e) {
+    setOnline(false);
+    setTimeout(poll, 1200);
+    return;
+  }
+  if (j.clips) {
+    const known = new Set(st.clips.map(c => c.id));
+    st.clips = j.clips;
+    st.rev = String(j.rev);
+    const fresh = st.loaded ? j.clips.filter(c => !known.has(c.id)) : [];
+    st.loaded = true;
+    // A drawing bug must not stop the polling, or pass for the server being down, or skip auto-play.
+    try { render(fresh); } catch (e) { console.error(e); }
+    if (fresh.length && $("#autoplay").checked) {
+      select(fresh[0].id, true);
+      play(fresh[0].id, 0);
+    }
+  }
+  setOnline(true, j.port);
+  setTimeout(poll, 1200);
+}
+
+function setOnline(on, port) {
+  $("#dot").className = "dot " + (on ? "on" : "off");
+  const n = st.clips.length;
+  const last = st.clips[0] ? `, last ${fmtWhen(st.clips[0].received)}` : "";
+  $("#status").textContent = on
+    ? `${n} clip${n === 1 ? "" : "s"}${last} · waiting for the board on port ${port}`
+    : "server not answering — is server.py running?";
+}
+
+async function patch(id, body) {
+  let rec;
+  try {
+    rec = await api(`/api/clips/${id}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch (e) { alert(`Could not save: ${e.message}`); return; }
+  const i = st.clips.findIndex(c => c.id === id);
+  if (i >= 0) st.clips[i] = rec;
+  try { render([]); } catch (e) { console.error(e); }
+}
+
+/* ---------- rendering ---------- */
+
+const median = a => { const s = a.filter(v => v != null).sort((x, y) => x - y);
+  if (!s.length) return null; const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const db = v => v == null ? "–" : v.toFixed(1);
+const fmtWhen = iso => {
+  const d = new Date(iso), today = new Date().toDateString() === d.toDateString();
+  const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  return today ? t : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${t}`;
+};
+
+function render(fresh) {
+  renderSummary();
+  const list = $("#list");
+  const shown = st.clips.filter(c => !st.filter || c.variant === st.filter);
+  if (!st.clips.length) {
+    list.innerHTML = `<div class="no-clips">No clips yet. Hold the talk button and say something.<br><br>
+      The board needs the tap build: <code>scripts/audio-tap/build.sh</code>, then
+      <code>BUILD_DIR=build-audiotap tools/flash.sh</code>.</div>`;
+    st.cards.clear();
+    return;
+  }
+  $(".no-clips", list)?.remove();
+  const keep = new Set(shown.map(c => c.id));
+  for (const [id, card] of st.cards) if (!keep.has(id)) { card.el.remove(); if (!st.clips.some(c => c.id === id)) st.cards.delete(id); }
+  const freshIds = new Set(fresh.map(c => c.id));
+  shown.forEach((clip, i) => {
+    let card = st.cards.get(clip.id);
+    if (!card) { card = makeCard(clip); st.cards.set(clip.id, card); }
+    if (freshIds.has(clip.id)) card.el.classList.add("fresh");
+    fillCard(card, clip);
+    if (list.children[i] !== card.el) list.insertBefore(card.el, list.children[i] || null);
+  });
+  if (!shown.some(c => c.id === st.selected)) st.selected = null;
+}
+
+function renderSummary() {
+  const groups = new Map();
+  for (const c of st.clips) { if (!groups.has(c.variant)) groups.set(c.variant, []); groups.get(c.variant).push(c); }
+  $("#summary").hidden = !st.clips.length;
+  const sel = $("#filter"), current = st.filter;
+  sel.innerHTML = '<option value="">All variants</option>' +
+    [...groups.keys()].map(v => `<option>${esc(v)}</option>`).join("");
+  sel.value = groups.has(current) ? current : (st.filter = "");
+  $("#summary-body").innerHTML = [...groups].map(([v, cs]) => {
+    const s = k => median(cs.map(c => c.stats[k]));
+    const rated = cs.filter(c => c.rating);
+    const ok = cs.filter(c => c.device.status === "ok").length;
+    const clipped = cs.filter(c => c.stats.clipped > 0).length;
+    const stt = median(cs.map(c => c.device.stt_ms));
+    return `<tr data-v="${esc(v)}" class="${v === st.filter ? "active" : ""}">
+      <td>${esc(v)}</td><td>${cs.length}</td><td>${db(s("peak_dbfs"))}</td><td>${db(s("speech_dbfs"))}</td>
+      <td>${db(s("noise_dbfs"))}</td><td>${db(s("snr_db"))} dB</td>
+      <td>${clipped ? `<span style="color:var(--bad)">${clipped}</span>` : 0}</td>
+      <td>${ok}/${cs.length}</td><td>${stt == null ? "–" : (stt / 1000).toFixed(2) + " s"}</td>
+      <td>${rated.length ? (rated.reduce((a, c) => a + c.rating, 0) / rated.length).toFixed(1) + ` <span style="color:var(--faint)">(${rated.length})</span>` : "–"}</td>
+    </tr>`;
+  }).join("");
+}
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+const observer = new IntersectionObserver(entries => {
+  for (const e of entries) if (e.isIntersecting) { observer.unobserve(e.target); drawClip(e.target.dataset.id); }
+}, { rootMargin: "400px" });
+
+function makeCard(clip) {
+  const el = $("#clip-tpl").content.firstElementChild.cloneNode(true);
+  el.dataset.id = clip.id;
+  const card = { el, id: clip.id, drawn: false };
+  $(".play", el).innerHTML = PLAY;
+  $(".play", el).onclick = () => { select(clip.id); toggle(clip.id); };
+  $(".dl", el).href = `/clips/${clip.id}.wav`;
+  card.view = "up";
+  $(".ab", el).onclick = ev => {
+    const b = ev.target.closest("button"); if (!b || b.dataset.v === card.view) return;
+    card.view = b.dataset.v;
+    const c = st.clips.find(c => c.id === clip.id); if (c) fillCard(card, c);
+    drawClip(clip.id);
+    // Switching while it plays carries on from the same moment, in the other recording.
+    if (st.playing?.id === clip.id) play(clip.id, st.ctx.currentTime - st.playing.t0);
+  };
+  $(".del", el).onclick = async () => {
+    if (!confirm("Move this clip to clips/.trash?")) return;
+    if (st.playing?.id === clip.id) stop();
+    await api(`/api/clips/${clip.id}`, { method: "DELETE" }).catch(e => alert(e.message));
+    st.rev = ""; // refetch
+  };
+  const stars = $(".stars", el);
+  for (let i = 1; i <= 5; i++) {
+    const b = document.createElement("button");
+    b.textContent = "★"; b.title = `${i}/5 (key ${i})`;
+    b.onclick = () => rate(clip.id, i);
+    stars.append(b);
+  }
+  const variant = $(".variant", el);
+  variant.onchange = () => variant.value.trim() && patch(clip.id, { variant: variant.value.trim() });
+  const notes = $("textarea", el);
+  let timer;
+  notes.oninput = () => { clearTimeout(timer); timer = setTimeout(() => patch(clip.id, { notes: notes.value }), 700); };
+  notes.onblur = () => { clearTimeout(timer); const c = st.clips.find(c => c.id === clip.id); if (c && c.notes !== notes.value) patch(clip.id, { notes: notes.value }); };
+  const viz = $(".viz", el);
+  viz.onclick = ev => {
+    const a = st.audio.get(srcKey(clip.id)); if (!a) return;
+    const r = viz.getBoundingClientRect();
+    select(clip.id);
+    play(clip.id, (ev.clientX - r.left) / r.width * a.samples.length / a.rate);
+  };
+  el.onclick = ev => { if (!ev.target.closest("button, input, textarea, a, .viz")) select(clip.id); };
+  observer.observe(el);
+  return card;
+}
+
+function fillCard(card, c) {
+  const raw = card.view === "raw" && c.raw;
+  const el = card.el, d = c.device, s = raw ? c.raw.stats : c.stats;
+  $(".ab", el).hidden = !c.raw;
+  $(".ab", el).querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.v === (raw ? "raw" : "up")));
+  $(".dl", el).href = `/clips/${c.id}${raw ? ".raw" : ""}.wav`;
+  $(".when", el).textContent = fmtWhen(c.received);
+  $(".dur", el).textContent = `${s.duration_s.toFixed(1)} s`;
+  const badge = $(".badge", el);
+  badge.className = `badge status-${d.status || "unknown"}`;
+  badge.textContent = d.status || "?";
+  const v = $(".variant", el);
+  if (document.activeElement !== v) v.value = c.variant;
+  $(".stt", el).textContent = [d.stt_ms != null ? `STT ${(d.stt_ms / 1000).toFixed(2)} s` : "", d.model, d.language]
+    .filter(Boolean).join(" · ");
+  $(".stars", el).querySelectorAll("button").forEach((b, i) => b.classList.toggle("on", c.rating > i));
+  const t = $(".transcript", el);
+  t.className = "transcript" + (d.transcript ? "" : d.error ? " err" : " none");
+  t.textContent = d.transcript || d.error || (d.status === "empty" ? "(no speech detected)" : "(no transcript)");
+  const gain = d.gain_db != null ? (d.gain_db !== d.gain_firmware_db ? `${d.gain_db} dB (main/ says ${d.gain_firmware_db})` : `${d.gain_db} dB`) : "?";
+  $(".stats", el).innerHTML = [
+    ["peak", `${db(s.peak_dbfs)} dBFS`], ["speech", db(s.speech_dbfs)], ["noise", db(s.noise_dbfs)],
+    ["SNR", `${db(s.snr_db)} dB`], ["rms", db(s.rms_dbfs)], ["DC", `${s.dc_pct}%`],
+    ["clipped", s.clipped, s.clipped > 0], ["mic gain", gain],
+    ...(d.level_gain_db != null ? [["levelled", `${d.level_gain_db >= 0 ? "+" : ""}${d.level_gain_db} dB in ${d.level_ms} ms` +
+      (d.level_limited ? `, ${d.level_limited} limited` : "")]] : []),
+    ["beep trimmed", d.beep_trimmed ? "yes" : "no"],
+    ["fw", d.fw || "?"],
+  ].map(([k, v, bad]) => `<span${bad ? ' class="bad"' : ""}>${k} <b>${esc(v)}</b></span>`).join("");
+  const notes = $("textarea", el);
+  if (document.activeElement !== notes) notes.value = c.notes || "";
+  el.classList.toggle("selected", st.selected === c.id);
+}
+
+/* ---------- audio ---------- */
+
+/* Which recording of a clip its card is showing: the one uploaded, or the one
+ * from before the device levelled it ("<id>.raw"). */
+const srcKey = id => st.cards.get(id)?.view === "raw" ? `${id}.raw` : id;
+
+async function loadAudio(key) {
+  if (st.audio.has(key)) return st.audio.get(key);
+  const buf = await (await fetch(`/clips/${key}.wav`)).arrayBuffer();
+  const v = new DataView(buf);
+  let rate = 16000, off = 12, data = null;
+  while (off + 8 <= buf.byteLength) {
+    const tag = String.fromCharCode(...new Uint8Array(buf, off, 4)), len = v.getUint32(off + 4, true);
+    if (tag === "fmt ") rate = v.getUint32(off + 12, true);
+    if (tag === "data") { data = [off + 8, Math.min(len, buf.byteLength - off - 8)]; break; }
+    off += 8 + len + (len & 1);
+  }
+  if (!data) throw new Error("no data chunk");
+  const n = data[1] >> 1, samples = new Float32Array(n);
+  let peak = 0;
+  for (let i = 0; i < n; i++) { const x = v.getInt16(data[0] + 2 * i, true) / 32768; samples[i] = x; const a = Math.abs(x); if (a > peak) peak = a; }
+  const a = { samples, rate, peak };
+  st.audio.set(key, a);
+  return a;
+}
+
+async function drawClip(id) {
+  const card = st.cards.get(id); if (!card) return;
+  let a;
+  try { a = await loadAudio(srcKey(id)); } catch (e) { return; }
+  drawWave($(".wave", card.el), a);
+  drawSpec($(".spec", card.el), a);
+}
+
+function sizeCanvas(cv) {
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(cv.clientWidth * dpr); cv.height = Math.round(cv.clientHeight * dpr);
+  return cv.getContext("2d");
+}
+
+/* Peak per column on a dB scale: the edge is 0 dBFS, the centre line −60.
+ * Speech at −20 dBFS fills two thirds, and the noise floor between words
+ * stays visible, where a linear scale would show a thin line. Absolute, so a
+ * quieter build looks quieter. Red where a column touches full scale. */
+const WAVE_FLOOR = -60;
+function drawWave(cv, a) {
+  const g = sizeCanvas(cv), W = cv.width, H = cv.height, mid = H / 2, s = a.samples;
+  const dpr = window.devicePixelRatio || 1, h = v => Math.max(0, (v - WAVE_FLOOR) / -WAVE_FLOOR) * mid;
+  g.fillStyle = "#08090c"; g.fillRect(0, 0, W, H);
+  g.font = `${10 * dpr}px ui-monospace, Menlo, monospace`;
+  const guides = [-6, -20, -40];
+  g.fillStyle = "rgba(255,255,255,.07)";
+  for (const lvl of guides) { g.fillRect(0, mid - h(lvl), W, dpr); g.fillRect(0, mid + h(lvl), W, dpr); }
+  const per = s.length / W;
+  for (let x = 0; x < W; x++) {
+    let pk = 0;
+    const end = Math.min(s.length, Math.floor((x + 1) * per));
+    for (let i = Math.floor(x * per); i < end; i++) { const v = Math.abs(s[i]); if (v > pk) pk = v; }
+    const y = h(20 * Math.log10(pk + 1e-9));
+    g.fillStyle = pk >= 0.999 ? "#ff6b6b" : "#7cc4ff";
+    g.fillRect(x, mid - y, 1, Math.max(dpr, 2 * y));
+  }
+  for (const lvl of guides) { // last, so the waveform never hides them
+    const y = mid + h(lvl) - 3 * dpr;
+    g.fillStyle = "rgba(8,9,12,.75)"; g.fillRect(W - 46 * dpr, y - 9 * dpr, 44 * dpr, 12 * dpr);
+    g.fillStyle = "rgba(255,255,255,.6)"; g.fillText(`${lvl} dB`, W - 42 * dpr, y);
+  }
+}
+
+const FFT_N = 512;
+const fft = (() => {
+  const n = FFT_N, bits = Math.log2(n), rev = new Uint32Array(n), cos = new Float32Array(n / 2), sin = new Float32Array(n / 2);
+  for (let i = 0; i < n; i++) { let r = 0; for (let b = 0; b < bits; b++) r |= ((i >> b) & 1) << (bits - 1 - b); rev[i] = r; }
+  for (let i = 0; i < n / 2; i++) { cos[i] = Math.cos(2 * Math.PI * i / n); sin[i] = Math.sin(2 * Math.PI * i / n); }
+  return (re, im) => {
+    for (let i = 0; i < n; i++) { const j = rev[i]; if (j > i) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (let size = 2; size <= n; size <<= 1) {
+      const half = size >> 1, step = n / size;
+      for (let i = 0; i < n; i += size) for (let j = 0, k = 0; j < half; j++, k += step) {
+        const l = i + j + half, tr = re[l] * cos[k] + im[l] * sin[k], ti = im[l] * cos[k] - re[l] * sin[k];
+        re[l] = re[i + j] - tr; im[l] = im[i + j] - ti; re[i + j] += tr; im[i + j] += ti;
+      }
+    }
+  };
+})();
+
+const LUT = (() => { // magma-like
+  const stops = [[0, 0, 0, 4], [.13, 28, 16, 68], [.25, 79, 18, 123], [.38, 129, 37, 129], [.5, 181, 54, 122],
+    [.63, 229, 80, 100], [.75, 251, 135, 97], [.88, 254, 194, 135], [1, 252, 253, 191]];
+  const out = new Uint8Array(256 * 3);
+  for (let i = 0; i < 256; i++) {
+    const t = i / 255; let k = 0; while (stops[k + 1][0] < t) k++;
+    const [t0, ...c0] = stops[k], [t1, ...c1] = stops[k + 1], f = (t - t0) / (t1 - t0);
+    for (let c = 0; c < 3; c++) out[i * 3 + c] = c0[c] + (c1[c] - c0[c]) * f;
+  }
+  return out;
+})();
+
+/* 0 to Nyquist, linear in frequency. A full-scale sine reads 0 dB. */
+function drawSpec(cv, a) {
+  const g = sizeCanvas(cv), s = a.samples, N = FFT_N, bins = N / 2;
+  const hop = Math.max(128, Math.ceil((s.length - N) / 4000));
+  const frames = Math.max(1, Math.floor((s.length - N) / hop) + 1);
+  const win = new Float32Array(N); let wsum = 0;
+  for (let i = 0; i < N; i++) { win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1)); wsum += win[i]; }
+  const img = new ImageData(frames, bins), px = img.data, re = new Float32Array(N), im = new Float32Array(N);
+  const scale = 2 / wsum, span = SPEC_HI - SPEC_LO;
+  for (let f = 0; f < frames; f++) {
+    const o = f * hop;
+    for (let i = 0; i < N; i++) { re[i] = (s[o + i] || 0) * win[i]; im[i] = 0; }
+    fft(re, im);
+    for (let b = 0; b < bins; b++) {
+      const mag = Math.hypot(re[b], im[b]) * scale;
+      let t = ((20 * Math.log10(mag + 1e-12)) - SPEC_LO) / span; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const c = Math.round(t * 255) * 3, p = ((bins - 1 - b) * frames + f) * 4;
+      px[p] = LUT[c]; px[p + 1] = LUT[c + 1]; px[p + 2] = LUT[c + 2]; px[p + 3] = 255;
+    }
+  }
+  const off = document.createElement("canvas"); off.width = frames; off.height = bins;
+  off.getContext("2d").putImageData(img, 0, 0);
+  g.imageSmoothingEnabled = true;
+  g.drawImage(off, 0, 0, cv.width, cv.height);
+}
+
+/* Every play() takes a number; stop() and any later play() move it on. A
+ * play() that finds the number moved after its waits gives up, so two quick
+ * requests can never both start a clip. */
+let playGen = 0;
+
+function halt() {
+  if (!st.playing) return;
+  st.playing.src.onended = null;
+  try { st.playing.src.stop(); } catch {}
+  const card = st.cards.get(st.playing.id);
+  if (card) { $(".play", card.el).innerHTML = PLAY; $(".head", card.el).style.display = "none"; }
+  st.playing = null;
+}
+
+function stop() { playGen++; halt(); }
+
+/* Browsers let a page make sound only after the person has interacted with
+ * it, and the sound has to be switched on during that interaction. Auto-play
+ * starts clips from a timer, which does not count, so switch it on at the first
+ * click or key, and when the box is ticked. */
+function unlockAudio() {
+  st.ctx ||= new AudioContext();
+  if (st.ctx.state !== "running") st.ctx.resume().catch(() => {});
+}
+document.addEventListener("pointerdown", unlockAudio, true);
+document.addEventListener("keydown", unlockAudio, true);
+$("#autoplay").addEventListener("change", e => { if (e.target.checked) unlockAudio(); });
+
+async function play(id, from = 0) {
+  stop();
+  const gen = playGen;
+  unlockAudio();
+  if (st.ctx.state !== "running") {
+    await Promise.race([st.ctx.resume().catch(() => {}), new Promise(r => setTimeout(r, 500))]);
+    if (st.ctx.state !== "running") {
+      $("#status").textContent = "The browser is holding back sound: click anywhere on the page once.";
+      return;
+    }
+  }
+  let a;
+  try { a = await loadAudio(srcKey(id)); } catch { return; }
+  if (gen !== playGen) return;
+  halt();
+  const buf = st.ctx.createBuffer(1, a.samples.length, a.rate);
+  buf.copyToChannel(a.samples, 0);
+  const src = st.ctx.createBufferSource(), gain = st.ctx.createGain();
+  // −1 dBFS peak, at most +40 dB so a silent clip does not turn into a roar of hiss.
+  gain.gain.value = $("#normalize").checked && a.peak > 0 ? Math.min(0.891 / a.peak, 100) : 1;
+  src.buffer = buf; src.connect(gain).connect(st.ctx.destination);
+  from = Math.max(0, Math.min(from, buf.duration - 0.01));
+  src.start(0, from);
+  const p = { id, src, t0: st.ctx.currentTime - from, dur: buf.duration };
+  st.playing = p;
+  src.onended = () => { if (st.playing === p) halt(); };
+  const card = st.cards.get(id);
+  if (card) $(".play", card.el).innerHTML = PAUSE;
+  requestAnimationFrame(tick);
+}
+
+function toggle(id) { st.playing?.id === id ? stop() : play(id, 0); }
+
+function tick() {
+  const p = st.playing; if (!p) return;
+  const card = st.cards.get(p.id);
+  if (card) {
+    const h = $(".head", card.el);
+    h.style.display = "block";
+    h.style.left = `${Math.min(100, (st.ctx.currentTime - p.t0) / p.dur * 100)}%`;
+  }
+  requestAnimationFrame(tick);
+}
+
+/* ---------- selection and keys ---------- */
+
+function select(id, scroll = false) {
+  st.selected = id;
+  for (const [cid, card] of st.cards) card.el.classList.toggle("selected", cid === id);
+  const card = st.cards.get(id);
+  if (card && scroll) card.el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+function rate(id, r) {
+  const c = st.clips.find(c => c.id === id); if (!c) return;
+  patch(id, { rating: c.rating === r || r === 0 ? null : r });
+}
+
+/* The VocaKey is a keyboard too. A dictation typed while this page has focus
+ * arrives here as keystrokes, and its spaces and digits would play and rate
+ * clips. It never types arrow keys, so those act at once. Space and the
+ * digits act only when pressed on their own, with no other key within
+ * KEY_ALONE_MS before or after: a person pressing one key always is, and a
+ * typed transcript, many keys tens of ms apart, never is. */
+const KEY_ALONE_MS = 250;
+let lastKeyAt = -Infinity, keyTimer = null;
+
+function keyAction(key) {
+  const ids = [...$("#list").querySelectorAll(".clip")].map(e => e.dataset.id);
+  if (!ids.length) return;
+  const i = ids.indexOf(st.selected);
+  if (key === "ArrowDown") select(ids[Math.min(ids.length - 1, i + 1)], true);
+  else if (key === "ArrowUp") select(ids[Math.max(0, i - 1)], true);
+  else if (key === " ") { const id = st.selected || ids[0]; select(id, true); toggle(id); }
+  else if (st.selected) rate(st.selected, +key);
+}
+
+document.addEventListener("keydown", ev => {
+  const now = performance.now(), alone = now - lastKeyAt > KEY_ALONE_MS;
+  lastKeyAt = now;
+  clearTimeout(keyTimer); // whatever was waiting was part of a burst
+  keyTimer = null;
+  if (ev.target.closest("input, textarea, select") || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { ev.preventDefault(); keyAction(ev.key); }
+  else if (ev.key === " " || /^[0-5]$/.test(ev.key)) {
+    ev.preventDefault();
+    if (alone) keyTimer = setTimeout(() => { keyTimer = null; keyAction(ev.key); }, KEY_ALONE_MS);
+  }
+});
+
+// A clicked button, checkbox or menu keeps the focus, and then every space the board types presses or toggles it
+// (a typed dictation once switched Auto-play off this way). Give the focus back to the page.
+document.addEventListener("click", e => e.target.closest("button, input[type=checkbox], label.toggle")?.blur());
+document.addEventListener("change", e => { if (e.target.matches("input[type=checkbox], select")) e.target.blur(); });
+
+$("#filter").onchange = e => { st.filter = e.target.value; render([]); };
+$("#summary-body").onclick = e => {
+  const tr = e.target.closest("tr"); if (!tr) return;
+  st.filter = st.filter === tr.dataset.v ? "" : tr.dataset.v;
+  render([]);
+};
+let resizeTimer;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => {
+  for (const [id, card] of st.cards) if (st.audio.has(srcKey(id))) drawClip(id);
+}, 200); });
+
+poll();
+</script>
+</body>
+</html>

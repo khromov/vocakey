@@ -343,7 +343,9 @@ function drawScreen(g: CanvasRenderingContext2D, W: number, H: number, status: L
 	const tx = wx + pad + icon + 28;
 	g.fillStyle = '#141413';
 	g.font = `600 40px ${FONT}`;
-	g.fillText('VocaKey Keyboard', tx, ry + 32);
+	// The Bluetooth name: "VocaKey-" and four characters of the board's MAC (core/devname.h). This one is demo
+	// mode's (main/ui/ui_debug.h), so it agrees with a capture of the device's own Bluetooth screen.
+	g.fillText('VocaKey-5E1A', tx, ry + 32);
 	const label = status === 'connected' ? 'Connected' : status === 'ready' ? 'Ready to pair' : 'Not connected';
 	const dotY = ry + 80;
 	g.beginPath();

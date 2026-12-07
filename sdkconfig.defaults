@@ -4,6 +4,10 @@ CONFIG_IDF_TARGET="esp32s3"
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+# It is a quad chip, so the octal (OPI) MXIC driver, about 3 KB of IRAM and
+# DRAM, is left out. The other vendors' quad drivers stay: a board revision may
+# carry a different chip.
+CONFIG_SPI_FLASH_SUPPORT_MXIC_OPI_CHIP=n
 
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
@@ -17,16 +21,50 @@ CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_MALLOC=y
 
 # Zero-initialised statics may live in PSRAM. That moves the .bss of lwIP and
-# the Wi-Fi libraries there by itself, and main/linker.lf sends the screens'
-# own state after them (some 20 KB of items that only the frame task reads).
+# the Wi-Fi libraries there by itself, and main/linker.lf sends those of the
+# screens and four other files after them (about 28 KB; it says why each may).
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
-# Wi-Fi and lwIP buffers go to PSRAM when it has room. The display's DMA
-# buffers (two bands of 11.8 KB, components/halo) must be internal, and
-# internal RAM is the pool this board runs out of first.
+# lwIP's buffers and the Wi-Fi driver's dynamic ones go to PSRAM when it has
+# room. The driver's static DMA buffers do not: esp_wifi_init() takes 65 KB of
+# internal RAM, most of it 16 receive and 16 send buffers of 1.7 KB (with this
+# option ESP-IDF raises the receive ones from 10 and makes the send ones
+# static). The display's DMA buffers (two bands of 11.8 KB, components/halo)
+# must be internal too, and internal RAM is the pool this board runs out of
+# first. 8 send buffers would give 13.9 KB of it back, but with the send
+# buffer below they slow the upload: measured 2026-12-05 on a quiet network,
+# 8 to 10 % less KB/s, a 30 s clip's transcript 0.2 s later. A frame that
+# finds every send buffer busy waits in the driver's queue of 32 (lwIP's own
+# buffers, PSRAM): with 16, one in five to seven of an upload's frames does,
+# and none has been refused.
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 
+# TCP send buffer: how much of a clip's upload lwIP holds unacknowledged.
+# IDF's default, 5760 (4 x MSS), held the upload to about 155 KB/s: the
+# request may write again only once half the buffer is free, so about 4 KB
+# went out per round trip, and over this board's Wi-Fi a round trip to the
+# endpoint takes 25 ms and often 60 (a laptop on the same network: 4 ms).
+# 64 KB (65535: the most lwIP takes without window scaling) sends about
+# 460 KB/s to OpenAI, against 320 at 32 KB: a 30 s clip's transcript comes
+# 0.7 s sooner (and 32 KB had already made it 2.8 s sooner than 5.7). lwIP
+# allocates the queued segments from PSRAM (the option above); the internal
+# heap's low point does not move.
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=65535
+
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# Built for size (-Os), not at ESP-IDF's debug default (-Og). That covers the
+# code ESP-IDF builds into IRAM, which on the S3 comes out of the same internal
+# SRAM as the heap: 8.5 KB less IRAM code, 8.9 KB more internal heap, and an
+# image 121 KB smaller. On the board, frames, the TLS connect and the task
+# stacks measured no worse. Files that set their own level keep it: the screens
+# (main/ui/ui.cpp) and the level stage (core/cleanup.c) at -O2, the display
+# engine at -Os with -O3 in its hot files (components/halo), mbedTLS at -O2
+# (below). The cost is in debugging: backtraces show fewer locals, and FreeRTOS
+# no longer wraps task functions (ESP-IDF offers that only at -Og or with a
+# core dump), so one that returned would crash at address 0 instead of
+# aborting with its name. None returns.
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 
 # Halo (the display engine, components/halo) is written against a 1 ms tick:
 # its frame pacing and DMA timeouts are a few ticks long, and at 100 Hz they
@@ -41,6 +79,11 @@ CONFIG_FREERTOS_USE_TRACE_FACILITY=y
 CONFIG_FREERTOS_VTASKLIST_INCLUDE_COREID=y
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y
+# No FreeRTOS software timers. Nothing here uses them (NimBLE, Wi-Fi and the
+# app use esp_timer), but with the trace facility on, the timer task was linked
+# and started anyway, to sit idle on about 2.7 KB of internal RAM. Off, a
+# future xTimerCreate() fails to link instead.
+CONFIG_FREERTOS_USE_TIMERS=n
 
 # Early boot logs on USB-Serial-JTAG; once hid_kbd_start() installs TinyUSB the
 # PHY moves to the OTG controller and esp_tusb_init_console() redirects the log
@@ -61,6 +104,13 @@ CONFIG_ESP_IPC_TASK_STACK_SIZE=1536
 CONFIG_TINYUSB_CDC_ENABLED=y
 CONFIG_TINYUSB_CDC_COUNT=1
 CONFIG_TINYUSB_HID_COUNT=1
+# The CDC interface is the log console and nothing else. Full-speed bulk
+# packets are 64 bytes and nothing reads console input, so the endpoint and
+# receive buffers hold one packet (the defaults, 512 each, are sized for a data
+# link; receive may not be smaller than the endpoint). Transmit keeps its 512,
+# so a burst of log lines still fits while the host collects it.
+CONFIG_TINYUSB_CDC_EP_BUFSIZE=64
+CONFIG_TINYUSB_CDC_RX_BUFSIZE=64
 
 # TLS to api.openai.com chains to GTS Root R4 (cross-signed by GlobalSign).
 # The FULL bundle is used rather than the reduced filter because I could not
@@ -82,6 +132,24 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
 # (each dictation opens one): ~1630 ms at -Os, ~1330 ms at -O2; ~1255 ms on
 # ESP-IDF 5.5. -O2 costs 24 KB of flash and no RAM.
 CONFIG_MBEDTLS_COMPILER_OPTIMIZATION_PERF=y
+# Certificate dates are not checked (ESP-IDF's default, pinned). That is why
+# the device never syncs a clock: HTTPS works with it still reading 1970. On,
+# every HTTPS request would need SNTP to have run first.
+CONFIG_MBEDTLS_HAVE_TIME_DATE=n
+# Not CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY: it would make every TLS client
+# given nothing to verify with skip verification without a word, this one's
+# future neighbours included. "Accept any certificate" turns verification off
+# for its own request instead (main/stt_client.c).
+
+# A dictation after the first resumes the last one's TLS session with the
+# server's session ticket: one round trip, no key exchange and no certificate
+# chain to verify. Connecting to api.openai.com takes 0.06 s instead of
+# 1.37 s. The session is kept on an SSL transport that outlives each
+# request's client, which needs the custom transport (main/stt_client.c says
+# when the session is let go). With session tickets, esp-tls also accepts a
+# renegotiation the server asks for (secure renegotiation only, RFC 5746).
+CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS=y
+CONFIG_ESP_HTTP_CLIENT_ENABLE_CUSTOM_TRANSPORT=y
 
 # Compile DEBUG in; app_main raises our own tags to it. Without this the calls
 # are stripped by the preprocessor and no runtime switch can bring them back.
@@ -100,7 +168,9 @@ CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
 CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
 # Bonds survive a power cycle, so a paired computer reconnects on its own.
 CONFIG_BT_NIMBLE_NVS_PERSIST=y
-CONFIG_BT_NIMBLE_SVC_GAP_DEVICE_NAME="VocaKey Keyboard"
+# NimBLE's default name, never used: ble_kbd.c names the keyboard at start,
+# after the device ("VocaKey-A1B2", the setup hotspot's name).
+CONFIG_BT_NIMBLE_SVC_GAP_DEVICE_NAME="VocaKey"
 CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
 
 # Internal RAM, paid back for Bluetooth. With the controller and NimBLE in,
@@ -120,3 +190,12 @@ CONFIG_ESP_WIFI_RX_IRAM_OPT=n
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 # One advertising set and one connection. Each unused slot costs RAM.
 CONFIG_BT_CTRL_BLE_MAX_ACT=2
+
+# The GP-SPI master driver runs only at start-up, with polling transfers, for
+# the display; after that Halo owns SPI2 and its own DMA interrupt
+# (components/halo), and nothing else uses GP-SPI (the flash is on SPI0/1).
+# So the driver's interrupt path, about 9 KB of IRAM, goes to flash. The slave
+# driver is not used at all, and its option keeps the same code in IRAM. Turn
+# both back on if an SPI peripheral (an SD card, say) is ever added.
+CONFIG_SPI_MASTER_ISR_IN_IRAM=n
+CONFIG_SPI_SLAVE_ISR_IN_IRAM=n

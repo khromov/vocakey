@@ -3,15 +3,16 @@ name: Build firmware and website, deploy to Pages
 on:
   push:
     branches: [main]
-  # A pull request runs the host tests, builds the firmware and the website,
-  # checks the assembled site, and stops there: only main deploys.
+  # A pull request runs the host tests, both firmware builds, the size report,
+  # builds the website and checks the assembled site, and stops there: only
+  # main deploys.
   pull_request:
     branches: [main]
   workflow_dispatch:
 
-# Jobs get only what they need. The site job runs npm ci, which runs
-# third-party install scripts, so it must not hold a Pages or OIDC token;
-# assemble and deploy ask for those themselves.
+# Jobs get only what they need. The site and frontend jobs install npm
+# packages, which run third-party code, so they must not hold a Pages or OIDC
+# token; assemble and deploy ask for those themselves.
 permissions:
   contents: read
 
@@ -28,17 +29,65 @@ jobs:
       - uses: actions/checkout@v4
       - name: Pure-core unit, fuzz and interop tests
         run: make -C test/host test
-      # The settings page is edited as HTML and compiled in as a C literal.
-      - name: The settings page literal matches its HTML source
-        run: python3 tools/portal_page.py --check
+      # The measurement harness (test/device/perf_run.py) only ever runs against a
+      # board, so here it is only compiled and started: the top-level --help and
+      # every subcommand's, which builds the whole command line. pyserial, its one
+      # dependency, goes into a throwaway venv.
+      - name: The measurement harness compiles and its command line parses
+        run: |
+          python3 -m venv "$RUNNER_TEMP/harness"
+          PY="$RUNNER_TEMP/harness/bin/python"
+          "$PY" -m pip install --quiet --disable-pip-version-check pyserial==3.5
+          "$PY" -m py_compile test/device/perf_run.py
+          cmds=$("$PY" test/device/perf_run.py --help | grep -m1 -o '{[a-z,-]*}' | tr -d '{}' | tr , ' ')
+          test -n "$cmds" || { echo "::error::no subcommands in perf_run.py --help"; exit 1; }
+          for c in $cmds; do
+            echo "perf_run.py $c --help"
+            "$PY" test/device/perf_run.py "$c" --help > /dev/null
+          done
+
+  # The settings page: a Svelte app in frontend/, built by Bun into main/settings_page.html, which the firmware
+  # embeds. The file is not in git and the IDF container has no Bun, so it is built here and handed to both firmware
+  # builds as an artifact. Then the types, the unit tests, and that page in headless Chrome (the runner's own)
+  # against the mock device, tools/preview_portal.py.
+  frontend:
+    runs-on: ubuntu-latest
+    # It runs third-party packages from npm: none of the workflow's Pages and token rights.
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: frontend/package.json
+      - run: bun install --frozen-lockfile
+      - name: Build the settings page
+        run: bun run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: settings-page
+          path: main/settings_page.html
+          if-no-files-found: error
+          retention-days: 7
+      - run: bun run typecheck
+      - run: bun run test
+      - name: The page in Chrome against the mock device
+        env:
+          CHROME: /usr/bin/google-chrome
+        run: bun run e2e
 
   firmware:
     runs-on: ubuntu-latest
-    needs: host-tests
+    needs: [host-tests, frontend]
     container: espressif/idf:v6.1.1
     env:
       # The name web/static/manifest.json points at (under firmware/).
       IMAGE: vocakey-v1.0.0-esp32s3-merged.bin
+    outputs:
+      size-comment: ${{ steps.size.outputs.comment }}
     steps:
       # The container runs as root and the workspace belongs to the runner's
       # user, so git refuses it as "dubious ownership" -- and the build runs git
@@ -52,6 +101,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      # The settings page the frontend job built (main/CMakeLists.txt stops without it).
+      - uses: actions/download-artifact@v4
+        with:
+          name: settings-page
+          path: main
 
       # A published binary must never carry anyone's credentials. secrets.h is
       # gitignored, so this should be impossible -- which is exactly why it is
@@ -68,6 +123,29 @@ jobs:
         run: |
           . "$IDF_PATH/export.sh"
           idf.py build
+
+      # Report-only: the image and its static RAM against the ceilings in
+      # tools/size_budget.json, as a table on this job's summary and, on a pull
+      # request from this repository, in the one size comment (size-comment job).
+      # Neither a figure over its ceiling nor a report that cannot be made fails
+      # the build; the summary says so loudly instead.
+      - name: Size report
+        id: size
+        continue-on-error: true
+        shell: bash
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null || true
+          status=0
+          python3 tools/size_report.py build --sha "${SHA::7}" \
+            --summary "$GITHUB_STEP_SUMMARY" --comment "$RUNNER_TEMP/size-comment.md" || status=$?
+          if [ -s "$RUNNER_TEMP/size-comment.md" ]; then
+            { echo 'comment<<SIZE_COMMENT_EOF'; cat "$RUNNER_TEMP/size-comment.md"; echo 'SIZE_COMMENT_EOF'; } >> "$GITHUB_OUTPUT"
+          else
+            echo '### Firmware size: the report failed, see the "Size report" step' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit $status
 
       # esptool in the v6.1.1 image is 5.x: merge-bin and --flash-mode /
       # --flash-freq / --flash-size, with hyphens. (4.x, in the v5.5 images,
@@ -169,6 +247,80 @@ jobs:
         if: github.event_name != 'pull_request'
         with:
           path: site
+
+  # The bring-up build (sdkconfig.bringup: no USB keyboard) is the only one that
+  # compiles the measurement harness's firmware side and the debug code
+  # (perf_bench.c, the bench routing, ui_debug.h, Halo's console commands), so
+  # CI builds it too, to see them break. Nothing of it is merged or published.
+  build-bringup:
+    runs-on: ubuntu-latest
+    needs: [host-tests, frontend]
+    container: espressif/idf:v6.1.1
+    steps:
+      - name: Trust the workspace
+        run: git config --global --add safe.directory '*'
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # The settings page the frontend job built (main/CMakeLists.txt stops without it).
+      - uses: actions/download-artifact@v4
+        with:
+          name: settings-page
+          path: main
+
+      - name: Refuse to build from a tree with credentials
+        run: |
+          if [ -f main/secrets.h ]; then
+            echo "::error::main/secrets.h is present; a binary built from this tree would embed credentials"
+            exit 1
+          fi
+
+      - name: Build (bring-up)
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py -B build-bringup -DSDKCONFIG=build-bringup/sdkconfig \
+            -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.bringup" build
+          grep -qx '# CONFIG_VOCAKEY_ENABLE_HID is not set' build-bringup/sdkconfig || {
+            echo "::error::the bring-up build has the USB keyboard on: sdkconfig.bringup did not apply"
+            exit 1
+          }
+
+  # The size report as one comment on the pull request, which each push edits
+  # (found by the marker tools/size_report.py puts first). Not for pull requests
+  # from forks, whose token cannot comment, nor for pushes to main. A comment
+  # that cannot be posted is a warning, never a failure.
+  size-comment:
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.firmware.outputs.size-comment != ''
+    runs-on: ubuntu-latest
+    needs: firmware
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Post the size comment, or edit the one already there
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BODY: ${{ needs.firmware.outputs.size-comment }}
+          REPO: repos/${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          jq -n --arg body "$BODY" '{body: $body}' > "$RUNNER_TEMP/payload.json"
+          mine='.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- vocakey-size-report -->"))) | .id'
+          if ! ids=$(gh api --paginate "$REPO/issues/$PR/comments" --jq "$mine"); then
+            echo "::warning title=Size comment::could not read the pull request's comments; the table is on the firmware job's summary"
+            exit 0
+          fi
+          id=${ids%%$'\n'*}
+          if [ -n "$id" ]; then
+            gh api -X PATCH "$REPO/issues/comments/$id" --input "$RUNNER_TEMP/payload.json" --jq '"edited " + .html_url'
+          else
+            gh api -X POST "$REPO/issues/$PR/comments" --input "$RUNNER_TEMP/payload.json" --jq '"posted " + .html_url'
+          fi || echo "::warning title=Size comment::could not post the size comment; the table is on the firmware job's summary"
 
   deploy:
     if: github.event_name != 'pull_request'

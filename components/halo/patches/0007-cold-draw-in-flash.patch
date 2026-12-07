@@ -1,0 +1,54 @@
+diff --git a/libraries/Halo/src/halo_draw.cpp b/libraries/Halo/src/halo_draw.cpp
+index 5a80b52..f1a7bd5 100644
+--- a/libraries/Halo/src/halo_draw.cpp
++++ b/libraries/Halo/src/halo_draw.cpp
+@@ -107,7 +107,8 @@ static inline void fill(uint16_t *row, int y, int x0, int x1, const Paint &P) {
+   }
+ }
+ 
+-void HALO_HOT halo_rect(int x0, int y0, int x1, int y1, uint32_t rgb) {
++// In flash, not IRAM: only the setup screen's QR code, drawn once
++void halo_rect(int x0, int y0, int x1, int y1, uint32_t rgb) {
+   x0 = max(x0, hb.x0), x1 = min(x1, hb.x1), y0 = max(y0, hb.y), y1 = min(y1, hb.y + hb.rows - 1);
+   const uint16_t c = halo_565(rgb);
+   for (int y = y0; y <= y1; y++) halo_span(halo_row(y), x0, x1, c);
+@@ -271,7 +272,8 @@ static inline void ring_run(uint16_t *row, int y, int x0, int x1, bool arc, cons
+   else if (track) fill(row, y, x0, x1, T);
+ }
+ 
+-void HALO_HOT halo_ring(float cx, float cy, float r, float w, float frac, uint32_t rgb, uint32_t track, float alpha) {
++// In flash, not IRAM: only the PWR-hold countdown
++void halo_ring(float cx, float cy, float r, float w, float frac, uint32_t rgb, uint32_t track, float alpha) {
+   const float ro = r + w / 2, ri = r - w / 2, hw = w / 2;
+   if (!halo_hits(cx - ro - 1, cy - ro - 1, cx + ro + 1, cy + ro + 1)) return;
+   frac = halo_clamp01(frac);
+@@ -379,7 +381,8 @@ static void sincos_cached(float a, float *s, float *c) {
+ // Pixel coverage from the distance to the arc's middle line: inside the sector — to the circle (no square root: near it
+ // d − r ≈ (d² − r²)/2r), outside the sector — to the nearer end (round ends). Only the arc's bounding box is scanned,
+ // and only the ring by radius: our arcs are short (indicator, "worm"), the middle needs no fill
+-void HALO_HOT halo_arc(float cx, float cy, float r, float hw, float a0, float a1, uint32_t rgb, float alpha) {
++// In flash, not IRAM: no screen of VocaKey draws an arc
++void halo_arc(float cx, float cy, float r, float hw, float a0, float a1, uint32_t rgb, float alpha) {
+   if (a1 <= a0 || hw <= 0 || r <= 0 || alpha <= 0) return;
+   const float ro = r + hw + 1;
+   if (!halo_hits(cx - ro, cy - ro, cx + ro, cy + ro)) return;
+@@ -659,7 +662,8 @@ static void HALO_HOT mask_scaled(const HaloMask &m, float fx, float fy, float s,
+ 
+ bool halo_subpixel;
+ 
+-void HALO_HOT halo_mask(const HaloMask &m, float x, float y, uint32_t rgb, float alpha, float scale, int32_t bg) {
++// In flash, not IRAM: no HI_MASK items; text goes through halo_text
++void halo_mask(const HaloMask &m, float x, float y, uint32_t rgb, float alpha, float scale, int32_t bg) {
+   if (alpha <= 0 || !halo_hits(x - 1, y - 1, x + m.w * scale + 1, y + m.h * scale + 1)) return;
+   Paint P = paint(rgb, alpha);
+   uint16_t lut[16];
+@@ -870,7 +874,8 @@ static inline void img_put(uint16_t *p, uint16_t src, int a, int A) {  // a —
+   *p = __builtin_bswap16((min(R, 31) << 11) | (min(G, 63) << 5) | min(B, 31));
+ }
+ 
+-void HALO_HOT halo_image(const HaloImage &im, float x, float y, float alpha, float scale) {
++// In flash, not IRAM: no images
++void halo_image(const HaloImage &im, float x, float y, float alpha, float scale) {
+   if (alpha <= 0 || !halo_hits(x - 1, y - 1, x + im.w * scale + 1, y + im.h * scale + 1)) return;
+   const int A = (int)(halo_clamp01(alpha) * 256 + 0.5f), stride = (im.w + 1) / 2;
+   if (fabsf(scale - 1) < 0.002f) {

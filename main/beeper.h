@@ -10,6 +10,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "esp_err.h"
 
@@ -17,8 +18,7 @@
 extern "C" {
 #endif
 
-/* Duration of the press tone. The recorder swallows this much of its own
- * leading audio so the click is not transcribed. */
+/* Duration of the press tone. */
 #define BEEP_PRESS_MS 34
 
 /* The volume a fresh device starts at, in percent. */
@@ -49,6 +49,14 @@ bool beeper_available(void);
 
 /* The speaker came up and is not muted: beeper_play() makes a sound. */
 bool beeper_audible(void);
+
+/* When the speaker sounds, on the esp_timer clock: from the moment the latest
+ * tone was asked for (earlier tones it overlapped included) until it has
+ * played out and rung down. until_us is INT64_MAX while a tone is still
+ * waiting to play, and below from_us if the window holds no tone at all.
+ * The recorder keeps what the microphone takes in this window out of the
+ * clip; see core/tonegate.h. Both 0 before the first tone. */
+void beeper_window(int64_t *from_us, int64_t *until_us);
 
 #ifdef __cplusplus
 }

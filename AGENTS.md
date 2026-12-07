@@ -2,15 +2,19 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-ESP-IDF firmware (ESP32-S3, C plus C++ for the screens) that records speech while a button is held, posts it to an
-OpenAI-compatible transcription endpoint, and types the transcript as a USB or Bluetooth LE HID keyboard. Target:
-the Waveshare ESP32-S3-Touch-AMOLED-1.8 **V2** (CO5300 + CST820) only. `README.md` is the user manual and has the
-full module map; `docs/hardware.md` has the pin map and boot order.
+VocaKey (formerly TapTalk Keyboard; the repo keeps the old name): ESP-IDF firmware (ESP32-S3, C plus C++ for the
+screens) that records speech while a button is held, posts it to an OpenAI-compatible transcription endpoint, and
+types the transcript as a USB or Bluetooth LE HID keyboard. Target: the Waveshare ESP32-S3-Touch-AMOLED-1.8 **V2**
+(CO5300 + CST820) only. `README.md` is the user manual and has the full module map; `docs/hardware.md` has the pin
+map and boot order, `docs/security.md` the threat model. `PERF_REPORT.md` and `DSP_REPORT.md` record why the
+performance and audio code is the way it is, measured on the board; comments cite their item numbers.
 
 ## Commands
 
 There is no ESP-IDF on the host. Builds run in the pinned `espressif/idf:v6.1.1` container. That tag is also in
-`.github/workflows/deploy-pages.yml`, `test/host/Makefile` and `tools/release.sh`; change all four together.
+`.github/workflows/deploy-pages.yml`, `test/host/Makefile` and `tools/release.sh`; change all four together. The
+settings page is built on the host by [Bun](https://bun.sh) (pinned in `frontend/package.json`): `tools/idf.sh` builds
+it before every firmware build, so a firmware build needs Bun as well as Docker.
 
 ```sh
 git submodule update --init                 # once: third_party/HaloWatch is needed to build
@@ -22,14 +26,25 @@ tools/idf.sh -B build-bringup -DSDKCONFIG=build-bringup/sdkconfig \
     -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.bringup" build
 BUILD_DIR=build-bringup tools/flash.sh
 
-cd test/host && make test                   # every host suite + interop.py (C compiler and python3 only, ~1 s)
+cd test/host && make test                   # every host suite + interop.py (C compiler and python3 only, ~5 s)
 cd test/host && make test_sm && ./test_sm   # one suite
 cd test/host && make test-linux             # same suites on glibc in the IDF container; run before pushing host-code changes
 
-python3 tools/portal_page.py                # after editing tools/portal/form.html (--check only compares; CI runs it)
+cd frontend && bun install                  # once: the settings page's toolchain (Bun, Svelte 5)
+cd frontend && bun run build                # main/settings_page.html, not in git (tools/idf.sh build runs this first)
+cd frontend && bun run test && bun run e2e  # unit tests; the page in headless Chrome against the mock device
 python3 tools/preview_portal.py             # settings page from a mock device: hotspot :4174, LAN :4175
+cd frontend && bun run dev                  # the page, rebuilt and reloaded on save: :5174 hotspot, :5175 PIN step
 tools/ui_assets.sh                          # regenerate main/ui/src/halo_assets.* from main/ui/assets/halo.conf
 tools/release.sh                            # reproduce CI's merged image into web/static/firmware/
+tools/idf.sh size --format json2 --output-file build/size.json \
+    && python3 tools/size_report.py build --size-json build/size.json   # CI's size report on build/ (ceilings: tools/size_budget.json)
+
+# The measurement harness (test/device/README.md), on a bring-up board: boot, heap, stacks, CPU, uploads
+# (`stt bench`, never types), frame rate into JSON; compare runs; screen snapshots. With esptool's Python (pyserial)
+~/.local/share/uv/tools/esptool/bin/python test/device/perf_run.py run -o build-perf-x/run-1.json
+cd test/host && make equiv-clips            # the level stage vs its frozen copy, on scripts/audio-tap/clips/ (local)
+cd test/host && make equiv-mutants          # broken copies of the streamed level stage that test_cleanup_equiv must fail
 
 cd web && npm ci                            # once, and after package-lock.json changes (Node 22.17+ or 24+)
 cd web && npm run dev                       # the website; its installer flashes what release.sh put in static/firmware/
@@ -41,10 +56,22 @@ build/assets-venv/bin/python tools/site_screens.py   # build/video/takes-site/<s
 `make test-linux` exists because glibc under `-std=c11` hides POSIX extras that Apple's libm exposes (`M_PI` once
 passed on macOS and failed CI).
 
-CI (`deploy-pages.yml`) runs the host tests and the portal-literal check, then the firmware build, and builds the
-site (`npm run check`, `npm run build`) alongside. It refuses to build if `main/secrets.h` exists, merges the image,
-puts it next to the site's `manifest.json` and checks it, and on `main` only deploys `web/build` plus the image to
-GitHub Pages.
+CI (`deploy-pages.yml`) runs the host tests and a smoke test of the measurement harness (`perf_run.py` compiles; its
+`--help` and every subcommand's parse), and the settings page's job: `bun run build`, whose page both firmware builds
+take as an artifact, then `typecheck`, `test` and `e2e`. Then two firmware builds run in parallel, and both refuse to
+build if `main/secrets.h` exists:
+
+- The bring-up build is the only one that compiles the harness's firmware side and the debug code. Nothing of it
+  is published.
+- The shipping build reports its size and merges the image.
+
+The website builds alongside them (`npm run check`, `npm run build`). The merged image is then put next to the site's
+`manifest.json` and checked, and on `main` only `web/build` plus the image deploy to GitHub Pages.
+
+The size report is report-only and never fails CI. It compares the image and the static RAM (DIRAM
+.text/.data/.bss, `_heap_start`, IRAM, PSRAM .bss) with the ceilings in `tools/size_budget.json`. The table goes on
+the job summary, and on a pull request from this repository into one comment that each push edits. To raise a
+ceiling on purpose, change it in the commit that needs the room and say what the room buys.
 
 ## Architecture
 
@@ -77,10 +104,20 @@ GitHub Pages.
 - Only Halo's frame task may touch what is drawn. Other tasks call the setters in `main/ui.h`, which write a model
   under a spinlock; `update()` copies it once per frame. Slow work a tap asks for (NVS, Wi-Fi, Bluetooth) goes to
   the UI worker task as a job.
+- Several task stacks live in PSRAM: Halo's frame and touch tasks (patch 0008) and `hid_type`, `button`, `orient`,
+  `diag`, `beeper` (`main/psram_task.h`). Such a task must never start a flash operation, NVS reads included (the
+  cache goes off, PSRAM with it, and spi_flash asserts): so no NVS in `update()`, `draw()` or a tap handler. `app_sm`,
+  the `ui` worker, the NimBLE host, `net_stt`, `httpd` and `audio_cap` stay internal.
 - `main/ui/ui.cpp` is one translation unit that `#include`s the screen headers (`ui_record.h`, `ui_settings.h`, …).
-  It is compiled at `-O2` because the wave rasterizer misses the frame budget at `-Og`.
-- `main/linker.lf` places the screens' statics in PSRAM. Internal RAM is the scarce resource on this board (the
-  BLE controller alone takes a lot), so report internal-heap impact when adding anything resident.
+  It is compiled at `-O2`, whatever the project's level (`-Os`), because the wave rasterizer misses the frame budget
+  at `-Og`.
+- `main/linker.lf` places the zero-initialised statics of the screens and a few other files in PSRAM (its header says
+  what may not go there). Internal RAM is the scarce resource on this board (the BLE controller alone takes a lot), so
+  report internal-heap impact when adding anything resident.
+- In a menu, the two hardware buttons follow the rotation (`core/menukey.c`): the top one is BOOT when upright and
+  PWR when flipped. The bottom one goes back, or answers Not now. The owner's rule is that the top button does
+  nothing in a menu, Restart and the Updates switch included (both are touch-only for security). Read
+  `core/menukey.h` before you give it an action.
 
 ### Halo is never edited in place
 
@@ -100,14 +137,28 @@ root. A patch that stops applying fails the build and names itself.
 
 ### Dictation and typing path
 
-1. `audio_capture.c` records 16 kHz mono into one static PSRAM clip.
+1. `audio_capture.c` records 16 kHz mono into one static PSRAM clip. The level stage (`core/cleanup.c`) high-passes
+   each chunk and measures its frames as the capture task keeps it; the release does the rest
+   (`audio_clip_level()`, while the request connects), byte for byte what levelling the whole clip would. The
+   device's own tones are kept out of the clip by timing, not by listening: `core/tonegate.c` takes when
+   `beeper.c` played each tone and when I2S finished each microphone buffer.
 2. `stt_client.c` streams a multipart body (`core/wav.c`, `core/multipart.c`) straight from PSRAM without copying.
-   It asks for `response_format=text`, so the response body is the transcript, with no JSON to parse.
+   It asks for `response_format=json` (OpenAI's gpt-4o transcribe models accept nothing else), and
+   `core/sttresp.c` takes the `text` member out of the answer; a plain-text answer is taken as is.
 3. `hid_kbd_type()` runs `core/textnorm.c`, then `core/keymap*.c` (codepoint to HID step sequence; dead keys take
-   two steps), then `core/typeplan.c` (press/release framing).
-4. It types over USB or BLE (`hid_kbd_link()`).
+   two steps), then `core/typeplan.c` (press/release framing). `test_typesnap` freezes the exact reports this path
+   produces for every layout and a fixed corpus, as hashes, so any change to what is typed fails it. Regenerate the
+   golden table with `./test_typesnap --print` only when the change is meant to alter typing, and say so in the
+   commit. If you change the path in `stt_client.c` or `hid_kbd.c`, mirror it in `test_typesnap.c`.
+4. It types over USB or BLE (`hid_kbd_link()`). `core/pace.c` spaces the reports: at least
+   `CONFIG_VOCAKEY_KEY_INTERVAL_MS` on USB, and the connection interval on BLE.
 5. `core/undo.c` tracks the dictations since the last Send. Anything that could desync the host's text from the
    stack clears it.
+6. A phrase joins at step 3. Up to 10 are written on the settings page (`core/phrases.c` tidies them), sharing
+   `PHRASES_BYTES_MAX` (4,000 bytes), and kept in NVS as one blob, apart from `app_config_t`, whose copies would each
+   grow by 4 KB. The Phrases screen (`ui_phrases.h`) posts
+   `app_sm_phrase(k)`; `app_sm.c` reads phrase k from NVS, and `hid_kbd_phrase()` types it and then the Send chord,
+   in `ST_SENDING`. It needs a host, not Wi-Fi, and leaves nothing for Undo.
 
 ### Keyboard layouts are generated, never written from memory
 
@@ -118,16 +169,36 @@ root. A patch that stops applying fails the build and names itself.
   - the generator run
   - the file in `components/core/CMakeLists.txt`
   - an entry in `keymap_layouts[]` (`components/core/keymap.c`)
-  - an `<option>` in `tools/portal/form.html` (then run `portal_page.py`)
+  - an entry in `frontend/src/lib/layouts.ts` (then `bun run build` in frontend/, which refuses while the two lists
+    differ)
   - an entry in `LAYOUTS` in `main/ui/ui.cpp`
 
 ### Settings page
 
-`tools/portal/form.html` is the source. `main/provisioning.c` carries it as a generated C string literal: edit the
-HTML, never the literal, then run `tools/portal_page.py`. The same page is served on the setup SoftAP (captive
-portal, `core/dnsreply.c`) and on the LAN behind a PIN. Form parsing (`core/formdec.c`), DNS, and SSID escaping
-for the `/scan` JSON (`core/jsonesc.c`) all handle untrusted input; the host tests cover them, and fuzz the DNS
-replies.
+- `frontend/` is the source: a Svelte 5 app (TypeScript), bundled by Bun itself (`Bun.build` with
+  `bun-plugin-svelte`; no Vite). `bun run build` compiles it to one script and one stylesheet and puts both inline
+  into `main/settings_page.html`, which `main/CMakeLists.txt`
+  embeds (`EMBED_FILES`) and `provisioning.c` sends after the `<html class=ap|lan>` line that tells the script its
+  mode. The built file is not in git: the IDF container has no Bun, so `tools/idf.sh` builds it on the host before
+  every firmware build, and CI in its frontend job; `main/CMakeLists.txt` stops if it is missing.
+- The build reads the service defaults, the field limits and the phrases' limits from `main/config_store.h` and
+  `core/phrases.h`, and checks its layout list against `keymap_layouts[]`.
+- The page talks to the device as a form would (`application/x-www-form-urlencoded`, built from the form's own
+  fields, in their order) and shows the device's answer page after a save. The end-to-end tests
+  (`frontend/e2e/`, headless Chrome against `tools/preview_portal.py`) check the exact bodies; `E2E_ROOT` runs them
+  against another checkout, to compare two versions of the page. `frontend/tools/cdp.ts` drives the page one command
+  at a time, on the mock or a real device, with the device's secrets masked in everything it prints.
+- The same page is served on the setup SoftAP (captive portal, `core/dnsreply.c`) and on the LAN behind a PIN. Form
+  parsing (`core/formdec.c`, `core/phrases.c`), DNS, and SSID escaping for the `/scan` JSON (`core/jsonesc.c`) all
+  handle untrusted input; the host tests cover them, and fuzz the DNS replies. The page shows every value as text
+  (Svelte's `{...}`); never `{@html}`.
+- The settings file (`frontend/src/lib/settingsfile.ts`, format in `frontend/README.md`) is JSON the page writes and
+  reads; the device never parses it. An import fills the form, and Save sends it as any save, with the device's own
+  preferences (`bright`, `aon`, `dim`, `beep`, `ble`), which the state machine applies at its next quiet point. The
+  Bluetooth pairings are never in it, by the owner's decision: the device has no way to export or import them, and
+  after an erase the computer pairs again.
+- The device's name, `VocaKey-A1B2` (`core/devname.c`, `net_device_name()`), is the setup hotspot's SSID and the
+  Bluetooth keyboard's name; take it from there, never from the MAC directly.
 
 ### Configuration
 
@@ -158,8 +229,12 @@ committed.
   and confirm `demo=1`. Never send `pwr`, and never run `esptool erase-*`. The full rules are in
   `tools/video/README.md`, under "Safety first".
 - Keep network details (SSID, IP, PIN) out of screenshots and the repo. Demo mode's made-up data exists for that.
-- The shipping (HID) build accepts no console input and cannot be reset into the bootloader from the host. To flash
-  it, the person switches it off (holds PWR until the screen goes dark; a tap would be Undo), then holds BOOT, taps PWR
-  and releases BOOT; ask them. A running bring-up build flashes without buttons.
+- The shipping (HID) build reads one line from its console, the request to restart into the bootloader
+  (`core/updreq.h`). `tools/flash.sh` sends it, the device asks on its screen (`ui/ui_update.h`), and the person has
+  to tap Restart: ask them. With "Update firmware without asking" on (Settings → Updates, `update_unasked` in
+  `app_config_t`), the device restarts without asking. Firmware from before that has no such question: the person
+  switches it off (holds PWR until the screen goes dark; a tap would be Undo), then holds BOOT, taps PWR and
+  releases BOOT. A running bring-up build flashes without buttons. Never send the request yourself outside a flash
+  the owner expects.
 - `main/ui/ui_debug.h` lists the `ui` console overrides for showing screens in states the hardware is not in
   (bring-up builds only).

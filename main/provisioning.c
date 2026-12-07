@@ -9,12 +9,13 @@
 #include "core/formdec.h"
 #include "core/jsonesc.h"
 #include "core/keymap.h"
+#include "core/phrases.h"
 #include "ble_kbd.h"
 #include "esp_app_desc.h"
 #include "esp_check.h"
+#include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
-#include "esp_mac.h"
 #include "esp_random.h"
 #include <stdbool.h>
 #include "esp_wifi.h"
@@ -32,8 +33,14 @@ static const char *TAG = "prov";
 #define AP_IP "192.168.4.1"
 #define DNS_PORT 53
 /* Every form value may expand to %XX. The endpoint and provider key are the
- * largest fields, so leave enough room to reject overlong values cleanly. */
-#define MAX_BODY 2300
+ * largest of the settings, so leave enough room to reject overlong values
+ * cleanly; then the phrases: each "&phN=", and their space as %XX, twice over
+ * for what the device tidies away (doubled spaces, the ends), so that phrases
+ * a little over their space are refused as that, with how far over, and not
+ * as a body too large. 26 KB in all, taken from PSRAM only while a save is
+ * read (post_save). */
+#define MAX_BODY_SETTINGS 2300
+#define MAX_BODY (MAX_BODY_SETTINGS + PHRASES_MAX * 6 + 3 * 2 * PHRASES_BYTES_MAX)
 
 static httpd_handle_t s_httpd;
 
@@ -53,413 +60,19 @@ static volatile bool s_dns_stop;   /* asks the dns task to close and exit */
 
 /* ------------------------------------------------------------------ page */
 
-/* The page starts with its mode on the <html> tag, sent ahead of PAGE_FORM, so
- * the stylesheet picks the view before anything paints: the settings on the
- * setup hotspot, the PIN step first on the home network.
+/* The page starts with its mode on the <html> tag, sent ahead of the page
+ * itself, so the script knows which view to show before it draws anything: the
+ * settings on the setup hotspot, the PIN step first on the home network.
  *
- * PAGE_FORM is generated: its source is tools/portal/form.html, and
- * tools/portal_page.py writes it here. Edit the HTML, not the literal. */
+ * The page is main/settings_page.html, embedded as it is (EMBED_FILES in
+ * CMakeLists.txt): one file with its script and stylesheet inline, built from
+ * the Svelte app in frontend/ by `bun run build` there, which tools/idf.sh and
+ * CI run before every firmware build. It is not in git. */
 static const char PAGE_TOP_AP[]  = "<!doctype html><html lang=en class=ap>";
 static const char PAGE_TOP_LAN[] = "<!doctype html><html lang=en class=lan>";
 
-static const char PAGE_FORM[] =
-    "<meta charset=utf-8>"
-    "<meta name=viewport content='width=device-width,initial-scale=1'>"
-    "<meta name=color-scheme content=dark>"
-    "<title>VocaKey setup</title>"
-    /* The device's own look (main/ui/ui.cpp): black, warm white text, grey
-     * #2E3034 cards that are fully round pills, one emerald accent, amber for
-     * warnings, the settings list's disc colours. A system face, rounded where
-     * the platform has one: the phone on the setup hotspot has no internet to
-     * fetch a font from. No flex gap and no :focus-within: old captive-portal
-     * web views lack them. */
-    "<style>"
-    "*{box-sizing:border-box}"
-    "body{margin:0;padding:32px 16px 48px;background:#000;color:#FFF8EE;-webkit-text-size-adjust:100%;"
-    "font:500 16px/1.45 ui-rounded,'SF Pro Rounded','Google Sans Flex','Google Sans',Nunito,system-ui,"
-    "-apple-system,'Segoe UI',Roboto,sans-serif}"
-    "main{display:block;max-width:440px;margin:0 auto}"
-    /* class=ap or class=lan arrives on <html> from the server; the script adds
-     * chk while it tries a remembered PIN and in once the device has accepted
-     * one. */
-    "[hidden],.ap .l,.lan .a,.ap #gate,.in #gate,.lan:not(.in) #set,.c2,.chk .c1,"
-    ".chk #gf,.chk #gate .n{display:none!important}"
-    ".chk .c2{display:inline!important}"
-    "h1{margin:0;font-size:30px;line-height:1.2}"
-    "h1,.sub,.err,.n{text-align:center}"
-    ".sub,.h,.n,.f label,.sm span,.lk{color:#9E9E9E}"
-    ".sub{margin:8px 0 0}"
-    "h2{display:flex;align-items:center;margin:36px 0 12px;font-size:20px}"
-    ".d{flex:none;width:40px;height:40px;margin-right:12px;padding:9px;border-radius:50%}"
-    "svg{display:block;width:22px;height:22px;fill:none;stroke:#1B1B1F;stroke-width:2.2;"
-    "stroke-linecap:round}"
-    ".k{fill:#1B1B1F;stroke:none}"
-    "input,select,button{font:inherit;color:inherit}"
-    /* A field is a pill with its name inside: small at the top once it holds
-     * something, or centred like the device's own one-line pills while it is
-     * empty. Where :placeholder-shown is missing the name just stays at the top. */
-    ".f{position:relative;margin-top:8px}"
-    ".f label{position:absolute;left:24px;top:11px;font-size:13px;font-weight:600;"
-    "pointer-events:none;transition:.15s}"
-    ".f input:not(:focus):placeholder-shown+label{top:20px;font-size:17px;color:#FFF8EE}"
-    ".f input:not(:focus)::placeholder{color:transparent}"
-    "::placeholder{color:#8E9099}"
-    ".f input,.f select,.sm,.o{display:block;width:100%;min-height:64px;margin:0;border:0;"
-    "border-radius:32px;background:#2E3034;font-size:17px;-webkit-appearance:none;appearance:none}"
-    ".f input,.f select{padding:28px 24px 9px;outline:0}"
-    ".f select{padding-right:52px;color:#34D399;font-weight:600}"
-    ".f input:focus,.f select:focus{box-shadow:inset 0 0 0 2px #34D399}"
-    ".w input{padding-right:96px}"
-    ".s:after,.sm:after{content:'';position:absolute;right:28px;top:25px;width:8px;height:8px;"
-    "border:solid #34D399;border-width:0 2.5px 2.5px 0;transform:rotate(45deg);pointer-events:none}"
-    ".t{position:absolute;right:10px;top:10px;height:44px;min-width:64px;padding:0 14px;border:0;"
-    "border-radius:22px;background:none;color:#34D399;font-weight:700;line-height:44px;"
-    "text-align:center}"
-    "#nb select{position:absolute;left:0;top:0;width:100%;height:100%;opacity:0}"
-    "#nb:focus-within{outline:2px solid #34D399}"
-    ".h{margin:6px 24px 0;font-size:14px}"
-    ".h:empty,.err:empty{display:none}"
-    "code{font-size:13px;color:#FFF8EE}"
-    ".sm{position:relative;margin-top:8px;padding:11px 56px 11px 24px;list-style:none}"
-    ".sm::-webkit-details-marker{display:none}"
-    ".sm b{display:block;font-weight:600}"
-    ".sm span{display:block;overflow:hidden;font-size:14px;white-space:nowrap;text-overflow:ellipsis}"
-    "[open]>.sm:after{top:30px;transform:rotate(-135deg)}"
-    /* A switch, as on the device: grey and off, or emerald with a dark knob. */
-    ".o{display:flex;align-items:center;justify-content:space-between;margin-top:8px;"
-    "padding:0 12px 0 24px;font-weight:600}"
-    ".o input{flex:none;position:relative;width:52px;height:32px;margin-left:12px;border-radius:16px;"
-    "background:#45474D;-webkit-appearance:none;appearance:none;outline:0}"
-    ".o input:before{content:'';position:absolute;left:6px;top:6px;width:20px;height:20px;"
-    "border-radius:50%;background:#8E9099;transition:.15s}"
-    ".o input:focus{box-shadow:0 0 0 2px #000,0 0 0 4px #34D399}"
-    ".o input:checked{background:#34D399}"
-    ".o input:checked:before{background:#064E3B;transform:translateX(20px)}"
-    ".b{display:block;width:100%;height:56px;margin-top:28px;border:0;border-radius:28px;"
-    "background:#34D399;color:#022C22;font-size:18px;font-weight:700}"
-    ".b:disabled{opacity:.6}"
-    ".x{margin-top:40px;background:none;color:#FF5449;box-shadow:inset 0 0 0 2px #45474D}"
-    ".x.warn{color:#FFB95C;box-shadow:inset 0 0 0 2px #FFB95C}"
-    /* The device's own grey pills, for what acts at once rather than on Save. */
-    ".q{margin-top:8px;background:#2E3034;color:#FFF8EE}"
-    ".q.warn{color:#FFB95C}"
-    "button:focus,summary:focus{outline:2px solid #34D399;outline-offset:2px}"
-    "button:focus:not(:focus-visible),summary:focus:not(:focus-visible){outline:0}"
-    ".err{margin:16px 0 0;color:#FFB95C;font-weight:600}"
-    ".n{margin:20px 8px 0;font-size:13px}"
-    "#gate .n{margin-top:28px;font-size:15px}"
-    ".lk{display:block;min-height:44px;margin:8px auto 0;border:0;background:none;font-size:14px;"
-    "text-decoration:underline}"
-    /* The PIN: one real input, laid transparently over six boxes it draws into.
-     * Paste, the keyboard's one-time-code suggestion and backspace all work as
-     * in any text field. */
-    ".pin{position:relative;max-width:336px;margin:32px auto 0}"
-    "#bx{display:flex;justify-content:center}"
-    "#bx i{flex:1;max-width:48px;height:64px;margin:0 4px;border-radius:24px;background:#2E3034;"
-    "color:#34D399;font-size:30px;font-style:normal;font-weight:700;line-height:64px;text-align:center}"
-    "#bx .on{box-shadow:inset 0 0 0 2px #34D399}"
-    ".e #bx i{box-shadow:inset 0 0 0 2px #FFB95C}"
-    "#pi{position:absolute;left:0;top:0;width:100%;height:100%;border:0;background:none;"
-    "color:transparent;caret-color:transparent;font-size:16px;outline:0}"
-    "#pi::selection{background:none}"
-    /* The device's own Settings button, as it looks on the main screen: a pill
-     * with a gear. */
-    ".wb{display:inline-block;width:52px;height:26px;margin:0 2px;border-radius:13px;"
-    "background:#373C39;vertical-align:middle;text-align:center;line-height:0}"
-    ".wb svg{display:inline;width:16px;height:16px;margin-top:5px;stroke:#FFF8EE;stroke-width:2.8}"
-    "@media(min-width:600px){body{padding-top:72px}}"
-    "</style>"
-    "<main>"
-    "<h1>VocaKey <span class=a>setup</span><span class=l>settings</span></h1>"
-    "<div id=gate>"
-    "<p class=sub><span class=c1>Enter the PIN the device shows.</span>"
-    "<span class=c2>Checking the saved PIN\xe2\x80\xa6</span></p>"
-    /* No name on the PIN box, and a POST: a form sent without the script carries
-     * nothing, and a PIN must never land in a URL. */
-    "<form id=gf method=post action=/unlock>"
-    "<div class=pin id=pn><input id=pi inputmode=numeric pattern='[0-9]*' autocomplete=one-time-code"
-    " aria-label=PIN><span id=bx aria-hidden=true><i></i><i></i><i></i><i></i><i></i><i></i></span></div>"
-    "<p class=err id=gm role=alert></p>"
-    "<button class=b>Unlock</button></form>"
-    /* The gear: a ring, and a second one of eight dashes for its teeth. */
-    "<p class=n>On the device, tap"
-    " <i class=wb role=img aria-label='the Settings button'><svg viewBox='0 0 24 24'>"
-    "<circle cx=12 cy=12 r=5.6 /><circle cx=12 cy=12 r=9.2 stroke-width=3.6"
-    " stroke-dasharray='3.61 3.61' stroke-linecap=butt /></svg></i>, then Wi-Fi, to see the PIN."
-    " <span id=gr>This browser remembers it.</span></p>"
-    "<noscript><style>#gf,#gate .n,#gate .sub{display:none}</style>"
-    "<p class=err>This page needs JavaScript to check the PIN.</p></noscript>"
-    "</div>"
-    "<div id=set>"
-    "<p class='sub a'>Connect it to your Wi-Fi and to a transcription service.</p>"
-    /* autocomplete=on plus a username/current-password pair is what makes a
-     * password manager offer to fill and to save. */
-    "<form id=sf method=POST action=/save autocomplete=on>"
-    "<h2><i class=d aria-hidden=true style='background:#A8C7FA'><svg viewBox='0 0 24 24'>"
-    "<path d='M3 9.6a13 13 0 0 1 18 0M6.4 13a8 8 0 0 1 11.2 0M9.8 16.4a3.2 3.2 0 0 1 4.4 0'/>"
-    "<circle class=k cx=12 cy=19.4 r=1.7 /></svg></i>Wi-Fi</h2>"
-    /* The SSID stays a real <input>, not a <select>: password managers look for
-     * a text field marked autocomplete=username next to a password field, and a
-     * <select> breaks that detection. The scan's picker sits inside it and
-     * writes into it instead. Each input comes before its label, for the
-     * floating-name rule above. */
-    "<div class='f w'><input id=ssid name=ssid maxlength=32 required placeholder=' '"
-    " autocomplete=username autocapitalize=off autocorrect=off spellcheck=false>"
-    "<label for=ssid>Network</label>"
-    "<span class='t a' id=nb hidden>Nearby<select id=netsel aria-label='Nearby networks'></select>"
-    "</span></div>"
-    "<p class=h id=hint></p>"
-    "<div class='f w'><input id=pass name=pass type=password maxlength=64 placeholder=' '"
-    " autocomplete=current-password autocapitalize=off autocorrect=off spellcheck=false>"
-    "<label for=pass>Password</label>"
-    "<button type=button class=t id=tp aria-label='Show password' aria-pressed=false>Show</button></div>"
-    "<p class=h id=ph hidden>Leave it blank to keep the stored password.</p>"
-    "<h2><i class=d aria-hidden=true style='background:#34D399'><svg viewBox='0 0 24 24'>"
-    "<rect x=9 y=3 width=6 height=11 rx=3 />"
-    "<path d='M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21'/></svg></i>Transcription</h2>"
-    /* Most people keep the default service and only paste a key, so the
-     * endpoint, model and language fold away behind a line that says what is in
-     * use. The pattern is the server's own rule: printable ASCII, no '@'. */
-    "<details id=svc><summary class=sm><b>Service</b>"
-    "<span id=sv>api.openai.com \xc2\xb7 gpt-4o-mini-transcribe</span></summary>"
-    "<div class=f><input id=url name=url type=url maxlength=255 required placeholder=' '"
-    " pattern='https?://[!-?A-~]+' title='An http:// or https:// address' autocapitalize=off"
-    " autocorrect=off spellcheck=false value='https://api.openai.com/v1/audio/transcriptions'>"
-    "<label for=url>Endpoint</label></div>"
-    "<p class=h>An OpenAI-compatible <code>/v1/audio/transcriptions</code> URL. Use plain HTTP only"
-    " on a network you trust.</p>"
-    "<div class=f><input id=model name=model maxlength=63 required placeholder=' ' autocapitalize=off"
-    " autocorrect=off spellcheck=false value='gpt-4o-mini-transcribe'>"
-    "<label for=model>Model</label></div>"
-    "<div class=f><input id=lang name=lang maxlength=15 placeholder='Detected from speech'"
-    " autocapitalize=off autocorrect=off spellcheck=false>"
-    "<label for=lang>Language</label></div>"
-    "<p class=h>Optional: a code such as en or pt.</p></details>"
-    "<div class='f w'><input id=key name=key type=password maxlength=255 placeholder='sk-\xe2\x80\xa6'"
-    " autocomplete=off autocapitalize=off autocorrect=off spellcheck=false>"
-    "<label for=key>API key</label>"
-    "<button type=button class=t id=tk aria-label='Show API key' aria-pressed=false>Show</button></div>"
-    "<p class=h id=kh>Not needed by most local servers.</p>"
-    /* Hidden until the device says a key is stored; there is nothing to forget
-     * on a fresh one. */
-    "<label class=o id=ck hidden>Forget the stored key<input type=checkbox name=clearkey value=1></label>"
-    "<h2><i class=d aria-hidden=true style='background:#FDD663'><svg viewBox='0 0 24 24'>"
-    "<rect x=2 y=6 width=20 height=12 rx=3 />"
-    "<path d='M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8'/></svg></i>Keyboard</h2>"
-    /* The HOST decodes our keystrokes through its own layout, so this must match
-     * the computer being typed into, not a preference. */
-    "<div class='f s'><select id=layout name=layout>"
-    /* US has no AltGr layer, so one table is right on every OS. The rest are per
-     * OS: Windows and Linux share the national layouts these tables come from
-     * (tools/gen_keymap.py); macOS arranges its Option layer its own way, so its
-     * tables come from macOS itself (tools/gen_keymap_mac.py). */
-    "<option value=us>English (US) \xe2\x80\x94 any computer</option>"
-    "<optgroup label='Windows / Linux'>"
-    "<option value=uk>English (UK)</option>"
-    "<option value=us-intl>English (US International)</option>"
-    "<option value=de>Deutsch</option>"
-    /* A \x escape swallows every hex digit after it, so "\xb1a" would be one
-     * out-of-range escape and "Espa\xc3\xb1a" invalid UTF-8 (a replacement glyph
-     * in the browser). Closing the literal right after the escape keeps a
-     * following a-f letter out of it. */
-    "<option value=es>Espa\xc3\xb1ol \xe2\x80\x94 Espa\xc3\xb1" "a</option>"
-    "<option value=es-la>Espa\xc3\xb1ol \xe2\x80\x94 Latinoam\xc3\xa9rica</option>"
-    "<option value=fr>Fran\xc3\xa7" "ais (AZERTY)</option>"
-    "<option value=it>Italiano</option>"
-    "<option value=abnt2>Portugu\xc3\xaas \xe2\x80\x94 Brasil (ABNT2)</option>"
-    "<option value=pt>Portugu\xc3\xaas \xe2\x80\x94 Portugal</option>"
-    "<option value=se>Svenska</option>"
-    /* Українська */
-    "<option value=ua>\xd0\xa3\xd0\xba\xd1\x80\xd0\xb0\xd1\x97\xd0\xbd\xd1\x81\xd1\x8c\xd0\xba\xd0\xb0 (Enhanced)</option>"
-    "</optgroup>"
-    "<optgroup label=macOS>"
-    "<option value=se-mac>Svenska (Swedish - Pro)</option>"
-    /* Українська */
-    "<option value=ua-mac>\xd0\xa3\xd0\xba\xd1\x80\xd0\xb0\xd1\x97\xd0\xbd\xd1\x81\xd1\x8c\xd0\xba\xd0\xb0 (Ukrainian)</option>"
-    "</optgroup>"
-    "</select><label for=layout>Layout of the computer</label></div>"
-    "<p class=h>It must match the computer's own setting, or accented letters come out wrong.</p>"
-    /* What the on-screen Send button strikes. The value is the send_key_t index,
-     * so these options must stay in the enum's order. */
-    "<div class='f s'><select id=sendkey name=sendkey>"
-    "<option value=0>Enter</option>"
-    "<option value=1>Cmd / Win + Enter</option>"
-    "<option value=2>Ctrl + Enter</option>"
-    "<option value=3>Shift + Enter</option>"
-    "</select><label for=sendkey>Send key</label></div>"
-    "<p class=h>What the device's Send button types.</p>"
-    /* The device's own Bluetooth screen: the switch, what the link is doing,
-     * pairing, forgetting. None of it belongs to the form (no names): each
-     * control acts at once through /bt, as its twin on the device does. Hidden
-     * until the device says it has a Bluetooth keyboard, and without the script,
-     * which is what works it. */
-    "<div id=bt hidden>"
-    "<h2><i class=d aria-hidden=true style='background:#78D9EC'><svg viewBox='0 0 24 24'>"
-    "<path d='M7 7.5l10 9-5 4.5V3l5 4.5-10 9'/></svg></i>Bluetooth</h2>"
-    "<label class=o>Bluetooth keyboard<input type=checkbox id=bo></label>"
-    "<p class=h id=bs></p>"
-    "<button type=button class='b q' id=bp>Pair a computer</button>"
-    "<button type=button class='b q' id=bf>Forget computer</button>"
-    "<p class=err id=be role=alert></p>"
-    "</div>"
-    "<h2><i class=d aria-hidden=true style='background:#FFB030'><svg viewBox='0 0 24 24'>"
-    "<circle cx=12 cy=12 r=8.5 />"
-    "<path class=k d='M12 3.5a8.5 8.5 0 0 1 0 17z'/></svg></i>Display</h2>"
-    /* The values are orient_t's stored integers (2 and 3 are retired; the server
-     * reads them back as 0 and 1). The names are the device's own, from Display,
-     * Rotation. */
-    "<div class='f s'><select id=orient name=orient>"
-    "<option value=0>Upright</option>"
-    "<option value=1>Upside down</option>"
-    "<option value=4>Automatic</option>"
-    "</select><label for=orient>Rotation</label></div>"
-    "<p class=h>Automatic turns the screen to match how the device is held.</p>"
-    "<p class=err id=se role=alert></p>"
-    "<button class=b id=sb>Save and connect</button></form>"
-    "<form id=ef method=POST action=/erase>"
-    "<button class='b x' id=eb>Erase stored credentials</button>"
-    "<p class=err id=ee role=alert></p></form>"
-    "<p class=n>The API key and endpoint are stored unencrypted. Anyone with this device and a USB"
-    " cable can read them. Erase them before you lend it.</p>"
-    "<button type=button class='lk l' id=fp>Forget the PIN on this browser</button>"
-    /* Filled from the stored configuration. Which commit built this firmware:
-     * handy when reporting a bug or confirming a flash. */
-    "<p class=n id=fw></p>"
-    "</div></main>"
-    "<script>"
-    "var D=document,H=D.documentElement,C=H.classList,lan=C.contains('lan'),PIN='',sc,busy,"
-    "NET='Could not reach the device. Try again.',"
-    "LOCK='Too many wrong PINs. Open Settings, then Wi-Fi, on the device, then enter the PIN again.';"
-    "function $(i){return D.getElementById(i)}"
-    "var ssid=$('ssid'),pi=$('pi'),sb=$('sb'),eb=$('eb'),bx=$('bx').children;"
-    /* The PIN is fixed until replaced on the device, so the browser keeps it.
-     * Storage can be missing or refuse writes (private windows, captive-portal
-     * sheets); the page works without it, the PIN is just asked for every time.
-     * The key keeps the project's old name, so browsers that remember the PIN
-     * from before the rename still go straight in. */
-    "function got(){try{return localStorage.getItem('taptalk.pin')||''}catch(e){return ''}}"
-    "function put(v){try{v?localStorage.setItem('taptalk.pin',v):localStorage.removeItem('taptalk.pin')}"
-    "catch(e){}}"
-    /* XMLHttpRequest rather than fetch: older captive-portal web views have only
-     * the former. */
-    "function rq(m,u,b,f){var x=new XMLHttpRequest();x.open(m,u);x.timeout=15000;"
-    "if(b)x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');"
-    "x.onreadystatechange=function(){if(x.readyState==4)f(x.status,x.responseText||'')};x.send(b)}"
-    "function js(t){try{return JSON.parse(t)||{}}catch(e){return {}}}"
-    "function tog(b,i){b.onclick=function(){var p=i.type=='password';i.type=p?'text':'password';"
-    "b.textContent=p?'Hide':'Show';b.setAttribute('aria-pressed',p)}}"
-    "tog($('tp'),$('pass'));tog($('tk'),$('key'));"
-    /* The stored password is kept only for the stored network, so the "leave
-     * blank" offer must appear and disappear as the SSID field changes. */
-    "function ph(){$('ph').hidden=!(sc&&sc.has_pass&&ssid.value==sc.ssid)}"
-    "ssid.oninput=ph;"
-    "function sv(){$('sv').textContent=($('url').value.replace(/^\\w+:\\/\\//,'').split('/')[0]||'?')+"
-    "' \\u00b7 '+$('model').value}"
-    "$('url').oninput=$('model').oninput=sv;"
-    /* Prefill from the stored configuration, so changing one field does not mean
-     * retyping -- or silently resetting -- the others. A fresh device returns
-     * empty strings and the compiled-in defaults above stand. Both selects too,
-     * or saving from a reopened form silently resets them: the layout to US, the
-     * send chord to Enter. */
-    "function fill(c){sc=c;if(c.fw)$('fw').textContent='Firmware '+c.fw;"
-    "'ssid url model lang layout sendkey orient'.split(' ').forEach(function(k){if(c[k])$(k).value=c[k]});"
-    "if(c.has_key){$('ck').hidden=false;$('kh').textContent='Leave it blank to keep the stored key.'}"
-    "ph();sv();bt(c.bt)}"
-    /* A field the browser refuses to submit may sit in the folded service
-     * section: open it. */
-    "$('sf').addEventListener('invalid',function(e){if($('svc').contains(e.target))$('svc').open=true},"
-    "true);"
-    "function boxes(){var v=pi.value,a=D.activeElement==pi?Math.min(v.length,5):-1;"
-    "for(var i=0;i<6;i++){bx[i].textContent=v.charAt(i);bx[i].className=i==a?'on':''}}"
-    "function gm(t){$('gm').textContent=t;$('pn').className=t?'pin e':'pin'}"
-    /* The device checks the PIN and answers with the settings. This gate only
-     * spares the user a form they could not save: /save and /erase check the PIN
-     * again themselves. A remembered PIN that fails is forgotten at once, so it
-     * costs one of the five tries, not one per visit. */
-    "function unlock(v,quiet){if(busy)return;busy=1;"
-    "rq('POST','/unlock','pin='+v,function(s,r){var j=js(r),n=j.left;busy=0;C.remove('chk');"
-    "pi.value='';boxes();if(s==200){PIN=v;put(v);C.add('in');if(sc)bt(j.bt);else fill(j);return}"
-    "if(j.error=='pin')put('');gm(s!=403?r||NET:j.error=='locked'?LOCK:quiet?"
-    "'The saved PIN no longer works. Enter the one the device shows.':"
-    "'Wrong PIN.'+(n>0?' '+n+(n>1?' tries':' try')+' left.':''));pi.focus()})}"
-    "pi.oninput=function(){var v=pi.value.replace(/\\D/g,'').slice(0,6);if(v!=pi.value)pi.value=v;"
-    "if(v)gm('');boxes();if(v.length==6)unlock(v)};"
-    /* Keep the caret at the end, where the next digit goes. */
-    "pi.onfocus=pi.onblur=pi.onclick=pi.onkeyup=function(){var n=pi.value.length;"
-    "try{pi.setSelectionRange(n,n)}catch(e){}boxes()};"
-    "$('gf').onsubmit=function(){if(pi.value.length<6){gm('Enter all six digits.');pi.focus()}"
-    "else unlock(pi.value);return false};"
-    /* Sends a form in the background, so a refusal shows next to its button with
-     * nothing typed lost; a success replaces the page with the device's answer.
-     * Without XMLHttpRequest, or if anything here throws, the form goes as a
-     * plain POST. A refused PIN (replaced on the device meanwhile, or locked)
-     * goes back to the PIN step, the form kept as it was. */
-    "function back(r){clearTimeout(bw);put('');C.remove('in');gm(r);pi.value='';boxes();scrollTo(0,0);"
-    "pi.focus()}"
-    "function send(f,b,t,idle,err){try{var a=[],e=f.elements,i,x;"
-    "for(i=0;i<e.length;i++){x=e[i];if(x.name&&!x.disabled&&(x.type!='checkbox'||x.checked))"
-    "a.push(encodeURIComponent(x.name)+'='+encodeURIComponent(x.value))}"
-    "if(lan)a.push('pin='+PIN);b.disabled=true;b.textContent=t;err.textContent='';"
-    "rq('POST',f.getAttribute('action'),a.join('&'),function(s,r){"
-    "if(s==200){D.open();D.write(r);D.close();return}"
-    "b.disabled=false;b.textContent=idle;"
-    "if(s==403&&lan)back(r);else err.textContent=s?r:NET});return false}catch(z){return true}}"
-    /* Bluetooth, as the device's own screen has it. b is what the device says:
-     * on (the switch), bonded (a computer is paired), st (0 nothing, 1 a new
-     * computer may pair now, 2 a paired one is connected). While a computer is
-     * still expected the page asks again every three seconds, so one that pairs
-     * or comes back shows by itself; not while the tab is hidden, and never
-     * again after a refused PIN (back() stops it), since every refusal counts
-     * toward the lock. */
-    "var BT,bw,bo=$('bo'),bp=$('bp'),bf=$('bf');"
-    "function bt(b){if(!b||b.on==null)return;BT=b;var on=b.on,c=b.st==2,p=b.st==1;"
-    "$('bt').hidden=false;bo.checked=!!on;"
-    "$('bs').textContent=!on?'Off. Typing goes over USB.':c?"
-    "'Connected. All typing goes here, with or without a USB cable.':b.bonded?p?"
-    "'Pairing is open: another computer can pair now.':"
-    "'The paired computer is away, or has Bluetooth off.':p?"
-    "'Ready to pair. Find VocaKey Keyboard in your computer\\u2019s Bluetooth settings.':"
-    "'Turning on\\u2026';"
-    "bp.disabled=!on||c||p;bp.textContent=on&&p?'Pairing is open':'Pair a computer';"
-    "bf.disabled=!on||!b.bonded;clearTimeout(bw);"
-    "if(on&&!c)bw=setTimeout(function(){D.hidden?bt(BT):bq('status',1)},3000)}"
-    "function bq(d,quiet){rq('POST','/bt','do='+d+(lan?'&pin='+PIN:''),function(s,r){"
-    "if(s==200){$('be').textContent='';bt(js(r))}else if(s==403&&lan)back(r);"
-    "else if(quiet)bt(BT);else{$('be').textContent=s?r:NET;bt(BT)}})}"
-    "bo.onchange=function(){bq(bo.checked?'on':'off')};"
-    "bp.onclick=function(){bq('pair')};"
-    /* Forgetting cannot be undone from here, so it takes a second tap, as on the
-     * device. */
-    "var fa,FL=bf.textContent;"
-    "bf.onclick=function(){if(!fa){bf.textContent='Tap again to forget';bf.className='b q warn';"
-    "fa=setTimeout(function(){fa=0;bf.textContent=FL;bf.className='b q'},4000);return}"
-    "clearTimeout(fa);fa=0;bf.textContent=FL;bf.className='b q';bq('forget')};"
-    /* Erasing cannot be undone, so it takes a second tap, as Forget does on the
-     * device. */
-    "var arm,EL=eb.textContent;"
-    "$('ef').onsubmit=function(){if(!arm){eb.textContent='Tap again to erase';eb.className='b x warn';"
-    "arm=setTimeout(function(){arm=0;eb.textContent=EL;eb.className='b x'},4000);return false}"
-    "clearTimeout(arm);arm=0;eb.className='b x';return send(this,eb,'Erasing\\u2026',EL,$('ee'))};"
-    "$('fp').onclick=function(){put('');location.reload()};"
-    "if(lan){D.title='VocaKey settings';sb.textContent='Save';"
-    "try{localStorage.length}catch(e){$('gr').hidden=true}"
-    "var p=got();if(/^\\d{6}$/.test(p)){C.add('chk');unlock(p,1)}else pi.focus()}"
-    "else{"
-    /* On the hotspot: the networks found before the hotspot came up, and the
-     * stored settings. */
-    "rq('GET','/scan',null,function(s,r){var n=js(r),sel=$('netsel'),o,i;"
-    "if(!(n.length>0)){$('hint').textContent=s==200?'No networks found nearby. Type the name.':"
-    "'Type the network name.';return}"
-    "o=D.createElement('option');o.value='';o.textContent='Choose a network';sel.appendChild(o);"
-    /* textContent, never innerHTML: an SSID is 32 bytes of anything. */
-    "for(i=0;i<n.length;i++){o=D.createElement('option');o.value=n[i].s;"
-    "o.textContent=n[i].s+(n[i].p?' \\ud83d\\udd12':'');sel.appendChild(o)}"
-    "$('nb').hidden=false;sel.onchange=function(){if(sel.value){ssid.value=sel.value;ph();"
-    "$('pass').focus()}}});"
-    "rq('GET','/config',null,function(s,r){if(s==200)fill(js(r))})}"
-    "var SL=sb.textContent;"
-    "$('sf').onsubmit=function(){return send(this,sb,'Saving\\u2026',SL,$('se'))};"
-    "</script>";
+extern const char PAGE_FORM[] asm("_binary_settings_page_html_start");
+extern const char PAGE_FORM_END[] asm("_binary_settings_page_html_end");
 
 /* The result pages share this head, sent ahead of each one's own title and
  * text. The check mark is drawn by the stylesheet: no images, no fonts, since
@@ -595,7 +208,7 @@ static esp_err_t send_page(httpd_req_t *req, const char *top, const char *body, 
 
 static esp_err_t send_form(httpd_req_t *req)
 {
-    return send_page(req, s_lan ? PAGE_TOP_LAN : PAGE_TOP_AP, PAGE_FORM, sizeof(PAGE_FORM) - 1);
+    return send_page(req, s_lan ? PAGE_TOP_LAN : PAGE_TOP_AP, PAGE_FORM, PAGE_FORM_END - PAGE_FORM);
 }
 
 /* A result page: one of the PAGE_SAVED / PAGE_ERASED bodies under the shared head. */
@@ -677,48 +290,136 @@ static esp_err_t get_scan(httpd_req_t *req)
  * both secrets, hence the wipe after every use. */
 static app_config_t s_stored;
 
+/* The preferences a save brought (an imported settings file), until the state
+ * machine takes them (provisioning_take_prefs). The httpd task writes them
+ * and the state machine's reads them, so under a lock. */
+static portMUX_TYPE s_prefs_lock = portMUX_INITIALIZER_UNLOCKED;
+static ui_prefs_t s_prefs;
+static uint32_t s_prefs_erase; /* config_erase_count() at the save that brought them */
+static bool s_prefs_held;
+
+/* Holds *p for the state machine, stamped with the store's erase count as the
+ * save found it, or drops what is held, given NULL. */
+static void hold_prefs(const ui_prefs_t *p, uint32_t erase_count)
+{
+    taskENTER_CRITICAL(&s_prefs_lock);
+    if (p != NULL) {
+        s_prefs = *p;
+        s_prefs_erase = erase_count;
+    }
+    s_prefs_held = p != NULL;
+    taskEXIT_CRITICAL(&s_prefs_lock);
+}
+
+bool provisioning_take_prefs(ui_prefs_t *out, uint32_t *erase_count)
+{
+    taskENTER_CRITICAL(&s_prefs_lock);
+    const bool held = s_prefs_held;
+    if (held) {
+        *out = s_prefs;
+        *erase_count = s_prefs_erase;
+    }
+    s_prefs_held = false;
+    taskEXIT_CRITICAL(&s_prefs_lock);
+    return held;
+}
+
 /* One "key":"value", pair. A value that cannot be escaped into the buffer
  * becomes "", which the page treats the same as nothing-stored. */
+#define CFG_ESC_SLICE 64
 static void send_cfg_field(httpd_req_t *req, const char *key, const char *val)
 {
-    /* Sized for the worst legal case: a 255-byte URL of nothing but
-     * backslashes doubles; a 32-byte SSID of control bytes grows sixfold. */
-    char esc[CONFIG_STT_URL_CAP * 2 + 1];
-    if (json_escape(val, strlen(val), esc, sizeof(esc)) < 0) {
-        esc[0] = '\0';
+    /* Escaped a slice at a time, as the phrases are (send_phrases): json_escape
+     * maps every byte on its own, so nothing can fail to fit and go as "" --
+     * which for the key would be worse than wrong: a page that saved it back
+     * would delete the key. The slice is wiped after: it held the key. */
+    char esc[CFG_ESC_SLICE * 6 + 1];
+    httpd_resp_sendstr_chunk(req, "\"");
+    httpd_resp_sendstr_chunk(req, key);
+    httpd_resp_sendstr_chunk(req, "\":\"");
+    for (size_t at = 0, len = strlen(val); at < len; at += CFG_ESC_SLICE) {
+        const size_t n = len - at < CFG_ESC_SLICE ? len - at : CFG_ESC_SLICE;
+        if (json_escape(val + at, n, esc, sizeof(esc)) >= 0) {
+            httpd_resp_sendstr_chunk(req, esc);
+        }
     }
-    char item[sizeof(esc) + 24];
-    snprintf(item, sizeof(item), "\"%s\":\"%s\",", key, esc);
-    httpd_resp_sendstr_chunk(req, item);
+    httpd_resp_sendstr_chunk(req, "\",");
+    memset(esc, 0, sizeof(esc));
 }
 
 #if CONFIG_VOCAKEY_ENABLE_BLE
 /* The Bluetooth keyboard as the device's own Bluetooth screen sees it, for the
- * page's copy of that screen: {"on":1,"bonded":0,"st":1}. `on` is the switch;
- * `bonded`, a computer is paired; `st` is ble_kbd_status_t -- 0 nothing, 1 a
- * new computer may pair now, 2 a paired one is connected. `on` 0 or 1 says the
- * switch has just been thrown that way: the link follows a moment later, and
- * the answer should not say otherwise meanwhile. */
-#define BT_JSON_CAP 48
+ * page's copy of that screen: {"on":1,"bonded":0,"st":1,"name":"VocaKey-A1B2"}.
+ * `on` is the switch; `bonded`, a computer is paired; `st` is ble_kbd_status_t
+ * -- 0 nothing, 1 a new computer may pair now, 2 a paired one is connected;
+ * `name`, what the computer's Bluetooth list calls the keyboard (letters,
+ * digits and a hyphen: nothing to escape). `on` 0 or 1 says the switch has
+ * just been thrown that way: the link follows a moment later, and the answer
+ * should not say otherwise meanwhile. */
+#define BT_JSON_CAP 64
 static void bt_json(char *out, size_t cap, int on)
 {
-    snprintf(out, cap, "{\"on\":%d,\"bonded\":%d,\"st\":%d}",
+    char name[DEVNAME_CAP];
+    net_device_name(name, sizeof(name));
+    snprintf(out, cap, "{\"on\":%d,\"bonded\":%d,\"st\":%d,\"name\":\"%s\"}",
              on >= 0 ? on : ble_kbd_enabled() ? 1 : 0, ble_kbd_bonded() ? 1 : 0,
-             (int)ble_kbd_status());
+             (int)ble_kbd_status(), name);
 }
 #endif
 
+/* What /config and /save need of PSRAM for as long as they run, and no
+ * longer: the stored phrases (4 KB), and the form's body. */
+static void *scratch(size_t size)
+{
+    return heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
+}
+
+/* "phrases":["...",...] -- each escaped like every other value. A slice at
+ * a time: json_escape() maps every byte on its own (a UTF-8 letter's bytes
+ * pass through as they are), so a phrase escapes in pieces exactly as it
+ * would whole, and no buffer has to hold the worst a whole one can grow to
+ * (C0 bytes as \u00XX: none survive the tidying on save, but the store is
+ * not the place to trust that). */
+#define PHRASE_ESC_SLICE 64
+static void send_phrases(httpd_req_t *req, phrases_t *ph)
+{
+    (void)config_load_phrases(ph, NULL); /* failure leaves none: "nothing stored" */
+    httpd_resp_sendstr_chunk(req, ",\"phrases\":[");
+    const char *t;
+    size_t len;
+    for (int i = 0; phrases_get(ph, i, &t, &len); i++) {
+        httpd_resp_sendstr_chunk(req, i ? ",\"" : "\"");
+        for (size_t at = 0; at < len; at += PHRASE_ESC_SLICE) {
+            char esc[PHRASE_ESC_SLICE * 6 + 1];
+            const size_t n = len - at < PHRASE_ESC_SLICE ? len - at : PHRASE_ESC_SLICE;
+            if (json_escape(t + at, n, esc, sizeof(esc)) >= 0) {
+                httpd_resp_sendstr_chunk(req, esc);
+            }
+        }
+        httpd_resp_sendstr_chunk(req, "\"");
+    }
+    httpd_resp_sendstr_chunk(req, "]");
+}
+
 /* Stored values for the form to prefill, so reconfiguring one field does not
- * silently reset the rest to compiled-in defaults. Non-secrets only: the
- * Wi-Fi password and API key never leave the device. The page learns just
- * whether they exist, to offer "leave blank to keep". Every value was typed
- * by a user once, so it is escaped like the off-the-air SSIDs in /scan.
+ * silently reset the rest to compiled-in defaults. The API key and the Wi-Fi
+ * password among them, so the page can show them (the owner's choice): whoever
+ * may have these could in any case point the endpoint at a server of their own
+ * and receive the key with the next dictation. Every value was typed by a user
+ * once, so it is escaped like the off-the-air SSIDs in /scan.
  *
  * Who may have them: anyone on the setup hotspot (its password, shown only on
  * the device, was the gate), and on the home network whoever sends /unlock
  * the PIN. */
 static esp_err_t send_config(httpd_req_t *req)
 {
+    /* Before a byte goes out. Without it the answer would have to leave the
+     * phrases out, and a page that then saved would delete them. */
+    phrases_t *ph = scratch(sizeof(*ph));
+    if (ph == NULL) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "The device is out of memory. Try again.");
+        return ESP_OK;
+    }
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
 
@@ -726,19 +427,39 @@ static esp_err_t send_config(httpd_req_t *req)
     (void)config_load(&s_stored); /* failure leaves empty fields: "nothing stored" */
 
     httpd_resp_sendstr_chunk(req, "{");
+    /* The device's name, "VocaKey-A1B2": the settings page names a settings
+     * file after it. */
+    char name[DEVNAME_CAP];
+    net_device_name(name, sizeof(name));
+    send_cfg_field(req, "id", name);
     send_cfg_field(req, "fw", esp_app_get_description()->version); /* release+githash */
     send_cfg_field(req, "ssid", s_stored.wifi_ssid);
     send_cfg_field(req, "url", s_stored.stt_url);
     send_cfg_field(req, "model", s_stored.stt_model);
     send_cfg_field(req, "lang", s_stored.stt_language);
     send_cfg_field(req, "layout", s_stored.kbd_layout);
-    char flags[80];
+    send_cfg_field(req, "key", s_stored.api_key);
+    send_cfg_field(req, "pass", s_stored.wifi_pass);
+    char flags[128];
     snprintf(flags, sizeof(flags),
-             "\"sendkey\":%d,\"orient\":%d,\"has_pass\":%d,\"has_key\":%d,\"lan\":%d",
-             (int)s_stored.send_key, (int)s_stored.orientation, s_stored.wifi_pass[0] ? 1 : 0,
-             s_stored.api_key[0] ? 1 : 0, s_lan ? 1 : 0);
+             "\"sendkey\":%d,\"orient\":%d,\"insecure\":%d,\"unasked\":%d,\"has_pass\":%d,\"has_key\":%d,"
+             "\"lan\":%d",
+             (int)s_stored.send_key, (int)s_stored.orientation, s_stored.stt_insecure ? 1 : 0,
+             s_stored.update_unasked ? 1 : 0,
+             s_stored.wifi_pass[0] ? 1 : 0, s_stored.api_key[0] ? 1 : 0, s_lan ? 1 : 0);
     memset(&s_stored, 0, sizeof(s_stored));
     httpd_resp_sendstr_chunk(req, flags);
+    send_phrases(req, ph);
+    free(ph);
+    /* The preferences set on the device itself, which the page has no fields
+     * for: a settings file holds them (and a save from one brings them back,
+     * save_form). As stored: the screen saves a change a moment after it. */
+    ui_prefs_t prefs;
+    (void)config_load_ui_prefs(&prefs); /* failure leaves the defaults */
+    char pj[96];
+    snprintf(pj, sizeof(pj), ",\"prefs\":{\"bright\":%u,\"aon\":%u,\"dim\":%u,\"beep\":%u,\"ble\":%u}",
+             prefs.brightness, prefs.always_on, prefs.dim_s, prefs.beep_volume, prefs.bluetooth);
+    httpd_resp_sendstr_chunk(req, pj);
 #if CONFIG_VOCAKEY_ENABLE_BLE
     /* The page shows its Bluetooth section only when this is here. */
     char bt[BT_JSON_CAP];
@@ -764,6 +485,15 @@ static esp_err_t get_config(httpd_req_t *req)
     return send_config(req);
 }
 
+/* A body that stops arriving is given up on after this many recv timeouts in a
+ * row (recv_wait_timeout, 5 s, each): 10 s without a byte, 15 s when part of
+ * it came with the headers (httpd hands those bytes over only once a recv for
+ * the rest has timed out). httpd has a single worker, so until then nobody
+ * else is served. A lost segment on a live Wi-Fi link is resent within a few
+ * seconds, and the page's own requests (rq() in frontend/src/lib/net.ts) give up after 15 s:
+ * a client that is still there gets the answer before it stops listening. */
+#define BODY_STALLS 2
+
 static esp_err_t read_body(httpd_req_t *req, char *buf, size_t cap, size_t *out_len)
 {
     const size_t total = req->content_len;
@@ -771,18 +501,41 @@ static esp_err_t read_body(httpd_req_t *req, char *buf, size_t cap, size_t *out_
         return ESP_ERR_INVALID_SIZE;
     }
     size_t got = 0;
+    int stalls = 0;
     while (got < total) {
         const int n = httpd_req_recv(req, buf + got, total - got);
         if (n == HTTPD_SOCK_ERR_TIMEOUT) {
+            if (++stalls >= BODY_STALLS) {
+                ESP_LOGW(TAG, "request body stalled at %u of %u bytes; dropping the client", (unsigned)got,
+                         (unsigned)total);
+                memset(buf, 0, got); /* part of a PIN or a key, maybe */
+                return ESP_ERR_TIMEOUT;
+            }
             continue;
         }
         if (n <= 0) {
+            memset(buf, 0, got);
             return ESP_FAIL;
         }
+        stalls = 0;
         got += (size_t)n;
     }
     buf[got] = '\0';
     *out_len = got;
+    return ESP_OK;
+}
+
+/* Answers a request whose body read_body() refused, and returns what its
+ * handler returns. A stalled one gets ESP_FAIL, which closes the socket now:
+ * on ESP_OK httpd would first spend another recv timeout reading what is left
+ * of the body, still holding the worker. */
+static esp_err_t body_refused(httpd_req_t *req, esp_err_t err)
+{
+    if (err == ESP_ERR_TIMEOUT) {
+        httpd_resp_send_err(req, HTTPD_408_REQ_TIMEOUT, "The form stopped arriving. Try again.");
+        return ESP_FAIL;
+    }
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The form arrived empty or too large.");
     return ESP_OK;
 }
 
@@ -972,9 +725,9 @@ static esp_err_t post_unlock(httpd_req_t *req)
     }
     static char body[64]; /* "pin=123456" and room to spare; httpd runs one handler at a time */
     size_t len = 0;
-    if (read_body(req, body, sizeof(body), &len) != ESP_OK) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The form arrived empty or too large.");
-        return ESP_OK;
+    const esp_err_t got = read_body(req, body, sizeof(body), &len);
+    if (got != ESP_OK) {
+        return body_refused(req, got);
     }
     int left = 0;
     const pin_verdict_t v = pin_from_body(body, len, &left);
@@ -1014,9 +767,9 @@ static esp_err_t post_bt(httpd_req_t *req)
 #if CONFIG_VOCAKEY_ENABLE_BLE
     static char body[64]; /* "do=forget&pin=123456"; httpd runs one handler at a time */
     size_t len = 0;
-    if (read_body(req, body, sizeof(body), &len) != ESP_OK) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The form arrived empty or too large.");
-        return ESP_OK;
+    const esp_err_t got = read_body(req, body, sizeof(body), &len);
+    if (got != ESP_OK) {
+        return body_refused(req, got);
     }
     if (s_lan && !pin_check(req, body, len)) {
         memset(body, 0, sizeof(body));
@@ -1054,22 +807,50 @@ static esp_err_t post_bt(httpd_req_t *req)
     return ESP_OK;
 }
 
+/* A save's body, the phrases read from it, and room to decode one of them. */
+typedef struct {
+    char body[MAX_BODY];
+    phrases_t phrases;
+    char raw[PHRASES_BYTES_MAX + 1];
+} save_scratch_t;
+
+static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc);
+
 static esp_err_t post_save(httpd_req_t *req)
 {
-    /* static, not on the stack: 2.3 KB of body plus a ~700-byte config below
-     * overflow the httpd task stack and reset the board on Save. The AP serves
-     * one client and httpd handles requests serially, so a single shared buffer
-     * is safe. */
-    static char body[MAX_BODY];
-    static app_config_t cfg;
-    size_t len = 0;
-    if (read_body(req, body, sizeof(body), &len) != ESP_OK) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The form arrived empty or too large.");
+    /* Not on the stack: 26 KB of body (2.3 KB was already too much, with the
+     * config below: it overflowed the httpd task stack and reset the board on
+     * Save). Nor resident, as 2.3 KB once was: saves are rare, so the room
+     * is PSRAM's only while one is read. */
+    save_scratch_t *sc = scratch(sizeof(*sc));
+    if (sc == NULL) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "The device is out of memory. Try again.");
         return ESP_OK;
+    }
+    const esp_err_t ret = save_form(req, sc);
+    memset(sc, 0, sizeof(*sc)); /* the body held both passwords, until save_form wiped it */
+    free(sc);
+    return ret;
+}
+
+static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
+{
+    /* static, not on the stack: a ~700-byte config. The AP serves one client
+     * and httpd handles requests serially, so a single shared copy is safe. */
+    static app_config_t cfg;
+    /* The store's erase count as this save finds it: preferences the save
+     * brings are stored against it (ui_set_prefs), so an erase after the save
+     * and before they are applied drops them. */
+    const uint32_t erase_at = config_erase_count();
+    char *const body = sc->body;
+    size_t len = 0;
+    const esp_err_t got = read_body(req, body, MAX_BODY, &len);
+    if (got != ESP_OK) {
+        return body_refused(req, got);
     }
 
     if (s_lan && !pin_check(req, body, len)) {
-        memset(body, 0, sizeof(body));
+        memset(body, 0, MAX_BODY);
         return ESP_OK;
     }
 
@@ -1086,6 +867,19 @@ static esp_err_t post_save(httpd_req_t *req)
     const int nlayout = form_get(body, len, "layout", cfg.kbd_layout, sizeof(cfg.kbd_layout));
     char clearv[8];
     const int nclear = form_get(body, len, "clearkey", clearv, sizeof(clearv));
+    const int nclearpass = form_get(body, len, "clearpass", clearv, sizeof(clearv));
+    /* "Accept any certificate": there only when switched on, as a checkbox
+     * is. Absent -- switched off, or a page cached from older firmware --
+     * means certificates are checked. */
+    char insv[8];
+    const int nins = form_get(body, len, "insecure", insv, sizeof(insv));
+    /* "Update firmware without asking": the page sends it only when it was
+     * changed there, "1" or "0", and absent keeps what is stored. Not a
+     * checkbox's absent-is-off: the device changes it too, and a tab opened
+     * before it was switched off on the device would switch it on again with
+     * its next save. */
+    char unaskv[8];
+    const int nunask = form_get(body, len, "unasked", unaskv, sizeof(unaskv));
 
     /* One digit of send_key_t. A missing or bogus value falls back to Enter,
      * which is what cfg was zeroed to -- a bad dropdown must not block saving
@@ -1094,9 +888,37 @@ static esp_err_t post_save(httpd_req_t *req)
     const int nsk = form_get(body, len, "sendkey", skbuf, sizeof(skbuf));
     char orbuf[8] = {0};
     const int nor = form_get(body, len, "orient", orbuf, sizeof(orbuf));
+    /* ph0..ph9: tidied, the gaps closed, within their shared space
+     * (core/phrases.c). None of them at all is a page from firmware without
+     * phrases, or one that could not load them: what is stored stays. */
+    size_t ph_need = 0;
+    const int nph = phrases_from_form(body, len, &sc->phrases, sc->raw, sizeof(sc->raw), &ph_need);
+    /* The preferences set on the device itself (ui_prefs_t). Only a save from
+     * an imported settings file sends them, and then all five; without them
+     * they stay as they are. Whole numbers in their ranges, the dimming one of
+     * the times the Display screen offers (ui_prefs_dim_offered): anything
+     * else is a malformed form, not something to clamp, since the page checked
+     * the file already. */
+    static const struct {
+        const char *name;
+        unsigned max;
+    } PREF_FIELDS[] = {
+        {"bright", UI_PREFS_BRIGHTNESS_MAX}, {"aon", 1}, {"dim", UI_PREFS_DIM_MAX_S}, {"beep", 100}, {"ble", 1},
+    };
+    unsigned pv[5] = {0};
+    _Static_assert(sizeof(PREF_FIELDS) / sizeof(PREF_FIELDS[0]) == 5, "one value per field");
+    int prefs_sent = 0;
+    bool prefs_bad = false;
+    for (int i = 0; i < 5; i++) {
+        const int n = form_get_uint(body, len, PREF_FIELDS[i].name, PREF_FIELDS[i].max, &pv[i]);
+        prefs_sent += n == 0;
+        prefs_bad |= n == FORMDEC_BAD;
+    }
+    prefs_bad |= prefs_sent != 0 && prefs_sent != 5;
+    prefs_bad |= prefs_sent == 5 && !ui_prefs_dim_offered(pv[2]);
 
     /* Wipe the body: it held both passwords in plaintext. */
-    memset(body, 0, sizeof(body));
+    memset(body, 0, MAX_BODY);
 
     if (nsk > 0) {
         const int v = atoi(skbuf);
@@ -1133,12 +955,28 @@ static esp_err_t post_save(httpd_req_t *req)
         refused = "The model name is too long.";
     } else if (nlang == FORMDEC_BAD) {
         refused = "The language code is too long.";
-    } else if (nlayout == FORMDEC_BAD || nclear == FORMDEC_BAD) {
+    } else if (nlayout == FORMDEC_BAD || nclear == FORMDEC_BAD || nclearpass == FORMDEC_BAD ||
+               nins == FORMDEC_BAD || nunask == FORMDEC_BAD || prefs_bad) {
         refused = "The form arrived malformed.";
+    } else if (nph == PHRASES_TOO_LONG) {
+        /* The page refuses this itself, with the same bar; what gets here is
+         * a page without the script, or a field it could not read. */
+        static char msg[80];
+        if (ph_need > 0) {
+            snprintf(msg, sizeof(msg), "The phrases take %u%% of their space. Shorten them to save.",
+                     (unsigned)((ph_need * 100 + PHRASES_BYTES_MAX - 1) / PHRASES_BYTES_MAX));
+        } else {
+            snprintf(msg, sizeof(msg), "The phrases are too long together. Shorten them to save.");
+        }
+        refused = msg;
     } else if (nssid <= 0) {
         refused = "Enter the name of the Wi-Fi network.";
     } else if (nurl <= 0 || !valid_stt_url(cfg.stt_url)) {
         refused = "The endpoint must be an http:// or https:// address, with no spaces or @.";
+    } else if (nkey > 0 && !printable_ascii(cfg.api_key)) {
+        /* It goes into a header as it is ("Bearer <key>"): a line break in it
+         * would add a header of its own. No real key has a space either. */
+        refused = "The API key must have no spaces.";
     } else if (nmodel <= 0 || !printable_ascii(cfg.stt_model)) {
         refused = "Enter a model name, with no spaces.";
     } else if (!printable_ascii(cfg.stt_language)) {
@@ -1146,31 +984,51 @@ static esp_err_t post_save(httpd_req_t *req)
     } else if (cfg.kbd_layout[0] != '\0' && keymap_by_name(cfg.kbd_layout) == NULL) {
         refused = "This firmware does not have that keyboard layout.";
     }
+    /* On only as the page sends it, "1", and only for an https:// endpoint:
+     * nothing else has a certificate to accept. */
+    cfg.stt_insecure = nins > 0 && strcmp(insv, "1") == 0 && strncmp(cfg.stt_url, "https://", 8) == 0;
     if (refused != NULL) {
         memset(&cfg, 0, sizeof(cfg)); /* it holds both secrets */
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, refused);
         return ESP_OK;
     }
 
-    /* The form never echoes secrets back, so an empty secret field means
-     * "keep what is stored", with two deliberate exceptions:
+    /* The page fills in the stored key and password, but a page without its
+     * script, or one cached from firmware that never sent them, leaves them
+     * empty: so an empty secret field means "keep what is stored", and the
+     * page says "delete it" with clearkey / clearpass. Two rules on top:
      *  - a Wi-Fi password belongs to its network. If the SSID changed, empty
      *    means an open network, not the old network's password;
      *  - the API key survives endpoint changes (one key often serves several
-     *    OpenAI-compatible URLs). Ticking "forget the stored API key" is the
-     *    explicit way to drop it. */
+     *    OpenAI-compatible URLs). */
     memset(&s_stored, 0, sizeof(s_stored));
     (void)config_load(&s_stored);
-    if (npass <= 0 && strcmp(cfg.wifi_ssid, s_stored.wifi_ssid) == 0) {
+    if (npass <= 0 && nclearpass <= 0 && strcmp(cfg.wifi_ssid, s_stored.wifi_ssid) == 0) {
         memcpy(cfg.wifi_pass, s_stored.wifi_pass, sizeof(cfg.wifi_pass));
     }
     if (nkey <= 0 && nclear <= 0) {
         memcpy(cfg.api_key, s_stored.api_key, sizeof(cfg.api_key));
     }
+    cfg.update_unasked = nunask == FORMDEC_NOT_FOUND ? s_stored.update_unasked : strcmp(unaskv, "1") == 0;
     /* On the LAN, a new network means rejoining; anything else applies in place. */
     const bool wifi_changed = strcmp(cfg.wifi_ssid, s_stored.wifi_ssid) != 0 ||
                               strcmp(cfg.wifi_pass, s_stored.wifi_pass) != 0;
     memset(&s_stored, 0, sizeof(s_stored));
+
+    /* The phrases first: they are read when one is typed, so storing them
+     * changes nothing else, and a refusal here leaves the rest as it was.
+     * They go as one NVS value: the old list or the new one, whole. (If the
+     * settings below then fail, the page says so, and a second save stores
+     * the same phrases again.) */
+    if (nph == PHRASES_OK) {
+        if (config_save_phrases(&sc->phrases) != ESP_OK) {
+            memset(&cfg, 0, sizeof(cfg));
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                                "The device could not store the phrases. Try again.");
+            return ESP_OK;
+        }
+        ui_phrases_changed();
+    }
 
     if (config_save(&cfg) != ESP_OK) {
         memset(&cfg, 0, sizeof(cfg));
@@ -1179,6 +1037,20 @@ static esp_err_t post_save(httpd_req_t *req)
         return ESP_OK;
     }
     memset(&cfg, 0, sizeof(cfg));
+
+    /* The device's own preferences are not stored here: the screens own them.
+     * They are held for the state machine, which applies this save once
+     * nothing is in flight and hands them over then (app_sm.c). */
+    if (prefs_sent == 5) {
+        const ui_prefs_t p = {
+            .brightness  = (uint8_t)pv[0],
+            .always_on   = (uint8_t)pv[1],
+            .dim_s       = (uint16_t)pv[2],
+            .beep_volume = (uint8_t)pv[3],
+            .bluetooth   = (uint8_t)pv[4],
+        };
+        hold_prefs(&p, erase_at);
+    }
 
     if (s_lan) {
         if (wifi_changed) {
@@ -1205,15 +1077,19 @@ static esp_err_t post_erase(httpd_req_t *req)
     if (s_lan) {
         static char body[64];
         size_t len = 0;
-        if (read_body(req, body, sizeof(body), &len) != ESP_OK) {
-            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The form arrived empty or too large.");
-            return ESP_OK;
+        const esp_err_t got = read_body(req, body, sizeof(body), &len);
+        if (got != ESP_OK) {
+            return body_refused(req, got);
         }
         const bool ok = pin_check(req, body, len);
         memset(body, 0, sizeof(body));
         if (!ok) {
             return ESP_OK;
         }
+        /* An imported file's preferences, not applied yet, are of the device
+         * as it was: dropped first. Ones the state machine has taken already
+         * carry the erase count of their save, and are refused by the store. */
+        hold_prefs(NULL, 0);
         config_erase();
         ble_kbd_forget_all();
         pin_set_cached(""); /* the stored PIN went with the rest; the next look draws a new one */
@@ -1224,6 +1100,7 @@ static esp_err_t post_erase(httpd_req_t *req)
         return ESP_OK;
     }
 
+    hold_prefs(NULL, 0); /* as on the home network, above */
     config_erase();
     ble_kbd_forget_all(); /* a board being handed on must not keep typing to your computer */
     pin_set_cached("");
@@ -1246,14 +1123,14 @@ static esp_err_t start_http_server(void)
     cfg.max_uri_handlers = 7; /* exactly the seven registered below */
     cfg.lru_purge_enable = true;
     cfg.uri_match_fn     = httpd_uri_match_wildcard;
-    /* The default 4 KB is not enough for post_save with MAX_BODY at 2.3 KB and
+    /* The default 4 KB is not enough for post_save with a 2.3 KB body and
      * app_config_t past 700 bytes: the handler frame overflows the task stack
      * and the board resets on Save (looks like a power-off). Give it real
      * headroom; the buffers are also off the stack (see post_save), but a
      * comfortable stack is the belt to that brace. */
     cfg.stack_size = 8192;
-    /* The AP is ours alone; a short timeout keeps a stalled phone from
-     * holding the single worker. */
+    /* A short timeout, and read_body() giving up after BODY_STALLS of them,
+     * keep a stalled client from holding the single worker. */
     cfg.recv_wait_timeout = 5;
     cfg.send_wait_timeout = 5;
 
@@ -1364,9 +1241,9 @@ static void dns_task(void *arg)
 
 static void make_identity(prov_info_t *info)
 {
-    uint8_t mac[6] = {0};
-    esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
-    snprintf(info->ssid, sizeof(info->ssid), "VocaKey-%02X%02X", mac[4], mac[5]);
+    /* The device's name, which the Bluetooth keyboard has too. */
+    _Static_assert(sizeof(info->ssid) >= DEVNAME_CAP, "the hotspot's SSID buffer is too small for the name");
+    net_device_name(info->ssid, sizeof(info->ssid));
 
     /* A fresh password every boot, from the hardware RNG. It is displayed on
      * the screen, so there is no reason for it to be guessable or reused. */
@@ -1461,9 +1338,17 @@ esp_err_t provisioning_start(prov_info_t *info)
     s_started = true;
     s_info    = *info;
 
-    /* The AP password is printed on the screen anyway, and this log only
-     * reaches a serial console. The API key is never logged. */
+    /* The AP password is on the screen, for whoever is at the device. Not in
+     * the log of a shipping build, whose console is a CDC interface of the
+     * keyboard: the computer it is plugged into would read it, join the
+     * hotspot, where the settings page asks for no PIN, and could switch on
+     * "update without asking" there and then flash the device unseen
+     * (docs/security.md). The API key is never logged. */
+#if CONFIG_VOCAKEY_ENABLE_HID
+    ESP_LOGI(TAG, "setup AP up: ssid=%s url=%s", info->ssid, info->url);
+#else
     ESP_LOGI(TAG, "setup AP up: ssid=%s pass=%s url=%s", info->ssid, info->pass, info->url);
+#endif
     return ESP_OK;
 }
 

@@ -1,15 +1,18 @@
 // ui_settings.h — Settings: a list of cards, and the screens they open.
 //
 //   Wi-Fi             the network, the settings page's address and PIN; New PIN; the setup hotspot
-//   Bluetooth         the keyboard link: on or off, pair a computer, forget it
+//   Bluetooth         the keyboard link: its name on the computer, on or off, pair a computer, forget it
 //   Keyboard layout   a picker over the layouts the settings page offers
 //   Send key          what the Send button strikes
 //   Display           brightness, whether a dimmed screen stays visible (Always On), when to dim, which way up
 //   Sound             how loud the confirmation tones are
+//   Updates           whether a computer's request to flash new firmware is asked about first (ui_update.h)
 //   About             the firmware, the battery, the network
 //
 // Whatever needs typing — the Wi-Fi password, the API key, the endpoint — stays on the settings page in a browser.
-// Every screen opens with Halo's Android 16 transition and closes with a swipe from the left edge.
+// Every screen opens with Halo's Android 16 transition and closes with a swipe from the left edge, or the bottom
+// hardware button. The top one does nothing here (core/menukey.h): the lists and the screens with several controls
+// leave the choosing to the finger, and Updates' one switch, which lets any computer flash the device, is a tap.
 // Included from ui.cpp.
 #include <new>
 
@@ -105,7 +108,8 @@ static const Picker PICK_ORIENT = {
       if (!DEMO) job_orient = ORIENTS[k];
     },
 };
-// How long the screen stays lit with nobody touching it; 0 — it never dims
+// How long the screen stays lit with nobody touching it; 0 — it never dims. A settings file may hold only these
+// (config_store.h's ui_prefs_dim_offered, frontend/src/lib/settingsfile.ts's DIM_CHOICES)
 static const uint16_t DIM_S[5] = {15, 30, 60, 300, UI_PREFS_DIM_NEVER};
 static const char *const DIM_NAMES[5] = {"15 seconds", "30 seconds", "1 minute", "5 minutes", "Never"};
 static int dim_index() {
@@ -169,7 +173,7 @@ static void option_draw(const Option &o) {
 // ---------- Wi-Fi ----------
 #define BTN_W 288.0f
 #define BTN_H 60.0f
-static HaloItem wf_head, wf_ssid, wf_url, wf_note, wf_pin;
+static Item wf_head, wf_ssid, wf_url, wf_note, wf_pin;
 static Button wf_new, wf_hot;
 static char wf_ssid_s[48], wf_url_s[32];
 static uint32_t wf_pin_at;  // when the PIN was last asked for
@@ -209,9 +213,11 @@ static void wifi_draw() {
 static const HaloScreen WIFI_SCREEN = {wifi_enter, wifi_update, wifi_layout, wifi_draw, false, 0};
 
 // ---------- Bluetooth ----------
+// Under the title, the name the computer's Bluetooth list shows for this keyboard (DEV_NAME: the device's name, the
+// setup hotspot's too), in every state: what to look for when pairing, and which device it is among the computer's.
 // The switch decides where typing goes: on, with a computer paired, always over Bluetooth, whether or not a USB cable
 // is in; off (or on with nothing paired yet), over USB. Under it, the link and what can be done about it
-static HaloItem bt_head, bt_state, bt_note[2];
+static Item bt_head, bt_as, bt_name, bt_state, bt_note[2];
 static Option bt_switch;
 static Button bt_pair, bt_forget;
 static float bt_confirm;  // seconds left in which a second tap on Forget does it
@@ -243,11 +249,32 @@ static void bt_update(float dt) {
   }
 #endif
 }
+#if CONFIG_VOCAKEY_ENABLE_BLE
+static char bt_name_s[PROV_AP_SSID_CAP];  // the name as shown (demo mode's, from `ui hotspot`, may be any SSID)
+static char bt_look_s[48];                // "Look for <name> in"
+// A line of two strings, centred together, each in its own colour
+static void label2(HaloItem &a, HaloItem &b, const HaloView &v, const HaloFont &f, float mid, const char *sa,
+                   const char *sb, float y, uint32_t ca, uint32_t cb) {
+  const float wa = halo_text_width(f, sa), x = CX - (wa + halo_text_width(f, sb)) / 2;
+  text_mid(a, f, sa, mid, x, y, 1, ca, 1, &halo_black);
+  text_mid(b, f, sb, mid, x + wa, y, 1, cb, 1, &halo_black);
+  a.align = b.align = 0, a.on_black = b.on_black = true, a.spacing = b.spacing = 0;
+  halo_view_commit(a, v), halo_view_commit(b, v);
+}
+#endif
 static void bt_layout(const HaloView &v0) {
   const HaloView v = shifted(v0);
   bt_laid = true;
-  label(bt_head, v, t_title, MID_TITLE, "Bluetooth", 44, TEXT);
+  label(bt_head, v, t_title, MID_TITLE, "Bluetooth", 42, TEXT);
 #if CONFIG_VOCAKEY_ENABLE_BLE
+  // "Shown as VocaKey-A1B2": the words grey, the name white. Cut to fit only in demo mode, whose name `ui hotspot`
+  // may make any length; the real one is 12 characters
+  static const char AS[] = "Shown as ";
+  text_fit(bt_name_s, sizeof(bt_name_s), t20, DEV_NAME(), OPT_W - halo_text_width(t20, AS));
+  label2(bt_as, bt_name, v, t20, MID20, AS, bt_name_s, 82, DIM, TEXT);
+  char look[sizeof(bt_name_s) + 16];
+  snprintf(look, sizeof(look), "Look for %s in", bt_name_s);
+  text_fit(bt_look_s, sizeof(bt_look_s), t20, look, OPT_W);
   const bool on = prefs.bluetooth, bonded = on && I.ble_bonded;
   const bool pairing = on && M.ble == BLE_KBD_PAIRABLE, linked = on && M.ble == BLE_KBD_CONNECTED;
   // Just switched on: the stack starts and a paired computer reconnects within a second or so. Say only that until
@@ -262,7 +289,7 @@ static void bt_layout(const HaloView &v0) {
                    : linked   ? "All typing goes here, with"
                    : starting ? ""
                    : bonded   ? (pairing ? "Pairing is open: another" : "The paired computer is away")
-                   : pairing  ? "Look for VocaKey Keyboard in"
+                   : pairing  ? bt_look_s
                               : "Pair a computer to type";
   const char *n1 = !on        ? ""
                    : linked   ? "or without a USB cable"
@@ -270,10 +297,10 @@ static void bt_layout(const HaloView &v0) {
                    : bonded   ? (pairing ? "computer can pair now" : "or has Bluetooth off")
                    : pairing  ? "the computer's Bluetooth list"
                               : "without a USB cable";
-  option_layout(bt_switch, v, 106, "Bluetooth", nullptr, on ? 1 : 0, bt_dt);
-  label(bt_state, v, t24, MID24, state, 166, linked ? C_ACCENT : TEXT);
-  label(bt_note[0], v, t20, MID20, n0, 210, DIM);
-  label(bt_note[1], v, t20, MID20, n1, 238, DIM);
+  option_layout(bt_switch, v, 134, "Bluetooth", nullptr, on ? 1 : 0, bt_dt);
+  label(bt_state, v, t24, MID24, state, 192, linked ? C_ACCENT : TEXT);
+  label(bt_note[0], v, t20, MID20, n0, 228, DIM);
+  label(bt_note[1], v, t20, MID20, n1, 254, DIM);
   // One connection at a time, and a connected board does not advertise: a new computer can only pair while the
   // paired one is away, so with it connected the button has nothing to do
   const bool can_pair = on && !linked && !pairing;
@@ -291,6 +318,7 @@ static void bt_layout(const HaloView &v0) {
 static void bt_draw() {
   halo_item_draw(bt_head), halo_item_draw(bt_state), halo_item_draw(bt_note[0]), halo_item_draw(bt_note[1]);
 #if CONFIG_VOCAKEY_ENABLE_BLE
+  halo_item_draw(bt_as), halo_item_draw(bt_name);
   option_draw(bt_switch);
   button_draw(bt_pair), button_draw(bt_forget);
 #endif
@@ -301,7 +329,7 @@ static const HaloScreen BT_SCREEN = {bt_enter, bt_update, bt_layout, bt_draw, fa
 #define BRIGHT_STEPS 8
 // Panel brightness for each step: roughly even steps for the eye. The lowest must stay visible
 static const uint8_t BRIGHT[BRIGHT_STEPS + 1] = {24, 34, 48, 66, 90, 118, 150, 180, 255};
-static HaloItem dp_head, dp_label;
+static Item dp_head, dp_label;
 static Slider dp_slider;
 static Option dp_opt[3];  // Always On, Dim after, Rotation
 static float dp_dt;
@@ -314,6 +342,8 @@ static void display_enter() {
 }
 static void display_update(float dt) {
   dp_dt = dt;
+  // Brightness set from elsewhere while this is open (a settings file): the slider follows, unless a finger holds it
+  if (!dp_slider.armed && dp_slider.value != prefs.brightness) slider_set(dp_slider, prefs.brightness);
   if (slider_update(dp_slider, dt)) prefs.brightness = dp_slider.value, prefs_changed();  // ui_power.h follows it
   if (option_update(dp_opt[0], dt)) prefs.always_on = !prefs.always_on, prefs_changed();
   if (option_update(dp_opt[1], dt)) pick_open(PICK_DIM);
@@ -338,7 +368,7 @@ static const HaloScreen DISPLAY_SCREEN = {display_enter, display_update, display
 
 // ---------- Sound ----------
 #define VOL_STEPS 8
-static HaloItem so_head, so_label, so_value, so_note;
+static Item so_head, so_label, so_value, so_note;
 static Slider so_slider;
 static char so_value_s[8];
 
@@ -352,6 +382,8 @@ static void sound_enter() {
   slider_init(so_slider, VOL_STEPS, volume_step());
 }
 static void sound_update(float dt) {
+  // As Display's slider: the volume set from elsewhere while this is open
+  if (!so_slider.armed && so_slider.value != volume_step()) slider_set(so_slider, volume_step());
   if (slider_update(so_slider, dt)) {
     prefs.beep_volume = (uint8_t)lroundf(so_slider.value * 100.0f / VOL_STEPS);
     prefs_changed();
@@ -376,7 +408,7 @@ static void sound_draw() {
 static const HaloScreen SOUND_SCREEN = {sound_enter, sound_update, sound_layout, sound_draw, false, 0};
 
 // ---------- About ----------
-static HaloItem ab_head, ab_label[3], ab_value[4];
+static Item ab_head, ab_label[3], ab_value[4];
 static char ab_fw[48], ab_batt[32], ab_net[48], ab_url[32];
 
 static void battery_text(char *out, size_t cap) {
@@ -411,8 +443,45 @@ static void about_draw() {
 }
 static const HaloScreen ABOUT_SCREEN = {about_enter, nullptr, about_layout, about_draw, false, 0};
 
+// ---------- Updates ----------
+// A computer that wants to flash new firmware asks the device first (tools/flash.sh, ui_update.h), and the person at it
+// taps Restart. Switched on, the device does not ask. Stored with the settings (app_config_t), like the settings page's
+// own switch for it; as with Rotation, the screens' copy changes at once and the worker stores it
+static Item up_head, up_note[3];
+static Option up_switch;
+static float up_dt;
+static void updates_enter() {
+  option_reset(up_switch);
+  job(JOB_INFO);
+}
+static void updates_update(float dt) {
+  up_dt = dt;
+  if (option_update(up_switch, dt)) {
+    I.update_unasked = !I.update_unasked;
+    if (!DEMO) job_unasked = I.update_unasked ? 1 : 0;
+  }
+}
+static void updates_layout(const HaloView &v0) {
+  const HaloView v = shifted(v0);
+  const bool on = I.update_unasked;
+  label(up_head, v, t_title, MID_TITLE, "Updates", 44, TEXT);
+  option_layout(up_switch, v, 106, "Without asking", nullptr, on ? 1 : 0, up_dt);
+  label(up_note[0], v, t20, MID20, on ? "Any computer this is plugged into" : "A computer that installs firmware", 170,
+        on ? C_WARN : DIM);
+  label(up_note[1], v, t20, MID20, on ? "can install firmware on it," : "asks the device first, and you", 200,
+        on ? C_WARN : DIM);
+  label(up_note[2], v, t20, MID20, on ? "with no tap from you" : "tap Restart to let it", 230, on ? C_WARN : DIM);
+  up_dt = 0;
+}
+static void updates_draw() {
+  halo_item_draw(up_head);
+  for (auto &it : up_note) halo_item_draw(it);
+  option_draw(up_switch);
+}
+static const HaloScreen UPDATES_SCREEN = {updates_enter, updates_update, updates_layout, updates_draw, false, 0};
+
 // ---------- The list ----------
-enum { SE_WIFI, SE_BT, SE_LAYOUT, SE_SEND, SE_DISPLAY, SE_SOUND, SE_ABOUT, SE_N };
+enum { SE_WIFI, SE_BT, SE_LAYOUT, SE_SEND, SE_DISPLAY, SE_SOUND, SE_UPDATES, SE_ABOUT, SE_N };
 static CardList *cl_main;
 static char se_sound[20], se_fw[48], se_layout[40];
 
@@ -461,6 +530,10 @@ static void settings_row(int k, CardRow &r) {
       else strlcpy(se_sound, "Silent", sizeof(se_sound));
       r.sub = se_sound;
       break;
+    case SE_UPDATES:
+      r.title = "Updates", r.icon = "\uf2f1", r.color = 0xD0BCFF;
+      r.sub = I.update_unasked ? "Without asking" : "Ask first";
+      break;
     case SE_ABOUT:
       r.title = "About", r.icon = "\uf05a", r.color = 0xC6C6C6;
       r.sub = se_fw;
@@ -479,6 +552,7 @@ static void settings_update(float dt) {
     case SE_SEND: pick_open(PICK_SEND); break;
     case SE_DISPLAY: halo_nav_open(DISPLAY_SCREEN); break;
     case SE_SOUND: halo_nav_open(SOUND_SCREEN); break;
+    case SE_UPDATES: halo_nav_open(UPDATES_SCREEN); break;
     case SE_ABOUT: halo_nav_open(ABOUT_SCREEN); break;
   }
 }

@@ -1,5 +1,6 @@
 #include "app_sm.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "audio_capture.h"
@@ -11,6 +12,7 @@
 #include "core/undo.h"
 #include "stt_client.h"
 #include "config_store.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -26,6 +28,11 @@ static const char *TAG = "sm";
 #define EVENT_QUEUE_DEPTH 16
 #define TICK_MS 500
 #define ERROR_AUTO_CLEAR_TICKS (4000 / TICK_MS)
+/* Idle without Wi-Fi, the next attempt to rejoin comes this long after the
+ * last, doubling each time up to the cap: a router that restarts is back in
+ * seconds, and a network that has gone costs a scan a minute. */
+#define RECONNECT_FIRST_TICKS (2000 / TICK_MS)
+#define RECONNECT_MAX_TICKS (60000 / TICK_MS)
 
 static QueueHandle_t s_queue;
 static app_state_t s_state = ST_BOOT; /* written only by the sm task */
@@ -34,7 +41,7 @@ static app_config_t s_cfg;
 /* Latched from the events themselves, so a guard reflects exactly what the
  * state machine has been told rather than whatever a driver happens to report
  * at the moment it is asked. Written only by the sm task. */
-static bool s_wifi_up, s_time_ok, s_usb;
+static bool s_wifi_up, s_usb;
 
 /* The dictations typed since the last Send, newest on top, and the link they
  * were all typed over (hid_kbd_link()). Each Undo takes one back; Send takes
@@ -53,7 +60,23 @@ static hid_link_t s_undo_link = HID_LINK_NONE;
  * take three dictations back. Never more than the stack still holds. Written
  * only by the sm task. */
 static int s_undo_queued;
-static bool s_undoing; /* ST_SENDING is running an Undo, not a Send */
+static bool s_undoing; /* ST_SENDING is running an Undo, not a Send or a phrase */
+
+/* The phrase the next EV_PHRASE types: which one the screen asked for, and
+ * from which list (app_sm_phrase(), from any task, under s_phrase_mux; -1 once
+ * taken), and its text, read from the store by this task as it takes the
+ * event. One phrase may be all of PHRASES_BYTES_MAX, so the text has its room
+ * from the PSRAM heap, for that one turn of the loop (phrase_drop()). */
+static portMUX_TYPE s_phrase_mux = portMUX_INITIALIZER_UNLOCKED;
+static int s_phrase_index = -1;
+static uint32_t s_phrase_gen;
+static char *s_phrase;
+
+static void phrase_drop(void)
+{
+    free(s_phrase);
+    s_phrase = NULL;
+}
 
 static void forget_all(void)
 {
@@ -90,10 +113,9 @@ static void clear_msg(void)
  * missing. */
 static const char *not_ready_reason(void)
 {
-    return !s_usb                                      ? "No computer connected"
-         : !s_wifi_up                                  ? "Wi-Fi not connected"
-         : config_stt_uses_tls(&s_cfg) && !s_time_ok   ? "Clock not synced"
-                                                       : NULL;
+    return !s_usb      ? "No computer connected"
+         : !s_wifi_up  ? "Wi-Fi not connected"
+                       : NULL;
 }
 
 /* Bluetooth is switched on and a computer is paired: typing has somewhere to
@@ -112,6 +134,14 @@ static void apply_config(void)
 {
     hid_kbd_set_layout(config_kbd_layout(&s_cfg));
     orient_set_mode(s_cfg.orientation);
+    /* A save from an imported settings file brings the preferences set on
+     * the device itself too: the screens own them, and take them here, with
+     * the rest of the save, never halfway through a dictation. */
+    ui_prefs_t prefs;
+    uint32_t erase_count = 0;
+    if (provisioning_take_prefs(&prefs, &erase_count)) {
+        ui_set_prefs(&prefs, erase_count);
+    }
 }
 
 /* Which of two parked events wins: entering setup (an erase) over a rejoin
@@ -134,6 +164,30 @@ static void forget_if_link_changed(void)
         forget_all();
         ui_set_pending(false);
     }
+}
+
+void app_sm_phrase(int index, uint32_t gen)
+{
+    if (index < 0) {
+        return;
+    }
+    taskENTER_CRITICAL(&s_phrase_mux);
+    s_phrase_index = index;
+    s_phrase_gen   = gen;
+    taskEXIT_CRITICAL(&s_phrase_mux);
+    app_sm_post(EV_PHRASE);
+}
+
+/* Takes the phrase asked for: -1 if it was taken already (an EV_PHRASE for a
+ * request a later one replaced). */
+static int take_phrase(uint32_t *gen)
+{
+    taskENTER_CRITICAL(&s_phrase_mux);
+    const int k = s_phrase_index;
+    *gen = s_phrase_gen;
+    s_phrase_index = -1;
+    taskEXIT_CRITICAL(&s_phrase_mux);
+    return k;
 }
 
 app_state_t app_sm_state(void) { return s_state; }
@@ -166,8 +220,6 @@ static sm_guards_t current_guards(void)
     sm_guards_t g = {
         .provisioned = config_is_provisioned(&s_cfg),
         .wifi_up     = s_wifi_up,
-        .time_ok     = s_time_ok,
-        .time_required = config_stt_uses_tls(&s_cfg),
         /* A host that has enumerated us, not merely a cable delivering power. */
         .usb_mounted  = s_usb,
         .clip_usable  = audio_clip_usable(),
@@ -190,6 +242,43 @@ static void send_key_chord(send_key_t sk, uint8_t *mod, uint8_t *key)
     default:                   *mod = HID_MOD_NONE;   break;
     }
 }
+
+/* Everything between the release and the request: start the upload, level
+ * the clip while it connects, then let it send the clip. A dictation's
+ * ACT_UPLOAD_START runs it, and so does the bring-up build's `stt bench`
+ * (perf_bench.c), which is how the bench times exactly what a dictation
+ * runs; for the bench nothing reaches the screen. Inlined: the shipping
+ * build's code stays what it was before the bench. */
+static inline __attribute__((always_inline)) esp_err_t upload_clip(bool dictation)
+{
+    size_t total = 0;
+    const uint8_t *wav = audio_clip_wav(&total); /* levelling changes neither length nor header */
+    if (dictation) {
+        ui_set_status("Transcribing...");
+    }
+#if PERF_HARNESS
+    const esp_err_t err = dictation ? stt_start(&s_cfg, wav, total) : stt_bench_start(&s_cfg, wav, total);
+#else
+    const esp_err_t err = stt_start(&s_cfg, wav, total);
+#endif
+    if (err == ESP_OK) {
+        /* On this task, core 1, while the request does DNS, TCP and TLS on
+         * core 0: it reads the clip only after stt_body_ready(). Only what is
+         * uploaded is worth levelling. A request that fails meanwhile posts
+         * its EV_STT_FAIL, which this task takes once this is done. */
+        audio_clip_level();
+        stt_body_ready();
+    }
+    return err;
+}
+
+#if PERF_HARNESS
+esp_err_t app_sm_bench_upload(void)
+{
+    /* Read from the bench's task: the same s_cfg a dictation uploads with. */
+    return upload_clip(false);
+}
+#endif
 
 static void run_actions(uint32_t actions)
 {
@@ -237,8 +326,8 @@ static void run_actions(uint32_t actions)
     }
     if (actions & ACT_CONFIG_RELOAD) {
         /* Saved from the LAN settings page. Everything that reads s_cfg reads it
-         * fresh per use (the STT request, the Send chord, the TLS guard), and the
-         * typing task is idle -- the state machine only gets here when quiet. */
+         * fresh per use (the STT request, the Send chord), and the typing task
+         * is idle -- the state machine only gets here when quiet. */
         (void)config_load(&s_cfg);
         apply_config();
         ESP_LOGI(TAG, "settings reloaded");
@@ -248,7 +337,6 @@ static void run_actions(uint32_t actions)
          * one below. The latches go down with it; EV_WIFI_UP restores them. */
         net_wifi_sta_stop();
         s_wifi_up = false;
-        s_time_ok = false;
         if (net_wifi_sta_connect(&s_cfg) != ESP_OK) {
             app_sm_post(EV_WIFI_DOWN);
         }
@@ -257,9 +345,6 @@ static void run_actions(uint32_t actions)
         if (net_wifi_sta_connect(&s_cfg) != ESP_OK) {
             app_sm_post(EV_WIFI_DOWN);
         }
-    }
-    if (actions & ACT_SNTP_START) {
-        net_sntp_start();
     }
     if (actions & ACT_REC_START) {
         /* A new recording clears whatever went wrong last time. */
@@ -270,10 +355,7 @@ static void run_actions(uint32_t actions)
         audio_record_end();
     }
     if (actions & ACT_UPLOAD_START) {
-        size_t total = 0;
-        const uint8_t *wav = audio_clip_wav(&total);
-        ui_set_status("Transcribing...");
-        if (stt_start(&s_cfg, wav, total) != ESP_OK) {
+        if (upload_clip(true) != ESP_OK) {
             show_error(stt_error());
             app_sm_post(EV_STT_FAIL);
         }
@@ -297,6 +379,20 @@ static void run_actions(uint32_t actions)
         uint8_t mod, key;
         send_key_chord(s_cfg.send_key, &mod, &key);
         if (hid_kbd_send(mod, key) != ESP_OK) {
+            app_sm_post(EV_TYPE_ABORT);
+        }
+    }
+    if (actions & ACT_PHRASE) {
+        /* The Send chord at its end submits everything typed so far, as Send
+         * does: none of it is Undo's now. A new thing done also clears what
+         * went wrong last time, as a new recording does. */
+        forget_all();
+        s_undoing = false;
+        clear_msg();
+        uint8_t mod, key;
+        send_key_chord(s_cfg.send_key, &mod, &key);
+        /* The typing task takes a copy: the room goes at the end of this turn. */
+        if (s_phrase == NULL || hid_kbd_phrase(s_phrase, mod, key) != ESP_OK) {
             app_sm_post(EV_TYPE_ABORT);
         }
     }
@@ -342,6 +438,8 @@ static void run_actions(uint32_t actions)
         show_error(!config_is_provisioned(&s_cfg) ? "Not set up - open Settings"
                  : stt_error()[0] != '\0'      ? stt_error()
                                                : "Error - wait, or open Settings");
+        /* Once: until the next upload fails, an error is not the upload's. */
+        stt_clear_error();
     }
 }
 
@@ -353,6 +451,7 @@ static void sm_task(void *arg)
     app_sm_post(EV_NONE);
 
     int error_ticks = 0;
+    int reconnect_ticks = 0, reconnect_wait = RECONNECT_FIRST_TICKS;
 
     for (;;) {
         app_event_t ev;
@@ -375,12 +474,31 @@ static void sm_task(void *arg)
             }
             forget_if_link_changed();
 
+            /* Nothing rejoins a network lost while idle: the driver does not
+             * reconnect by itself, and connecting's retries are over. */
+            const bool wifi_lost = !s_wifi_up && config_is_provisioned(&s_cfg) &&
+                                   (s_state == ST_IDLE_READY || s_state == ST_NOT_READY);
+            if (!wifi_lost) {
+                reconnect_ticks = 0;
+            }
+
             /* An error state clears itself so the device does not strand the
              * user on a dead screen — unless it is unprovisioned, in which
              * case sm_step() keeps it there on purpose. */
             if (s_state == ST_ERROR && ++error_ticks >= ERROR_AUTO_CLEAR_TICKS) {
                 error_ticks = 0;
                 ev = EV_TIMEOUT;
+            } else if (wifi_lost && net_wifi_refused()) {
+                /* The AP refused the last attempt because it still held an
+                 * old association, which it has just dropped: ask again now
+                 * rather than after the ladder's wait (once; net_wifi.c). */
+                reconnect_ticks = 0;
+                ev = EV_RETRY;
+            } else if (wifi_lost && ++reconnect_ticks >= reconnect_wait) {
+                reconnect_ticks = 0;
+                reconnect_wait = reconnect_wait * 2 < RECONNECT_MAX_TICKS ? reconnect_wait * 2
+                                                                          : RECONNECT_MAX_TICKS;
+                ev = EV_RETRY;
             } else {
                 continue;
             }
@@ -407,19 +525,49 @@ static void sm_task(void *arg)
         /* Latch the preconditions before consulting the guards. */
         if (ev == EV_WIFI_UP) {
             s_wifi_up = true;
+            reconnect_wait = RECONNECT_FIRST_TICKS; /* the next loss starts from soon again */
             /* The settings page on the LAN. Idempotent; and setup's own server
              * replaces it while the hotspot is up. */
             provisioning_lan_start();
         } else if (ev == EV_WIFI_DOWN) {
             s_wifi_up = false;
-            s_time_ok = false; /* the clock will drift; resync on reconnect */
         }
-        if (ev == EV_TIME_OK) s_time_ok = true;
-        if (ev == EV_TIME_FAIL) s_time_ok = false;
         if (ev == EV_USB_MOUNT) s_usb = true;
         if (ev == EV_USB_UNMOUNT) s_usb = false;
 
         forget_if_link_changed(); /* before the guards: has_pending is about the link of now */
+
+        /* A phrase is read from the store before the machine is asked. The
+         * screen named it by its place in the list it showed; if the list has
+         * been saved again since, that place may hold another phrase, which
+         * would be typed and sent: so nothing goes, and only a word on the
+         * screen changes. Nor does a phrase that the layout cannot type
+         * whole: with the Send key after it, what was left out would be
+         * missing from what is sent, or nothing but the Send key would be. A
+         * request taken already, or one the machine is too busy for, is
+         * dropped (the screen offers phrases only when quiet). */
+        if (ev == EV_PHRASE) {
+            uint32_t gen;
+            const int k = take_phrase(&gen);
+            if (k < 0 || !sm_is_quiet(s_state)) {
+                continue;
+            }
+            s_phrase = heap_caps_malloc(PHRASES_BYTES_MAX + 1, MALLOC_CAP_SPIRAM);
+            const esp_err_t got = s_phrase == NULL ? ESP_ERR_NO_MEM
+                                : config_load_phrase(k, gen, s_phrase, PHRASES_BYTES_MAX + 1);
+            const char *why = got == ESP_ERR_INVALID_STATE ? "Phrases changed, pick again"
+                            : got == ESP_ERR_NO_MEM         ? "Out of memory"
+                            : got != ESP_OK                 ? "Phrase not found"
+                            : !hid_kbd_can_type(s_phrase)   ? "This layout can't type that phrase"
+                                                            : NULL;
+            if (why != NULL) {
+                ESP_LOGW(TAG, "phrase %d not typed: %s", k + 1, why);
+                phrase_drop();
+                beeper_play(BEEP_ERROR);
+                show_error(why);
+                continue;
+            }
+        }
 
         /* Another Undo while one is still backspacing: queue it rather than
          * drop it, and run it when this one is done (below). */
@@ -435,9 +583,9 @@ static void sm_task(void *arg)
         const sm_out_t out  = sm_step(s_state, ev, &g);
 
         if (out.next != s_state || out.actions != ACT_NONE) {
-            ESP_LOGI(TAG, "%s --%s--> %s (actions 0x%04x) [wifi=%d time=%d usb=%d clip=%d]",
+            ESP_LOGI(TAG, "%s --%s--> %s (actions 0x%04x) [wifi=%d usb=%d clip=%d]",
                      sm_state_name(s_state), sm_event_name(ev), sm_state_name(out.next),
-                     (unsigned)out.actions, g.wifi_up, g.time_ok, g.usb_mounted, g.clip_usable);
+                     (unsigned)out.actions, g.wifi_up, g.usb_mounted, g.clip_usable);
         }
 
         const app_state_t prev = s_state;
@@ -491,6 +639,7 @@ static void sm_task(void *arg)
         }
 
         run_actions(out.actions);
+        phrase_drop(); /* typed (the typing task has its copy), or not taken */
         ui_set_pending(undo_depth(&s_undo) > 0); /* after run_actions: Send and Undo take from it */
 
         /* A hint is true only while the thing it names is missing. The moment

@@ -8,7 +8,17 @@ static sm_out_t out(app_state_t next, uint32_t actions)
 
 static bool ready_to_record(const sm_guards_t *g)
 {
-    return g->wifi_up && (!g->time_required || g->time_ok) && g->usb_mounted;
+    return g->wifi_up && g->usb_mounted;
+}
+
+/* A phrase, from a state with nothing in flight. It is typed and sent like a
+ * dictation and a Send in one go, through ST_SENDING (whose return to idle
+ * puts nothing on Undo's stack: the Send chord at its end has submitted it),
+ * and it needs only somewhere to type: no Wi-Fi, no dictation waiting. With
+ * no computer, the error tone and why, as a press gets. */
+static sm_out_t phrase(app_state_t state, const sm_guards_t *g)
+{
+    return g->usb_mounted ? out(ST_SENDING, ACT_PHRASE) : out(state, ACT_HINT_NOT_READY);
 }
 
 /* States with nothing in flight: no clip, no upload, no keystrokes. Settings
@@ -17,7 +27,7 @@ static bool ready_to_record(const sm_guards_t *g)
 bool sm_is_quiet(app_state_t state)
 {
     return state == ST_IDLE_READY || state == ST_NOT_READY || state == ST_ERROR ||
-           state == ST_WIFI_CONNECTING || state == ST_TIME_SYNC;
+           state == ST_WIFI_CONNECTING;
 }
 
 sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
@@ -64,10 +74,11 @@ sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
         return ignore;
 
     case ST_WIFI_CONNECTING:
-        if (event == EV_WIFI_UP) {
-            return g->time_required ? out(ST_TIME_SYNC, ACT_SNTP_START)
-                                    : out(ST_IDLE_READY, ACT_NONE);
-        }
+        /* Straight to idle: nothing waits on the clock. TLS here ignores
+         * certificate dates (CONFIG_MBEDTLS_HAVE_TIME_DATE is off), so a
+         * clock still at 1970 does not stop HTTPS, and the device never
+         * syncs one. */
+        if (event == EV_WIFI_UP) return out(ST_IDLE_READY, ACT_NONE);
         /* The escape hatch for a wrong password: the user can reopen the
          * portal without waiting for the retry ladder to run out. */
         if (event == EV_ENTER_SETUP) return out(ST_PROVISIONING, ACT_PROV_START);
@@ -80,19 +91,13 @@ sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
         }
         return ignore;
 
-    case ST_TIME_SYNC:
-        /* Without a synced clock, TLS certificate validation fails against
-         * every backend. There is no useful degraded mode. */
-        if (event == EV_TIME_OK)   return out(ST_IDLE_READY, ACT_NONE);
-        if (event == EV_TIME_FAIL) return out(ST_ERROR, ACT_SHOW_ERROR);
-        if (event == EV_WIFI_DOWN) return out(ST_WIFI_CONNECTING, ACT_WIFI_RETRY);
-        if (event == EV_ENTER_SETUP) return out(ST_PROVISIONING, ACT_PROV_START);
-        return ignore;
-
     case ST_IDLE_READY:
         if (event == EV_BTN_PRESS) {
             return ready_to_record(g) ? out(ST_RECORDING, ACT_REC_START)
                                       : out(ST_IDLE_READY, ACT_HINT_NOT_READY);
+        }
+        if (event == EV_BTN_PRESS_QUIET) {
+            return ready_to_record(g) ? out(ST_RECORDING, ACT_REC_START) : ignore;
         }
         /* Send and Undo act on the dictation that was just typed. Both need a
          * host still listening and something pending; with neither, the buttons
@@ -103,9 +108,18 @@ sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
         if (event == EV_UNDO) {
             return (g->has_pending && g->usb_mounted) ? out(ST_SENDING, ACT_UNDO) : ignore;
         }
+        if (event == EV_PHRASE) return phrase(state, g);
         if (event == EV_ENTER_SETUP) return out(ST_PROVISIONING, ACT_PROV_START);
         if (event == EV_WIFI_DOWN || event == EV_USB_UNMOUNT) {
             return out(ST_NOT_READY, ACT_NONE);
+        }
+        /* Idle with no network: after a drop the radio does not rejoin by
+         * itself, and connecting's own retries ran out long ago or never
+         * ran. app_sm.c posts EV_RETRY, less and less often, while this
+         * lasts, and each is one more attempt. (Typing, an upload lost
+         * halfway, or an error cleared by itself can all end here.) */
+        if (event == EV_RETRY) {
+            return (!g->wifi_up && g->provisioned) ? out(ST_IDLE_READY, ACT_WIFI_RETRY) : ignore;
         }
         return ignore;
 
@@ -116,6 +130,14 @@ sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
         }
         if (event == EV_ENTER_SETUP) return out(ST_PROVISIONING, ACT_PROV_START);
         if (event == EV_BTN_PRESS) return out(ST_NOT_READY, ACT_HINT_NOT_READY);
+        /* Without Wi-Fi a phrase still types: it needs nothing from the
+         * network. Typed, it lands in idle like a Send, where the loss of
+         * the network is still being retried (EV_RETRY). */
+        if (event == EV_PHRASE) return phrase(state, g);
+        /* The same as in idle: the network went, so try it again. */
+        if (event == EV_RETRY) {
+            return (!g->wifi_up && g->provisioned) ? out(ST_NOT_READY, ACT_WIFI_RETRY) : ignore;
+        }
         return ignore;
 
     case ST_RECORDING:
@@ -128,6 +150,9 @@ sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
                        ? out(ST_UPLOADING, ACT_REC_STOP | ACT_UPLOAD_START)
                        : out(ST_IDLE_READY, ACT_REC_STOP | ACT_CLIP_DISCARD | ACT_HINT_QUIET);
         }
+        /* A tap after all: nothing was meant to be said, so no "too short"
+         * hint either. */
+        if (event == EV_REC_CANCEL) return out(ST_IDLE_READY, ACT_REC_STOP | ACT_CLIP_DISCARD);
         /* Hitting the cap uploads immediately rather than waiting for the
          * finger, so there is no "recording but not really" limbo. The later
          * release lands in ST_UPLOADING and is ignored there. */
@@ -156,10 +181,10 @@ sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
         return ignore;
 
     case ST_SENDING:
-        /* Send (one chord) and Undo (a run of backspaces) both go out on the
-         * typing task and report back with the same TYPE_DONE / TYPE_ABORT
-         * events. There is no clip to discard, so a clean finish just returns
-         * to idle. */
+        /* Send (one chord), Undo (a run of backspaces) and a phrase (its text,
+         * then the chord) all go out on the typing task and report back with
+         * the same TYPE_DONE / TYPE_ABORT events. There is no clip to discard,
+         * so a clean finish just returns to idle. */
         if (event == EV_TYPE_DONE)  return out(ST_IDLE_READY, ACT_NONE);
         if (event == EV_TYPE_ABORT) return out(ST_ERROR, ACT_SHOW_ERROR);
         if (event == EV_USB_UNMOUNT) return out(ST_ERROR, ACT_TYPE_ABORT | ACT_SHOW_ERROR);
@@ -178,6 +203,10 @@ sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
             return ready_to_record(g) ? out(ST_RECORDING, ACT_REC_START)
                                       : out(ST_ERROR, ACT_HINT_NOT_READY);
         }
+        /* A phrase as well, for the same reason. Not on an unprovisioned
+         * device: its error screen is where it stays (EV_TIMEOUT below), and
+         * a phrase's return to idle would leave it. */
+        if (event == EV_PHRASE) return g->provisioned ? phrase(state, g) : ignore;
         if (event == EV_RETRY) {
             return g->wifi_up ? out(ST_IDLE_READY, ACT_CLIP_DISCARD)
                               : out(ST_WIFI_CONNECTING, ACT_WIFI_RETRY);
@@ -202,7 +231,6 @@ const char *sm_state_name(app_state_t state)
     case ST_PMIC_INIT:       return "PMIC_INIT";
     case ST_PROVISIONING:    return "SETUP";
     case ST_WIFI_CONNECTING: return "WIFI_CONNECTING";
-    case ST_TIME_SYNC:       return "TIME_SYNC";
     case ST_IDLE_READY:      return "IDLE_READY";
     case ST_RECORDING:       return "RECORDING";
     case ST_UPLOADING:       return "UPLOADING";
@@ -223,8 +251,6 @@ const char *sm_event_name(app_event_t event)
     case EV_PMIC_FAIL:   return "PMIC_FAIL";
     case EV_WIFI_UP:     return "WIFI_UP";
     case EV_WIFI_DOWN:   return "WIFI_DOWN";
-    case EV_TIME_OK:     return "TIME_OK";
-    case EV_TIME_FAIL:   return "TIME_FAIL";
     case EV_BTN_PRESS:   return "BTN_PRESS";
     case EV_BTN_RELEASE: return "BTN_RELEASE";
     case EV_PRESS_LOST:  return "PRESS_LOST";
@@ -245,6 +271,9 @@ const char *sm_event_name(app_event_t event)
     case EV_SETUP_EXIT:  return "SETUP_EXIT";
     case EV_SETTINGS_CHANGED: return "SETTINGS_CHANGED";
     case EV_NET_CHANGED: return "NET_CHANGED";
+    case EV_REC_CANCEL:  return "REC_CANCEL";
+    case EV_BTN_PRESS_QUIET: return "BTN_PRESS_QUIET";
+    case EV_PHRASE:      return "PHRASE";
     case EV_COUNT:
     default:             return "?";
     }

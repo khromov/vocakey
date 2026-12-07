@@ -26,6 +26,7 @@ uint32_t textnorm_deaccent(uint32_t codepoint);
  * transcript of "hello\n" must type `hello`, not `hello` followed by Enter into
  * whatever form the cursor is in. A transcript of "\n" must come out empty.
  *
- * Copies at most `out_cap - 1` bytes and always NUL-terminates.
+ * Copies at most `out_cap - 1` bytes and always NUL-terminates. `out` may be
+ * `in` itself: it never writes a byte ahead of where it reads.
  * Returns the length written, excluding the NUL. */
 size_t textnorm_clean(const char *in, size_t in_len, char *out, size_t out_cap);

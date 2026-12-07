@@ -1,10 +1,12 @@
 #include "config_store.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 #include "esp_check.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -24,6 +26,8 @@ static const char *TAG = "config";
 #define K_STT_MODEL "stt_model"
 #define K_STT_LANG "stt_lang"
 #define K_KBD_LAYOUT "kbd_layout"
+#define K_STT_ANY_CERT "stt_anycert"
+#define K_UPD_UNASKED "upd_unasked"
 #define K_LAN_PIN "lan_pin"
 /* The UI's own preferences. NVS keys are at most 15 characters. */
 #define K_UI_BRIGHT "ui_bright"
@@ -31,6 +35,9 @@ static const char *TAG = "config";
 #define K_UI_DIM "ui_dim_s"
 #define K_UI_BT "ui_bt"
 #define K_UI_BEEP "ui_beep_vol"
+/* The phrases: one blob, the list joined by '\n', which no phrase holds
+ * (core/phrases.c tidies line breaks into spaces). */
+#define K_PHRASES "phrases"
 
 /* Optional developer convenience: if main/secrets.h exists it seeds NVS on
  * first boot, so a bench build skips the portal. It is gitignored and must
@@ -72,6 +79,10 @@ static void unlock(void) { xSemaphoreGive(s_lock); }
  * lock. */
 static volatile uint32_t s_erase_count;
 
+/* The phrases' generation (config_each_phrase()): up with every save of them
+ * and every erase. Under the lock. */
+static uint32_t s_phrases_gen;
+
 orient_t config_orient_from_int(int value)
 {
     switch (value) {
@@ -99,6 +110,17 @@ static esp_err_t get_str(nvs_handle_t h, const char *key, char *out, size_t cap)
 }
 
 static esp_err_t save_locked(const app_config_t *cfg);
+
+/* What "Accept any certificate" is stored as: a fingerprint of the endpoint
+ * (FNV-1a), never 0, which stands for off. */
+static uint32_t endpoint_tag(const char *url)
+{
+    uint32_t h = 2166136261u;
+    for (const unsigned char *p = (const unsigned char *)url; *p; p++) {
+        h = (h ^ *p) * 16777619u;
+    }
+    return h != 0 ? h : 1;
+}
 
 static esp_err_t load_locked(app_config_t *cfg)
 {
@@ -135,6 +157,18 @@ static esp_err_t load_locked(app_config_t *cfg)
         }
         cfg->orientation = config_orient_from_int(orient);
 
+        /* On only for the endpoint it was turned on for. Absent on a device
+         * set up before the switch existed: certificates are checked, as
+         * they always were. */
+        uint32_t any_cert = 0;
+        (void)nvs_get_u32(h, K_STT_ANY_CERT, &any_cert);
+        cfg->stt_insecure = any_cert != 0 && any_cert == endpoint_tag(config_stt_url(cfg));
+
+        /* Absent on a device set up before the switch existed: asked first. */
+        uint8_t unasked = 0;
+        (void)nvs_get_u8(h, K_UPD_UNASKED, &unasked);
+        cfg->update_unasked = unasked == 1;
+
         nvs_close(h);
         ESP_RETURN_ON_ERROR(err, TAG, "load");
     }
@@ -154,10 +188,10 @@ static esp_err_t load_locked(app_config_t *cfg)
 
     char masked[24];
     config_mask_key(cfg->api_key, masked, sizeof(masked));
-    ESP_LOGI(TAG, "ssid=%s stt_url=%s stt_model=%s language=%s layout=%s api_key=%s",
+    ESP_LOGI(TAG, "ssid=%s stt_url=%s%s stt_model=%s language=%s layout=%s api_key=%s",
              cfg->wifi_ssid[0] ? cfg->wifi_ssid : "<unset>", config_stt_url(cfg),
-             config_stt_model(cfg), cfg->stt_language[0] ? cfg->stt_language : "<auto>",
-             config_kbd_layout(cfg), masked);
+             cfg->stt_insecure ? " (any certificate)" : "", config_stt_model(cfg),
+             cfg->stt_language[0] ? cfg->stt_language : "<auto>", config_kbd_layout(cfg), masked);
     return ESP_OK;
 }
 
@@ -183,6 +217,10 @@ static esp_err_t save_locked(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_str(h, K_KBD_LAYOUT, cfg->kbd_layout);
     if (err == ESP_OK) err = nvs_set_u8(h, K_SENDKEY, (uint8_t)cfg->send_key);
     if (err == ESP_OK) err = nvs_set_u8(h, K_ORIENT, (uint8_t)config_orient_from_int(cfg->orientation));
+    if (err == ESP_OK) {
+        err = nvs_set_u32(h, K_STT_ANY_CERT, cfg->stt_insecure ? endpoint_tag(config_stt_url(cfg)) : 0);
+    }
+    if (err == ESP_OK) err = nvs_set_u8(h, K_UPD_UNASKED, cfg->update_unasked ? 1 : 0);
     if (err == ESP_OK) err = nvs_commit(h);
 
     nvs_close(h);
@@ -199,12 +237,17 @@ esp_err_t config_save(const app_config_t *cfg)
     return err;
 }
 
-esp_err_t config_update(config_edit_fn edit, void *arg)
+esp_err_t config_update(config_edit_fn edit, void *arg, uint32_t erase_count)
 {
     /* File scope, not the caller's stack: ~700 bytes, and it holds both
      * secrets while it is in use. The lock is what makes one copy enough. */
     static app_config_t cfg;
     lock();
+    if (erase_count != s_erase_count) {
+        unlock();
+        ESP_LOGW(TAG, "setting not stored: the store was erased since it was set");
+        return ESP_ERR_INVALID_STATE;
+    }
     esp_err_t err = load_locked(&cfg);
     if (err == ESP_OK) {
         edit(&cfg, arg);
@@ -225,11 +268,6 @@ const char *config_stt_url(const app_config_t *cfg)
 const char *config_stt_model(const app_config_t *cfg)
 {
     return cfg->stt_model[0] ? cfg->stt_model : CONFIG_DEFAULT_STT_MODEL;
-}
-
-bool config_stt_uses_tls(const app_config_t *cfg)
-{
-    return strncmp(config_stt_url(cfg), "https://", 8) == 0;
 }
 
 const char *config_kbd_layout(const app_config_t *cfg)
@@ -314,6 +352,147 @@ esp_err_t config_save_ui_prefs(const ui_prefs_t *prefs, uint32_t erase_count)
     return ESP_OK;
 }
 
+/* -------------------------------------------------------------- phrases */
+
+/* Calls fn for each phrase of the stored blob; under the lock. The blob is
+ * read into the PSRAM heap for as long as that takes (4 KB at most). */
+static esp_err_t each_phrase_locked(config_phrase_fn fn, void *arg)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READONLY, &h);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        return ESP_OK; /* nothing stored yet: no phrases */
+    }
+    ESP_RETURN_ON_ERROR(err, TAG, "open phrases");
+    size_t len = 0;
+    err = nvs_get_blob(h, K_PHRASES, NULL, &len);
+    char *buf = NULL;
+    if (err == ESP_OK && len > 0) {
+        buf = heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM);
+        err = buf != NULL ? nvs_get_blob(h, K_PHRASES, buf, &len) : ESP_ERR_NO_MEM;
+    }
+    nvs_close(h);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        return ESP_OK;
+    }
+    if (err == ESP_OK && buf != NULL) {
+        buf[len] = '\0';
+        int k = 0;
+        for (char *at = buf, *end; at != NULL && k < PHRASES_MAX; at = end != NULL ? end + 1 : NULL) {
+            end = strchr(at, '\n');
+            if (end != NULL) {
+                *end = '\0';
+            }
+            /* An empty one (never stored, but not trusted either): left out,
+             * and the list closes over it, for every reader. */
+            if (at[0] != '\0') {
+                fn(k++, at, arg);
+            }
+        }
+    }
+    free(buf);
+    ESP_RETURN_ON_ERROR(err, TAG, "read phrases");
+    return ESP_OK;
+}
+
+esp_err_t config_each_phrase(config_phrase_fn fn, void *arg, uint32_t *gen)
+{
+    lock();
+    if (gen != NULL) {
+        *gen = s_phrases_gen;
+    }
+    const esp_err_t err = each_phrase_locked(fn, arg);
+    unlock();
+    return err;
+}
+
+static void phrase_into_list(int k, const char *text, void *arg)
+{
+    (void)k;
+    /* One that does not fit (stored by a firmware with more room) is left out. */
+    (void)phrases_add(arg, text, strlen(text));
+}
+
+esp_err_t config_load_phrases(phrases_t *out, uint32_t *gen)
+{
+    out->count = 0, out->len = 0, out->blob[0] = '\0';
+    const esp_err_t err = config_each_phrase(phrase_into_list, out, gen);
+    if (err != ESP_OK) {
+        out->count = 0, out->len = 0, out->blob[0] = '\0';
+    }
+    return err;
+}
+
+struct phrase_pick {
+    int want;
+    char *out;
+    size_t cap;
+    esp_err_t got;
+};
+
+static void phrase_pick(int k, const char *text, void *arg)
+{
+    struct phrase_pick *p = arg;
+    if (k != p->want) {
+        return;
+    }
+    /* Whole or not at all: a phrase cut short would be typed and sent so. */
+    const size_t len = strlen(text);
+    if (len < p->cap) {
+        memcpy(p->out, text, len + 1);
+        p->got = ESP_OK;
+    } else {
+        p->got = ESP_ERR_INVALID_SIZE;
+    }
+}
+
+esp_err_t config_load_phrase(int k, uint32_t gen, char *out, size_t cap)
+{
+    if (cap == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    out[0] = '\0';
+    struct phrase_pick p = {.want = k, .out = out, .cap = cap, .got = ESP_ERR_NOT_FOUND};
+    lock();
+    const esp_err_t err = gen != s_phrases_gen ? ESP_ERR_INVALID_STATE : each_phrase_locked(phrase_pick, &p);
+    unlock();
+    if (err != ESP_OK || p.got != ESP_OK) {
+        out[0] = '\0';
+    }
+    return err != ESP_OK ? err : p.got;
+}
+
+esp_err_t config_save_phrases(const phrases_t *phrases)
+{
+    /* Stored as the list holds it: the phrases joined by '\n'. */
+    if (phrases->len > PHRASES_BYTES_MAX || (phrases->count == 0) != (phrases->len == 0)) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    lock();
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        if (phrases->len > 0) {
+            err = nvs_set_blob(h, K_PHRASES, phrases->blob, phrases->len);
+        } else {
+            err = nvs_erase_key(h, K_PHRASES);
+            if (err == ESP_ERR_NVS_NOT_FOUND) {
+                err = ESP_OK;
+            }
+        }
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+    }
+    /* Even after an error: whether it landed is not known, so no list read
+     * before this one names a phrase any more. */
+    s_phrases_gen++;
+    unlock();
+    ESP_RETURN_ON_ERROR(err, TAG, "save phrases");
+    ESP_LOGI(TAG, "%d phrase(s) saved, %u of %u bytes", phrases->count, (unsigned)phrases->len,
+             (unsigned)PHRASES_BYTES_MAX);
+    return ESP_OK;
+}
+
 /* ------------------------------------------------------------------ PIN */
 
 esp_err_t config_load_lan_pin(char *out, size_t cap)
@@ -363,6 +542,7 @@ esp_err_t config_erase(void)
     /* Counted even if it failed part-way: what is stored is no longer what
      * anyone holds a copy of. */
     s_erase_count = s_erase_count + 1;
+    s_phrases_gen++;
     unlock();
     ESP_RETURN_ON_ERROR(err, TAG, "erase");
     ESP_LOGW(TAG, "credentials erased");

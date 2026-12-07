@@ -1,0 +1,293 @@
+// The settings file: everything the device has stored, as JSON, to keep or to set a device up from. Built here from
+// what the device answers (/config on the hotspot, /unlock on the home network), and read back here: the device
+// never sees the file, only the form a save sends, which it checks as it checks any other.
+//
+// A file is untrusted input (anyone can write one, or change one), so reading it checks every value: its type, its
+// length in bytes as the device counts them, and that it is one of the values the device has. A file that fails is
+// refused whole, with what failed. A choice this firmware does not have (a keyboard layout added later, say) is the
+// one exception: the rest is taken, and that setting stays as it is, with a note.
+import type { Stored } from './device';
+import { host } from './endpoint';
+import { tidy, used, utf8 } from './phrases';
+
+export const FORMAT = 'vocakey-settings';
+export const VERSION = 1;
+
+/** The Send key's names, in send_key_t's order (main/config_store.h): the index is what the form sends. */
+export const SEND_KEYS = ['enter', 'cmd-enter', 'ctrl-enter', 'shift-enter'];
+/** Rotation's names, and orient_t's stored values (2 and 3 are retired). */
+export const ROTATIONS: Record<string, number> = { upright: 0, 'upside-down': 1, auto: 4 };
+
+/** The device's own preferences (ui_prefs_t), as /config sends them and a save takes them: brightness 0-8,
+ *  always on, the seconds before the screen dims (0: never; else 15-300), the tones' volume 0-100, Bluetooth on. */
+export interface Prefs {
+  bright: number;
+  aon: number;
+  dim: number;
+  beep: number;
+  ble: number;
+}
+
+/** The file, as written. */
+export interface SettingsFile {
+  format: string;
+  version: number;
+  device: string;
+  firmware: string;
+  exported: string;
+  wifi: { network: string; password: string };
+  transcription: { endpoint: string; model: string; language: string; apiKey: string; acceptAnyCertificate: boolean };
+  keyboard: { layout: string; sendKey: string };
+  phrases: string[];
+  display: { rotation: string; brightness: number; alwaysOn: boolean; dimAfterSeconds: number };
+  sound: { volume: number };
+  bluetooth: { on: boolean };
+  updates: { withoutAsking: boolean };
+}
+
+/** A file, read and checked: what the form takes. A null choice is one this firmware does not have: keep the
+ *  form's. */
+export interface Imported {
+  device: string;
+  firmware: string;
+  exported: string;
+  ssid: string;
+  pass: string;
+  url: string;
+  model: string;
+  lang: string;
+  key: string;
+  insecure: boolean;
+  unasked: boolean;
+  layout: string | null;
+  sendkey: string | null;
+  orient: string | null;
+  phrases: string[];
+  prefs: Prefs;
+}
+
+/** What the device allows, which a file is checked against (DEVICE and the layout list, in the page). */
+export interface Limits {
+  max: { ssid: number; pass: number; key: number; url: number; model: number; lang: number };
+  phrasesMax: number;
+  phrasesBytes: number;
+  layouts: string[];
+  /** the endpoint and model a device with nothing stored uses */
+  url: string;
+  model: string;
+}
+
+/** "vocakey-A1B2-settings.json", from the device's name ("VocaKey-A1B2"); without the name if it has none. */
+export function fileName(id: string | undefined): string {
+  const m = /^VocaKey-([0-9A-F]{4})$/.exec(id || '');
+  return m ? `vocakey-${m[1]}-settings.json` : 'vocakey-settings.json';
+}
+
+/** The file for what the device answered, or a message if the answer lacks something it must have (a cut-off or
+ *  garbled one): a file must never hold less than the device has. */
+export function toFile(c: Stored, limits: Limits, now: Date): SettingsFile | string {
+  const p = c.prefs;
+  const n = (v: unknown) => typeof v == 'number' && Number.isInteger(v);
+  if (
+    typeof c.ssid != 'string' ||
+    typeof c.pass != 'string' ||
+    typeof c.key != 'string' ||
+    !Array.isArray(c.phrases) ||
+    !p ||
+    ![p.bright, p.aon, p.dim, p.beep, p.ble].every(n)
+  )
+    return 'The device’s answer was incomplete. Try again.';
+  // A device that was never set up: a file of it could not be imported (a network is needed).
+  if (!c.ssid) return 'Nothing to export yet: save the settings first.';
+  const rotation = Object.keys(ROTATIONS).find((k) => ROTATIONS[k] == (c.orient || 0)) || 'upright';
+  return {
+    format: FORMAT,
+    version: VERSION,
+    device: c.id || '',
+    firmware: c.fw || '',
+    exported: now.toISOString(),
+    wifi: { network: c.ssid, password: c.pass },
+    transcription: {
+      // Empty is what a device that was never given one stores: it means the default, which the file spells out.
+      endpoint: c.url || limits.url,
+      model: c.model || limits.model,
+      language: c.lang || '',
+      apiKey: c.key,
+      acceptAnyCertificate: !!c.insecure,
+    },
+    keyboard: { layout: c.layout || 'us', sendKey: SEND_KEYS[c.sendkey || 0] || 'enter' },
+    phrases: c.phrases.slice(),
+    display: { rotation, brightness: p.bright, alwaysOn: !!p.aon, dimAfterSeconds: p.dim },
+    sound: { volume: p.beep },
+    bluetooth: { on: !!p.ble },
+    updates: { withoutAsking: !!c.unasked },
+  };
+}
+
+/** The file as it is saved: indented, so that a person can read it. */
+export function fileText(f: SettingsFile): string {
+  return JSON.stringify(f, null, 2) + '\n';
+}
+
+/** Read no further than this: the largest real file is about 45 KB (ten phrases of 4,000 bytes, as \u escapes). */
+export const TEXT_MAX = 256 * 1024;
+
+class Bad extends Error {}
+
+/** The dimming times the device's Display screen offers (DIM_S in main/ui/ui_settings.h, ui_prefs_dim_offered in
+ *  main/config_store.h): the screen can name no other. */
+export const DIM_CHOICES = [0, 15, 30, 60, 300];
+const ASCII = /^[!-~]*$/; // printable ASCII, no space: what the device takes for the key, the model and the language
+const URL_RULE = /^https?:\/\/[!-?A-~]+$/; // the device's own rule: http:// or https://, printable ASCII, no '@'
+
+/** Reads a file and checks it. Either the values for the form, with notes on what was left as it is, or why the
+ *  file cannot be taken. */
+export function readFile(
+  text: string,
+  limits: Limits,
+): { file: Imported; notes: string[] } | { error: string } {
+  if (text.length > TEXT_MAX) return { error: 'This file is too large to be a VocaKey settings file.' };
+  let j: unknown;
+  try {
+    j = JSON.parse(text.replace(/^﻿/, ''));
+  } catch {
+    return { error: 'This is not a VocaKey settings file.' };
+  }
+  if (!isObject(j) || j.format !== FORMAT) return { error: 'This is not a VocaKey settings file.' };
+  if (typeof j.version != 'number' || !Number.isInteger(j.version) || j.version < 1)
+    return { error: 'This settings file has no version this page knows.' };
+  if (j.version > VERSION)
+    return {
+      error: `This settings file is from newer firmware (format version ${j.version}). Update this device, then import it again.`,
+    };
+  const notes: string[] = [];
+  try {
+    const wifi = section(j, 'wifi');
+    const tr = section(j, 'transcription');
+    const kb = section(j, 'keyboard');
+    const di = section(j, 'display');
+    const so = section(j, 'sound');
+    const bt = section(j, 'bluetooth');
+    const up = section(j, 'updates');
+    const m = limits.max;
+
+    const url = str(tr, 'transcription.endpoint', m.url);
+    if (!URL_RULE.test(url)) throw new Bad('transcription.endpoint must be an http:// or https:// address, with no spaces or @');
+    // And one the endpoint field takes (type=url, or Save could not go), with a server in it, for the note to name.
+    let parses = false;
+    try {
+      parses = !!new URL(url).hostname;
+    } catch {}
+    if (!parses || !host(url) || host(url).startsWith(':')) throw new Bad('transcription.endpoint must name a server, as in https://api.openai.com/v1/audio/transcriptions');
+    const model = str(tr, 'transcription.model', m.model);
+    if (!model || !ASCII.test(model)) throw new Bad('transcription.model must be a model name, with no spaces');
+    const lang = str(tr, 'transcription.language', m.lang);
+    if (!ASCII.test(lang)) throw new Bad('transcription.language must be a code such as en, with no spaces');
+    const key = str(tr, 'transcription.apiKey', m.key);
+    if (!ASCII.test(key)) throw new Bad('transcription.apiKey must have no spaces');
+    const ssid = str(wifi, 'wifi.network', m.ssid);
+    if (!ssid) throw new Bad('wifi.network is empty');
+
+    const layout = str(kb, 'keyboard.layout', 16);
+    const sendKey = str(kb, 'keyboard.sendKey', 16);
+    const rotation = str(di, 'display.rotation', 16);
+    const known = (ok: boolean, what: string, v: string) => {
+      if (!ok) notes.push(`This firmware has no ${what} “${v}”: the one set here stays.`);
+      return ok;
+    };
+
+    if (!Array.isArray(j.phrases)) throw new Bad('phrases must be a list');
+    if (j.phrases.length > limits.phrasesMax) throw new Bad(`phrases has more than ${limits.phrasesMax}`);
+    const phrases: string[] = [];
+    j.phrases.forEach((v: unknown, i: number) => {
+      if (typeof v != 'string') throw new Bad(`phrases[${i}] must be text`);
+      if (!sendable(v)) throw new Bad(`phrases[${i}] has a broken character in it`);
+      if (utf8(v) > limits.phrasesBytes) throw new Bad(`phrases[${i}] is too long`);
+      const t = tidy(v); // as the device would keep it: a line break a space, not dropped by the field
+      if (t) phrases.push(t);
+    });
+    if (used(phrases) > limits.phrasesBytes) throw new Bad('the phrases are too long together');
+
+    const dim = int(di, 'display.dimAfterSeconds', 0, 300);
+    if (!DIM_CHOICES.includes(dim))
+      throw new Bad(`display.dimAfterSeconds must be one of ${DIM_CHOICES.join(', ')} (0 is never)`);
+
+    const file: Imported = {
+      device: str(j, 'device', 32),
+      firmware: str(j, 'firmware', 64),
+      exported: str(j, 'exported', 40),
+      ssid,
+      pass: str(wifi, 'wifi.password', m.pass),
+      url,
+      model,
+      lang,
+      key,
+      // Only an https:// endpoint has a certificate to accept.
+      insecure: bool(tr, 'transcription.acceptAnyCertificate') && url.slice(0, 8) == 'https://',
+      unasked: bool(up, 'updates.withoutAsking'),
+      layout: known(limits.layouts.includes(layout), 'keyboard layout', layout) ? layout : null,
+      sendkey: known(SEND_KEYS.includes(sendKey), 'Send key', sendKey) ? String(SEND_KEYS.indexOf(sendKey)) : null,
+      orient: known(Object.prototype.hasOwnProperty.call(ROTATIONS, rotation), 'rotation', rotation) ? String(ROTATIONS[rotation]) : null,
+      phrases,
+      prefs: {
+        bright: int(di, 'display.brightness', 0, 8),
+        aon: bool(di, 'display.alwaysOn') ? 1 : 0,
+        dim,
+        beep: int(so, 'sound.volume', 0, 100),
+        ble: bool(bt, 'bluetooth.on') ? 1 : 0,
+      },
+    };
+    return { file, notes };
+  } catch (e) {
+    if (e instanceof Bad) return { error: `This file cannot be imported: ${e.message}.` };
+    throw e;
+  }
+}
+
+function isObject(v: unknown): v is Record<string, any> {
+  return typeof v == 'object' && v != null && !Array.isArray(v);
+}
+
+function section(j: Record<string, any>, name: string): Record<string, any> {
+  if (!isObject(j[name])) throw new Bad(`${name} is missing`);
+  return j[name];
+}
+
+const last = (path: string) => path.slice(path.lastIndexOf('.') + 1);
+
+/** Text, at most `max` bytes of UTF-8, as the device's buffers count them. */
+function str(o: Record<string, any>, path: string, max: number): string {
+  const v = o[last(path)];
+  if (typeof v != 'string') throw new Bad(`${path} must be text`);
+  // The device keeps every one as a C string: a NUL would cut it short there (an SSID to nothing).
+  if (v.includes('\0')) throw new Bad(`${path} has a NUL character in it`);
+  // A one-line field drops a line break as it takes the text: the network or password would change without a word
+  if (/[\r\n]/.test(v)) throw new Bad(`${path} has a line break in it`);
+  if (!sendable(v)) throw new Bad(`${path} has a broken character in it`);
+  if (utf8(v) > max) throw new Bad(`${path} is too long`);
+  return v;
+}
+
+/** Whether a save can send it: half of a UTF-16 pair on its own (JSON allows one) cannot be encoded, and the save
+ *  would fail at Save. */
+function sendable(v: string): boolean {
+  try {
+    encodeURIComponent(v);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function bool(o: Record<string, any>, path: string): boolean {
+  const v = o[last(path)];
+  if (typeof v != 'boolean') throw new Bad(`${path} must be true or false`);
+  return v;
+}
+
+function int(o: Record<string, any>, path: string, min: number, max: number): number {
+  const v = o[last(path)];
+  if (typeof v != 'number' || !Number.isInteger(v) || v < min || v > max)
+    throw new Bad(`${path} must be a whole number from ${min} to ${max}`);
+  return v;
+}

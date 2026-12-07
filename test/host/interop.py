@@ -70,10 +70,10 @@ def check_multipart(path: Path, content_type: str, content_length: int) -> list:
         check(want in by_name, f"missing form field {want!r}")
 
     if "model" in by_name:
-        check(by_name["model"].get_payload().strip() == "gpt-4o-mini-transcribe",
+        check(by_name["model"].get_payload().strip() == "gpt-transcribe",
               f"model={by_name['model'].get_payload()!r}")
     if "response_format" in by_name:
-        check(by_name["response_format"].get_payload().strip() == "text",
+        check(by_name["response_format"].get_payload().strip() == "json",
               f"response_format={by_name['response_format'].get_payload()!r}")
     if "language" in by_name:
         check(by_name["language"].get_payload().strip() == "en",

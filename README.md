@@ -67,7 +67,8 @@ optional language, and an optional bearer key.
 
 - Use the included OpenAI default with your own key.
 - Point it at a compatible provider.
-- Point it at your own server on your LAN; a local server can omit the key.
+- Point it at your own server on your LAN; a local server can omit the key,
+  and one with a self-signed certificate works with **Accept any certificate**.
 
 The ESP32 records and sends the audio, then behaves as a keyboard. It does not
 run a general-purpose speech-to-text model itself. See
@@ -81,19 +82,22 @@ it raises its own Wi-Fi network and shows a QR code.
 
 1. Scan the QR code, or join `VocaKey-XXXX` with the eight-digit password on
    screen. That password is regenerated from the hardware RNG every boot.
+   `VocaKey-XXXX` is the device's name, four hex digits from its MAC address,
+   the same every boot; the Bluetooth keyboard has the same name.
 2. A setup page opens by itself. Pick your Wi-Fi from the nearby networks (or
    type its name), paste an API key if your service needs one, and choose the
    keyboard layout your computer is set to. The endpoint, model and language
-   are under **Service**, set to OpenAI's by default. If the computer will be
+   are under **Transcription**, set to OpenAI's by default. If the computer will be
    reached over Bluetooth rather than a USB cable, the page's **Bluetooth**
-   section says the device is ready to pair: pair "VocaKey Keyboard" from the
-   computer now, or later.
+   section says the device is ready to pair: pair it from the computer now, or
+   later. It is listed under the hotspot's name, `VocaKey-XXXX`.
 3. The device saves the settings and joins your network. It does not reboot:
    on this board a software reset powers it off.
 
 Once it is on your network, the same settings page is served at the device's
-address. Open **Settings → Wi-Fi** on the device (the gear button under the
-big one, then the first card) to see that address and the six-digit **PIN**.
+address. Open **Settings → Wi-Fi** on the device (the gear button at the left
+under the big one, then the first card) to see that address and the six-digit
+**PIN**.
 The page asks for the PIN before it shows any settings,
 and the device checks it again on every save and erase; five wrong PINs lock
 the page until you open that Wi-Fi screen again. The PIN stays the same across
@@ -107,6 +111,25 @@ The page also has the device's **Bluetooth** screen: the switch, what the link
 is doing, **Pair a computer** and **Forget computer**. Those act at once, as
 they do on the device, rather than on Save.
 
+**Settings file.** Under **Settings file**, near the bottom of the page,
+**Export settings** saves everything the device has stored to a file named for
+it, `vocakey-XXXX-settings.json`: the Wi-Fi network and its password, the
+transcription service with its API key, the keyboard layout, the Send key, the
+phrases, Update firmware without asking, and what is set on the device itself
+(Display, Sound and the Bluetooth switch). It asks first, because the file
+holds the Wi-Fi password and the API key as plain text: keep it as you would
+keep the key. **Import settings** fills the page in from a file; nothing
+changes on the device until you tap **Save**, which applies it as any save
+does (after the dictation under way, if there is one). The file can come from
+another VocaKey, to set a new one up like an old one. The PIN is not in it,
+nor the Bluetooth pairing, nor anything the device finds out for itself (the
+networks nearby, whether a computer is connected). So after an erase, an
+import brings every setting back but not the pairing: remove the device from
+the computer's Bluetooth settings, then pair it again as the first time. A
+phone's sign-in sheet, where the setup page usually opens, may neither save
+nor open files: **No file? Show the text** shows the file's text to copy, and
+**Paste a file's text instead** takes it back.
+
 ## Using it
 
 - **Talk:** hold the big button on the screen (or the words above it, "Ready"
@@ -114,8 +137,8 @@ they do on the device, rather than on Save.
   and speak. Release to transcribe and type. While you hold it, the button becomes
   a red wave that moves with your voice, and the ring around it fills over the
   two minutes a recording may last, turning amber for the last 15 seconds.
-  BOOT works without looking: the tones confirm the press, the release, and
-  any error.
+  On the main screen BOOT works without looking: the tones confirm the press,
+  the release, and any error. (In a menu it does not dictate: see below.)
 - **Send / Undo:** once a dictation has been typed, the Undo and Send buttons
   either side of the big button light up. Send strikes Enter (or the chord
   chosen in settings); Undo backspaces the dictation just typed. On the
@@ -125,6 +148,32 @@ they do on the device, rather than on Save.
   Undo takes the phrases back one at a time, newest first, as far back as the
   last Send. Typing into another computer, or typing or an Undo being cut
   short, starts the count again.
+- **Phrases:** the speech-bubble button beside Settings opens a list of up to
+  ten fixed texts, written on the settings page under **Phrases**. They share
+  one space of 4,000 bytes: about 4,000 characters of English, half that of
+  accented or Cyrillic text, in one phrase or spread over ten. A bar under the
+  title shows how much is used, and a save over it is refused. Tap one and
+  it is typed, then sent with the Send key, as if dictated and sent in one go;
+  the screen goes back to the main one to show it going out. It needs a
+  computer to type into, not Wi-Fi. A dictation still waiting for Send goes
+  with it (the Send key submits both), and neither can be undone after. The
+  cards are numbered as the page numbers them. A phrase with a character the
+  computer's layout cannot type (an emoji, Cyrillic on a Latin layout) is not
+  typed at all, since it would be sent incomplete; an accent the layout lacks
+  is typed as its bare letter, as in a dictation.
+- **Buttons in the menus:** while Settings, a screen it opens, Phrases, the
+  setup screen or the firmware-update question is open, the two hardware
+  buttons are the menu's: neither dictates, sends nor undoes there, and they
+  play no tone. The **bottom** one goes back one screen (from the first, to
+  the main screen), answers the update question with Not now, and is the
+  setup screen's Back when it has one. The **top** one does nothing in a
+  menu; once you go back to the main screen it does its main-screen job at
+  once, even before the animation has finished (upright, BOOT dictates).
+  Upright, BOOT is on top and PWR under it; with the screen turned upside
+  down (by Rotation, or Automatic) PWR is on top. A press on a screen that is
+  dimming, dimmed or dark only lights it. Restart on the update
+  question and the "Without asking" switch take a tap: a button pressed
+  without looking must never let a computer flash the device.
 - **Power off:** hold **PWR** for four seconds. After the first second the
   screen shows a ring closing as the time runs out; let go before it closes and
   the board stays on. A short press of PWR switches it back on.
@@ -132,11 +181,16 @@ they do on the device, rather than on Save.
   on, with a computer paired, it types over Bluetooth and nowhere else, whether
   or not a USB cable is in (so it works the same on a computer's port, a
   charger, a power bank or its battery). Switched off, or on with nothing
-  paired yet, it types over USB. Pair
-  "VocaKey Keyboard" from the computer's Bluetooth settings. A new computer can
-  pair only while nothing is paired yet, in the first three minutes after
-  power-on, or for three minutes after **Pair a computer** on the device or on
-  its settings page.
+  paired yet, it types over USB. Pair it from the computer's Bluetooth
+  settings, where it is listed as `VocaKey-XXXX`: the name the Bluetooth
+  screen shows under its title ("Shown as"), the same as the setup hotspot's.
+  A new computer can pair only while nothing is paired yet, in the first three
+  minutes after power-on, or for three minutes after **Pair a computer** on the
+  device or on its settings page.
+  Earlier firmware called the keyboard "VocaKey Keyboard". A computer that
+  paired with it under that name may go on showing the old name until you
+  remove the device there and pair it again; it still connects and types
+  meanwhile, since the pairing itself is kept.
   There is one connection at a time, so a second computer can pair only while
   the first is not connected (that button is unavailable while it is). The
   Bluetooth icon next to USB is blue while pairing is open and green while a
@@ -149,7 +203,7 @@ they do on the device, rather than on Save.
   the device opens its Bluetooth screen instead of recording, with the error
   tone: that is where a computer is paired. With a computer paired but out of
   range it only says "No computer connected".
-- **Settings on the device:** the gear button under the big one opens Settings — Wi-Fi,
+- **Settings on the device:** the gear button at the left under the big one opens Settings — Wi-Fi,
   Bluetooth, the keyboard layout, the Send key, Display (brightness, Always On,
   how soon the screen dims, rotation), Sound (the tones' volume, or silent) and
   About (firmware, battery, network). A swipe from the left edge goes back.
@@ -159,9 +213,13 @@ they do on the device, rather than on Save.
   seconds to 5 minutes, or never), the screen fades to near-dark and stays
   there, the same screen at a very low brightness, nudged a few pixels once a
   minute so nothing burns in. A touch or either hardware button brings it back
-  to full brightness; the touch that wakes it presses nothing. Only the screen
-  rests: Wi-Fi, Bluetooth and USB stay up. With Always On switched off, the
-  screen goes black instead.
+  to full brightness, and the touch presses what it lands on, as on a lit
+  screen: hold the big button to dictate, or tap Settings, straight from the
+  dimmed screen. The screen rests, and the processor slows to a third of its
+  speed until it lights again; Wi-Fi, Bluetooth and USB stay up. With Always
+  On switched off, the screen goes black instead, and the touch that lights it
+  presses nothing. The panel then sleeps rather than go on scanning a black
+  picture; it lights about a tenth of a second later than a dimmed one does.
 - **Orientation:** upright by default, with both buttons under your right
   thumb. Display → Rotation also offers upside down, and Automatic, which uses
   the board's accelerometer to pick between the two.
@@ -184,7 +242,7 @@ typed into the host.**
 | Display, touch and UI (Halo) | ✅ on hardware |
 | Settings on the device | ✅ on hardware |
 | Dimming and Always On | ✅ implemented; hardware validation pending |
-| PMIC, Wi-Fi, SNTP, microphone capture | ✅ on hardware |
+| PMIC, Wi-Fi, microphone capture | ✅ on hardware |
 | Setup portal (SoftAP + captive portal) | ✅ on hardware |
 | Transcription over HTTPS (multipart, OpenAI) | ✅ on hardware |
 | Configurable OpenAI-compatible endpoint | ✅ implemented; hardware validation pending |
@@ -195,9 +253,12 @@ typed into the host.**
 | Bluetooth LE keyboard (NimBLE) | ✅ on hardware |
 | BOOT hold-to-talk | ✅ on hardware |
 | BOOT tap Send, PWR tap Undo | ✅ implemented; hardware validation pending |
+| BOOT and PWR in the menus: the bottom one goes back (Not now, setup Back) | ✅ implemented; hardware validation pending |
+| Phrases: up to ten, typed and sent with one tap | ✅ implemented; hardware validation pending |
 | PWR hold to power off after 4 s, with a countdown on screen | ✅ the PMIC's setting and the countdown on hardware; the hold itself, with a finger on the button: hardware validation pending |
 | Settings page on the LAN, PIN first | ✅ on hardware, from Chromium and WebKit; on a phone: validation pending |
-| Bluetooth on the settings page | ✅ on hardware: the state and the switch, from Chromium and WebKit; Pair and Forget against a mock device only |
+| Bluetooth on the settings page | ✅ on hardware: the state and the switch, from Chromium and WebKit; Forget from Chromium; Pair against a mock device only |
+| Settings file: export and import on the settings page | ✅ on hardware, on the home network, from Chromium: export, an import that changed the device's own preferences, and an import back that left every setting as it was; the hotspot and a phone's sign-in sheet: validation pending |
 | The Bluetooth screen opening when there is no computer to type into | ✅ the screen opening, on hardware; a real press with no computer: validation pending |
 | Upright, upside down, and auto-flip (QMI8658) | ✅ implemented; hardware validation pending |
 | Selectable keyboard layouts — 14, see below | ✅ implemented; macOS tables checked against macOS's own layout data, hardware validation pending |
@@ -254,11 +315,19 @@ the build stops and names the patch. The patches:
 | `0003-safe-mode-one-start` | Halo's no-display safe mode after two crash resets lasts one start, not until power is cut |
 | `0004-dma-prefill-and-priority` | Starts each band's SPI clock only once the DMA has data ready, and gives the display's DMA channel priority |
 | `0005-pwr-button-edges` | Reports that the PWR button went down or came up, which is how a hold that was let go is told from one that powers the board off |
+| `0006-esp-idf-6` | Builds against ESP-IDF 6: a GDMA header that moved, a renamed constant, the light-sleep wake cause read the new way |
+| `0007-cold-draw-in-flash` | Keeps the drawing primitives the screens never or seldom draw in flash, not IRAM |
+| `0008-task-stacks-in-psram` | Puts the frame and touch tasks' stacks in PSRAM |
+| `0009-no-serial-wait` | Starts without waiting 300 ms for a USB serial terminal, and makes the second drawing core's semaphores only when it draws |
+| `0010-idle-frame-rate` | Lets a still screen be updated on only every n-th refresh (`halo_frame_every`), woken for the next refresh by anything that changes (`halo_frame_wake`, touch reports, the battery); the TE interrupt wakes the frame task only at the refresh it waits for |
+| `0011-panel-sleep-wake` | With the panel asleep (`halo_display_on(false)`), runs the frames by the clock instead of waiting for a TE that never comes, so a wake goes straight to Sleep Out; keeps Display Off until the whole new picture is in the panel's memory, so the stale one from before the sleep is never shown |
+| `0013-nav-closing` | Says when the one screen over the main one is closing for good (`halo_nav_closing`): a back let go, or the back command. A top-button press is then the main screen's at once (upright, BOOT dictates) instead of waiting out the animation |
 
 ### Build
 
-Needs Docker. There is no ESP-IDF on the host, and no credentials are compiled
-in.
+Needs Docker, and [Bun](https://bun.sh) for the settings page, which
+`tools/idf.sh` builds on the host first. There is no ESP-IDF on the host, and no
+credentials are compiled in.
 
 ```sh
 tools/idf.sh build
@@ -291,10 +360,17 @@ tools/flash.sh
 
 > [!NOTE]
 > **This board has no RESET button** — `CHIP_PU` is driven by the AXP2101. And
-> once the firmware runs, it owns the USB port as a keyboard, so nothing can
-> reset it into the bootloader on its own: while it runs, BOOT and PWR are its
-> Talk, Send and Undo buttons. To flash: switch it off (hold PWR until the
-> screen goes dark), then **hold BOOT, tap PWR, release BOOT.**
+> once the firmware runs, it owns the USB port as a keyboard. So
+> `tools/flash.sh` *asks* it to restart into the bootloader: the device shows
+> the question, and **you tap Restart on its screen**. Once it is up, nothing
+> else on the computer can make it restart, unless you switch on **Update
+> firmware without asking** (Settings → Updates, or the settings page). In the
+> second or two after it is switched on, the chip's own USB port can: see
+> [docs/security.md](docs/security.md). Firmware too old to ask, or a board
+> that does not start: switch it off (hold PWR until the screen goes dark; while
+> it runs, a tap of PWR is Undo), then **hold BOOT, tap PWR, release BOOT**, and
+> flash. Tapped Restart and nothing flashed it? It waits in its bootloader: hold
+> PWR until it switches off, then switch it on.
 
 ### Bring-up build
 
@@ -317,26 +393,37 @@ without a finger, and screenshots of what the panel shows. The firmware adds a
 ```sh
 python3 -m pip install --user pyserial pillow    # once
 tools/halo.py shot main.png
-tools/halo.py do "tap 184 362" "shot settings.png" "back"
+tools/halo.py do "tap 104 362" "shot settings.png" "back"
 tools/halo.py do "ui pending 1" "shot pending.png" "ui off"
 ```
 
-The shipping build accepts no console input. Its console is a CDC interface of
-the keyboard itself, so any computer it is plugged into could otherwise drive
-the screen and read it, PIN included.
+The shipping build takes one line from its console and nothing else: the
+request to restart into the bootloader, which `tools/flash.sh` sends and the
+device then puts to you on its screen. Its console is a CDC interface of the
+keyboard itself, so any computer it is plugged into could otherwise drive the
+screen and read it, PIN included, or flash it with firmware of its own.
 
 ### The settings page
 
-The page the device serves is `tools/portal/form.html`. The firmware carries
-it as a C string literal in `main/provisioning.c`, which `tools/portal_page.py`
-writes from the HTML; CI fails if the two disagree. `tools/preview_portal.py`
-serves the result on the computer from a mock device, in both of the ways the
-device serves it, with no board and no build:
+The page the device serves is a Svelte 5 app in `frontend/`, bundled by
+[Bun](https://bun.sh) into one file, `main/settings_page.html`, with its
+script and stylesheet inline. The firmware embeds that file as it is. It is not
+in git: `tools/idf.sh build` builds it before the firmware, and CI in a job whose
+page both firmware builds take. `tools/preview_portal.py` serves it on the
+computer from a mock device, in both of the ways the device serves it, with no
+board:
 
 ```sh
-python3 tools/portal_page.py      # after editing form.html: rewrite the literal (--check: only compare)
+cd frontend && bun install        # once
+bun run build                     # main/settings_page.html (tools/idf.sh build runs this first)
+bun run dev                       # rebuilt and reloaded on save: :5174 hotspot, :5175 PIN step (starts the mock)
+bun run test && bun run e2e       # unit tests; the page in headless Chrome against the mock
 python3 tools/preview_portal.py   # setup hotspot on :4174, home network on :4175 (prints the PIN)
 ```
+
+`frontend/README.md` has the rest, including `tools/cdp.ts`, which drives the
+page in Chrome one command at a time (on the mock or a real device) with the
+device's secrets masked.
 
 ### Fonts and icons
 
@@ -383,8 +470,12 @@ components/core/   pure C, no esp_* headers, host-testable
                    most are generated by tools/gen_keymap.py (Windows/Linux)
                    or tools/gen_keymap_mac.py (macOS)
   typeplan.c       press/release framing; "aa" is not one keypress
+  pace.c           the least time between two USB reports, from the one before
   textnorm.c       UTF-8, de-accenting, whitespace (a stray '\n' would press Enter)
   formdec.c        setup-portal form parsing; untrusted input
+  phrases.c        the settings page's phrase fields: tidied, gaps closed
+  menukey.c        BOOT and PWR in a menu: which is on top, whose press it is, what it does
+  devname.c        the device's name, VocaKey-A1B2: the hotspot's and the Bluetooth keyboard's
   dnsreply.c       captive-portal DNS; untrusted input, fuzzed
   wav.c  multipart.c  jsonesc.c
 
@@ -395,32 +486,43 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   ui.h             the screen's C interface: setters any task may call
   ui/              the screens, C++ on Halo: ui.cpp (the model, the frame, the
                    worker), ui_record.h (main screen), ui_settings.h,
+                   ui_phrases.h (the Phrases list),
                    ui_setup.h (setup hotspot), ui_power.h (dimming, Always On),
                    ui_shape.h (the big button's wave, from HaloWatch),
                    ui_widgets.h, ui_debug.h (bring-up builds only)
   ui/assets/       halo.conf: the fonts and icons; ui/src/halo_assets.* is
                    generated from it by tools/ui_assets.sh
-  linker.lf        puts the screens' statics in PSRAM
-  hw_button.c      BOOT: hold to talk, tap to Send; PWR (read by Halo): tap to Undo
+  linker.lf        puts the statics of the screens and four other files in PSRAM
+  hw_button.c      BOOT: hold to talk, tap to Send; PWR (read by Halo): tap to Undo;
+                   in a menu, the menu's (core/menukey.c)
   orient.c         upright, upside down, or picked by the QMI8658 accelerometer
-  config_store.c   settings in NVS, plaintext (see docs/security.md)
+  config_store.c   settings and phrases in NVS, plaintext (see docs/security.md)
   provisioning.c   the settings page: SoftAP + captive portal, and on the LAN
-  audio_capture.c  16 kHz mono into one static PSRAM clip
-  stt_client.c     streams multipart straight out of PSRAM; never copies the WAV
+  audio_capture.c  16 kHz mono into one static PSRAM clip, high-passed as it is
+                   recorded; levelled at the release (core/cleanup.c)
+  stt_client.c     streams multipart straight out of PSRAM; never copies the WAV;
+                   resumes the last upload's TLS session
   hid_kbd.c        composite CDC + HID, so installing HID does not blind the console
-  ble_kbd.c        Bluetooth LE keyboard (NimBLE), with a gated pairing window
+  ble_kbd.c        Bluetooth LE keyboard (NimBLE), with a gated pairing window;
+                   named after the device (net_wifi.c's net_device_name())
   beeper.c         press/release tones; the board has no haptics
   diagnostics.c    heartbeat: names whichever task has wedged
+  psram_task.h     a task with its stack in PSRAM, for tasks that never touch flash
+  perf_bench.c     `stt bench` and `kbd type`, the measurement harness's
+                   console commands (bring-up builds only)
 
 test/host/         Makefile + a C compiler; no cmake needed
+test/device/       the measurement harness: perf_run.py (boot, heap, uploads,
+                   frame rate, screenshots; compare), the canned dictation
 tools/             idf.sh (docker build), flash.sh (native esptool; BUILD_DIR
                    picks the build), release.sh, halo.py (taps and screenshots,
                    bring-up builds), ui_assets.sh, gen_keymap.py (Windows .klc ->
-                   keymap table), gen_keymap_mac.py, portal/form.html and
-                   portal_page.py (the settings page, and what turns it into the
-                   literal in provisioning.c), preview_portal.py (that page from
-                   a mock device), video/ (records the screens as video),
-                   site_screens.py (the website's screen frames)
+                   keymap table), gen_keymap_mac.py, preview_portal.py (the
+                   settings page from a mock device), video/ (records the
+                   screens as video), site_screens.py (the website's screen
+                   frames)
+frontend/          the settings page: Svelte 5, bundled by Bun; built into
+                   main/settings_page.html, which the firmware embeds
 sdkconfig.bringup  the bring-up build's overrides
 web/               the website and browser installer (SvelteKit), published to
                    GitHub Pages
@@ -439,7 +541,7 @@ web/               the website and browser installer (SvelteKit), published to
 
 ## License
 
-Original source is [CC0](LICENSE) — public domain. Binaries built from this repo
+Original source is under the [MIT License](LICENSE). Binaries built from this repo
 statically link Apache-2.0 and MIT components, and carry glyphs from fonts under
 the SIL Open Font License and icons under CC BY 4.0. The website bundles Svelte,
 SvelteKit and three.js (MIT), ESP Web Tools (Apache-2.0) and fonts under the SIL

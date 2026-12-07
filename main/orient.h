@@ -12,9 +12,11 @@
 extern "C" {
 #endif
 
-/* Applies `mode` and, if the accelerometer answers on the shared I2C bus,
- * starts the task that follows it in ORIENT_AUTO. Call once, after ui_init()
- * and config_load(). Without an accelerometer, ORIENT_AUTO shows upright. */
+/* Applies `mode` and starts the task that applies later settings and, in
+ * ORIENT_AUTO, follows the accelerometer. The task looks for the sensor on the
+ * shared I2C bus as it starts, and keeps it switched off in the other modes.
+ * Call once, after ui_init() (the bus), pmic_init() and config_load().
+ * Without an accelerometer, ORIENT_AUTO shows upright. */
 esp_err_t orient_start(orient_t mode);
 
 /* A new setting, from the settings page or the device. Safe from any task.

@@ -1,5 +1,22 @@
+# Bring-up builds only: the measurement harness's console commands, and the canned dictation `stt bench` uploads
+# (perf_bench.h, test/device/README.md). The shipping build has neither.
+set(harness_srcs)
+set(harness_files)
+if(NOT CONFIG_VOCAKEY_ENABLE_HID)
+    set(harness_srcs "perf_bench.c")
+    set(harness_files "../test/device/bench_speech.wav")
+endif()
+
+# The settings page (provisioning.c) is built from frontend/ by Bun (`bun run build` there), outside this build:
+# tools/idf.sh does it on the host first, and CI in a job of its own. It is not in git.
+if(NOT EXISTS "${COMPONENT_DIR}/settings_page.html")
+    message(FATAL_ERROR "main/settings_page.html is missing: build it with `bun run build` in frontend/ "
+                        "(tools/idf.sh build does that before it builds the firmware)")
+endif()
+
 idf_component_register(
     SRCS
+        ${harness_srcs}
         "app_main.c"
         "app_sm.c"
         "board.c"
@@ -18,6 +35,7 @@ idf_component_register(
         "ble_kbd.c"
         "orient.c"
     INCLUDE_DIRS "."
+    EMBED_FILES "settings_page.html" ${harness_files}
     LDFRAGMENTS "linker.lf"
     REQUIRES
         core
@@ -29,6 +47,7 @@ idf_component_register(
         esp_app_format
         nvs_flash
         esp-tls
+        tcp_transport
         esp_timer
         lwip
         esp_driver_i2c
@@ -40,7 +59,9 @@ idf_component_register(
         esp_hid
 )
 
-# The screens draw every frame, and the big button's wave is rasterised per pixel by code in this file: built at the
-# project's debug level (-Og) one frame of it took the whole 16 ms. -O2 for this one file, as the display engine
-# (components/halo) is built optimised whatever the project's level.
+# The screens draw every frame, and the big button's wave is rasterised per pixel by code in this file: built at
+# ESP-IDF's debug level (-Og, once the project's) one frame of it took the whole 16 ms. -O2 for this one file whatever
+# the project's level (-Os, sdkconfig.defaults), as the display engine (components/halo) sets its own. Unlike
+# core/cleanup.c it keeps the two flags ESP-IDF adds with -Os (-freorder-blocks, -mno-target-align): the screens' frame
+# times and Halo's `bench` measured no slower with them.
 set_source_files_properties("ui/ui.cpp" PROPERTIES COMPILE_OPTIONS "-O2")
