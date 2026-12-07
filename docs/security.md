@@ -188,10 +188,9 @@ had the device in hand, and the device is itself a keyboard paired with that
 computer. What the file adds is doing it later, and without the device.
 
 **Importing restores a pairing without the pairing window.** The window
-(above) is the gate for a new computer; a restored pairing is not a new
-computer, so it does not pass through it, and once restored the computer
-reconnects and is typed into as if it had never been forgotten. The device
-restores pairings only:
+(above) is the gate for a new computer; a pairing written from a file does not
+pass through it, and once written the computer reconnects and is typed into as
+if it had never been forgotten. The device writes pairings only:
 
 - onto the device they were made with: the file records the device's
   Bluetooth address, and the device compares it with its own before it writes
@@ -202,13 +201,19 @@ restores pairings only:
   pairing it has, which is newer than the file's;
 - where there is room: none is ever removed to make some.
 
-So an import can give a computer back the pairing it had with this device,
-and nothing else. It cannot pair a computer that was never paired with it.
-Someone with the PIN, or on the hotspot, could open the pairing window and
-pair a computer of their own anyway (and point your dictations at a server of
-their choosing): the trust needed to import does not move. But the restore is
-a second way in besides the window, and it is written down here for that
-reason.
+**A pairing line is not signed.** Nothing ties it to a pairing this device
+really made: the address it is checked against is the one the device
+advertises, and `/config` and `/unlock` send it. So whoever can save settings
+(with the PIN on your network, or on the hotspot) can write a line for a
+computer of their own, with keys they chose, and that computer can then
+connect and receive dictations, without the pairing window and without being
+in radio range when they save. Their computer must still be in range later to
+connect, and it takes the one connection slot, so your own computer cannot
+connect meanwhile. That is no more than the same person can do already: open
+the pairing window from the page and pair (in range), or point your
+dictations at a server of their choosing. The trust needed to import does not
+move, but the import is a second way in besides the window, and it is written
+down here for that reason.
 
 The pairings travel in a save as `btid` (the address) and `bond0`, `bond1`,
 ... (one line each, `core/bonds.h`), and the device reads them as strictly as
@@ -230,8 +235,8 @@ not discoverable, and a computer that tries anyway is dropped. **Forget
 computer** on the same screen (tap it twice) deletes every pairing; so does
 erasing the device. The switch on that screen turns Bluetooth off altogether:
 the board stops advertising, drops the connection and types over USB. The one
-way past the window is a pairing restored from a settings file, which only
-gives back a pairing this device already had (see
+way past the window is a pairing written from a settings file, which takes the
+same trust as a save: the PIN on your network, or the hotspot (see
 [Bluetooth pairings in the file](#bluetooth-pairings-in-the-file)).
 
 **Bluetooth is on by default, and a device with nothing paired can be paired
@@ -327,7 +332,7 @@ both the Wi-Fi password and the key in plaintext.
 
 | Attacker | Outcome |
 |---|---|
-| On your Wi-Fi network | Sees a page asking for the PIN, and nothing else. Without the PIN from the device's screen, cannot read the settings (network name, endpoint, model, layout), change anything, or touch Bluetooth, and gets five guesses per visit to the device. With the PIN, can read the API key (as they could capture it anyway, by pointing the endpoint at their own server) and the Wi-Fi password. Can see what a save sends, PIN included, since the page is plain HTTP. |
+| On your Wi-Fi network | Sees a page asking for the PIN, and nothing else. Without the PIN from the device's screen, cannot read the settings (network name, endpoint, model, layout), change anything, or touch Bluetooth, and gets five guesses per visit to the device. With the PIN, can read the API key (as they could capture it anyway, by pointing the endpoint at their own server) and the Wi-Fi password, and can write a Bluetooth pairing for a computer of their own with a settings file (see Bluetooth pairings in the file). Can see what a save sends, PIN included, since the page is plain HTTP. |
 | Near the device during setup | Must break WPA2 with a random per-boot passphrase they cannot see. |
 | In Bluetooth range of a device with nothing paired (new, or just erased) and Bluetooth on | **Can pair, and then receives every dictation** instead of your computer, until you forget the pairing. Cannot once a computer is paired, except in the three minutes after power-on or after **Pair a computer**. See Bluetooth above. |
 | The computer the device is plugged into (or software on it) | Can read the log. Can ask the device to restart into its bootloader, to be flashed: once the device is up, it restarts only if someone at the device taps **Restart**. **In the second or two after the device is switched on, can reset it into its bootloader without asking** (the chip's own USB port, above). **With "Update firmware without asking" on, can flash it at any time.** Flashed, it can make it type anything into the next computer, or read the stored key and Wi-Fi password. Cannot drive the screen or read it. |

@@ -43,6 +43,10 @@ static struct ble_npl_event s_event; /* NimBLE's own memory for it is taken once
 static SemaphoreHandle_t s_lock;     /* one job at a time */
 static SemaphoreHandle_t s_done;     /* given by the host task when the job is done */
 static bool s_stuck;                 /* a job did not come back: no more (under s_lock) */
+/* How many times the store has been cleared since power-on (ble_bonds_clear_end):
+ * written under s_lock when there is one, so that a restore checks it and
+ * writes in one hold of the lock. */
+static volatile uint32_t s_cleared;
 static portMUX_TYPE s_init = portMUX_INITIALIZER_UNLOCKED;
 
 static bool make_locks(void)
@@ -311,6 +315,10 @@ int ble_bonds_export(bond_t *out, int max)
         return -1;
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_stuck) { /* a job the host task may still run reads s_job: leave it be */
+        xSemaphoreGive(s_lock);
+        return -1;
+    }
     memset(&s_job, 0, sizeof(s_job));
     s_job.n = max < BONDS_MAX ? max : BONDS_MAX;
     int got = -1;
@@ -325,7 +333,8 @@ int ble_bonds_export(bond_t *out, int max)
     return got;
 }
 
-esp_err_t ble_bonds_restore(const bond_addr_t *id, const bond_t *bonds, int n, ble_bonds_result_t *res)
+esp_err_t ble_bonds_restore(const bond_addr_t *id, const bond_t *bonds, int n, uint32_t cleared,
+                            ble_bonds_result_t *res)
 {
     memset(res, 0, sizeof(*res));
     bond_addr_t mine;
@@ -336,6 +345,15 @@ esp_err_t ble_bonds_restore(const bond_addr_t *id, const bond_t *bonds, int n, b
         return ESP_ERR_INVALID_ARG;
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_stuck) { /* as in ble_bonds_export */
+        xSemaphoreGive(s_lock);
+        return ESP_ERR_TIMEOUT;
+    }
+    if (s_cleared != cleared) { /* forgotten since the save: the later wins */
+        xSemaphoreGive(s_lock);
+        ESP_LOGW(TAG, "the pairings were forgotten after the save that brought them: not restored");
+        return ESP_ERR_INVALID_STATE;
+    }
     memset(&s_job, 0, sizeof(s_job));
     s_job.restore = true;
     s_job.n = 0;
@@ -344,13 +362,18 @@ esp_err_t ble_bonds_restore(const bond_addr_t *id, const bond_t *bonds, int n, b
             s_job.pairings[s_job.n++] = bonds[i];
         }
     }
+    const int tried = s_job.n;
     const esp_err_t err = on_host();
     *res = s_job.res;
     if (!s_stuck) {
         memset(&s_job, 0, sizeof(s_job));
     }
     xSemaphoreGive(s_lock);
-    if (err == ESP_OK && res->restored > 0) {
+    /* Any write or delete of a computer's keys touches the resolving list,
+     * which stops advertising: a restore that came to nothing in the end (a
+     * pairing refused halfway and taken out again, the pieces of an old one
+     * cleared away) may have stopped it as surely as one that restored. */
+    if (err == ESP_OK && tried > 0) {
         ble_kbd_bonds_changed();
     }
     ESP_LOGI(TAG, "pairings from a settings file: %d restored, %d kept, %d without room, %d refused",
@@ -358,9 +381,46 @@ esp_err_t ble_bonds_restore(const bond_addr_t *id, const bond_t *bonds, int n, b
     return err;
 }
 
+uint32_t ble_bonds_cleared(void)
+{
+    return s_cleared;
+}
+
+bool ble_bonds_clear_begin(void)
+{
+    if (!make_locks()) {
+        return false; /* then no export or restore can run either */
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    return true;
+}
+
+void ble_bonds_clear_end(bool held)
+{
+    s_cleared = s_cleared + 1;
+    if (held) {
+        xSemaphoreGive(s_lock);
+    }
+}
+
 #else /* !CONFIG_VOCAKEY_ENABLE_BLE */
 
 #include <string.h>
+
+uint32_t ble_bonds_cleared(void)
+{
+    return 0;
+}
+
+bool ble_bonds_clear_begin(void)
+{
+    return false;
+}
+
+void ble_bonds_clear_end(bool held)
+{
+    (void)held;
+}
 
 bool ble_bonds_identity(bond_addr_t *out)
 {
@@ -375,9 +435,11 @@ int ble_bonds_export(bond_t *out, int max)
     return -1;
 }
 
-esp_err_t ble_bonds_restore(const bond_addr_t *id, const bond_t *bonds, int n, ble_bonds_result_t *res)
+esp_err_t ble_bonds_restore(const bond_addr_t *id, const bond_t *bonds, int n, uint32_t cleared,
+                            ble_bonds_result_t *res)
 {
     (void)id;
+    (void)cleared;
     (void)bonds;
     (void)n;
     memset(res, 0, sizeof(*res));

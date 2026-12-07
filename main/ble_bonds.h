@@ -41,11 +41,29 @@ typedef struct {
 
 /* Writes n pairings into the store, if `id` (the identity address the file
  * says they belong to) is this device's: ESP_ERR_INVALID_ARG if it is not,
- * and nothing is written. A computer already paired keeps the pairing it
+ * and nothing is written. Nor if the store has been cleared since `cleared`
+ * (ble_bonds_cleared() when the save that brought them was taken): an erase or
+ * Forget after that save wins, ESP_ERR_INVALID_STATE. A computer already paired keeps the pairing it
  * has, which is the newer one. Nothing is evicted to make room. Then
  * advertising follows the new count (ble_kbd_bonds_changed). ESP_ERR_INVALID_STATE:
  * the stack is not running; ESP_ERR_TIMEOUT: the host task did not answer. */
-esp_err_t ble_bonds_restore(const bond_addr_t *id, const bond_t *bonds, int n, ble_bonds_result_t *res);
+esp_err_t ble_bonds_restore(const bond_addr_t *id, const bond_t *bonds, int n, uint32_t cleared,
+                            ble_bonds_result_t *res);
+
+/* Around ble_kbd_forget_all()'s clearing of the store, which it does with
+ * NimBLE's own calls from whichever task asked, each taking the host's lock
+ * only for itself: a restore interleaved with that could leave a pairing
+ * behind an erase. begin waits for an export or restore under way to finish
+ * and holds off any other (take it before anything the host task may need
+ * meanwhile, such as ble_kbd.c's advertising lock: a job runs on the host
+ * task); end counts the clear and lets them go on. begin's answer goes to
+ * end. */
+bool ble_bonds_clear_begin(void);
+void ble_bonds_clear_end(bool held);
+
+/* How many times the store has been cleared since power-on: what a save that
+ * brings pairings notes, for ble_bonds_restore(). */
+uint32_t ble_bonds_cleared(void);
 
 #ifdef __cplusplus
 }

@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "core/hid_codes.h"
+#include "ble_bonds.h"
 #include "esp_check.h"
 #include "esp_hidd.h"
 #include "esp_log.h"
@@ -743,6 +744,10 @@ void ble_kbd_forget_all(void)
         }
         return;
     }
+    /* No export or restore of the pairings (ble_bonds.c) between the store's
+     * deletes. Taken before the advertising lock: such a job runs on the host
+     * task, which may need that lock before the job can finish. */
+    const bool held = ble_bonds_clear_begin();
     adv_lock();
     const uint16_t conn = s_conn;
     if (conn != BLE_HS_CONN_HANDLE_NONE) {
@@ -760,6 +765,7 @@ void ble_kbd_forget_all(void)
     s_fast_until_us = esp_timer_get_time() + ADV_FAST_US;
     advertise_locked();
     adv_unlock();
+    ble_bonds_clear_end(held);
 }
 
 #else /* !CONFIG_VOCAKEY_ENABLE_BLE */

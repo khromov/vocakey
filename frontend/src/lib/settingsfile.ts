@@ -226,7 +226,8 @@ export function readFile(
     j.phrases.forEach((v: unknown, i: number) => {
       if (typeof v != 'string') throw new Bad(`phrases[${i}] must be text`);
       if (utf8(v) > limits.phrasesBytes) throw new Bad(`phrases[${i}] is too long`);
-      if (tidy(v)) phrases.push(v);
+      const t = tidy(v); // as the device would keep it: a line break a space, not dropped by the field
+      if (t) phrases.push(t);
     });
     if (used(phrases) > limits.phrasesBytes) throw new Bad('the phrases are too long together');
 
@@ -262,7 +263,7 @@ export function readFile(
       unasked: bool(up, 'updates.withoutAsking'),
       layout: known(limits.layouts.includes(layout), 'keyboard layout', layout) ? layout : null,
       sendkey: known(SEND_KEYS.includes(sendKey), 'Send key', sendKey) ? String(SEND_KEYS.indexOf(sendKey)) : null,
-      orient: known(rotation in ROTATIONS, 'rotation', rotation) ? String(ROTATIONS[rotation]) : null,
+      orient: known(Object.prototype.hasOwnProperty.call(ROTATIONS, rotation), 'rotation', rotation) ? String(ROTATIONS[rotation]) : null,
       phrases,
       prefs: {
         bright: int(di, 'display.brightness', 0, 8),
@@ -295,6 +296,8 @@ const last = (path: string) => path.slice(path.lastIndexOf('.') + 1);
 function str(o: Record<string, any>, path: string, max: number): string {
   const v = o[last(path)];
   if (typeof v != 'string') throw new Bad(`${path} must be text`);
+  // The device keeps every one as a C string: a NUL would cut it short there (an SSID to nothing).
+  if (v.includes('\0')) throw new Bad(`${path} has a NUL character in it`);
   if (utf8(v) > max) throw new Bad(`${path} is too long`);
   return v;
 }

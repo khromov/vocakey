@@ -139,7 +139,14 @@ static void apply_config(void)
      * the rest of the save, never halfway through a dictation. Its Bluetooth
      * pairings first, while the switch is as it was when the page checked
      * that Bluetooth is on. */
-    provisioning_restore_bonds();
+    bool failed = false;
+    const char *said = provisioning_restore_bonds(&failed);
+    if (said != NULL && failed) {
+        show_error(said);
+    } else if (said != NULL) {
+        clear_msg(); /* or an earlier error line would hide it */
+        ui_set_status(said);
+    }
     ui_prefs_t prefs;
     if (provisioning_take_prefs(&prefs)) {
         ui_set_prefs(&prefs);

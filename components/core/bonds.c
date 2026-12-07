@@ -39,11 +39,14 @@ static bool addr_valid(const bond_addr_t *a)
 
 /* As the security manager stores a key set (ble_sm_fill_store_value): the
  * LTK's size, EDIV, Rand and the authenticated and Secure Connections flags
- * only with an LTK, the signing counter only with a CSRK, a missing key all
- * zeros, and at least one key. */
+ * only with an LTK, the signing counter only with a CSRK, and a missing key
+ * all zeros. */
 static bool keys_valid(const bond_keys_t *k, bool need_ltk)
 {
-    if ((k->flags & ~BOND_F_ALL) != 0 || (k->flags & (BOND_F_LTK | BOND_F_IRK | BOND_F_CSRK)) == 0) {
+    /* Ours always hold the LTK (need_ltk, below). The computer's may hold no
+     * key at all: one that paired the legacy way may hand over none, and
+     * NimBLE stores its (empty) record all the same. */
+    if ((k->flags & ~BOND_F_ALL) != 0) {
         return false;
     }
     if (k->flags & BOND_F_LTK) {

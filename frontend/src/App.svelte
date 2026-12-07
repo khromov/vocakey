@@ -206,10 +206,17 @@
   }
 
   // A file with pairings is checked against the device as it is now: whether its Bluetooth is running, and its
-  // address, which may have come up since the page loaded.
+  // address, which may have come up since the page loaded. Not if the PIN is refused meanwhile: the page is back at
+  // the PIN step then, and the form stays as it was (the file can be imported again after). And only the last file
+  // chosen fills the form: one whose answer comes after a later choice's is dropped.
+  let importing = 0;
   function importFile(f: Imported, done: (notes: string[]) => void) {
+    const mine = ++importing;
     if (!f.bonds?.pairings.length) return done(fillFromFile(f, stored));
-    load((c) => done(fillFromFile(f, c)));
+    load((c, message) => {
+      if (mine != importing || (!c && !message)) return;
+      done(fillFromFile(f, c));
+    });
   }
 
   // A settings file, read and checked (lib/settingsfile.ts), into the form: everything it holds, as if typed, so that
@@ -222,8 +229,16 @@
     const notes: string[] = [];
     if (stored?.id && f.device && f.device != stored.id)
       notes.push(`The file is from ${f.device}; this device is ${stored.id}.`);
-    if (host(f.url) != host(url)) notes.push(`Recordings, and the API key, will go to ${host(f.url)}.`);
-    if (f.unasked && !unasked) notes.push('It switches on Update firmware without asking (Advanced options).');
+    // Against what the device has stored, not the form: a file imported over another, or over an edit, still says
+    // what Save would change on the device.
+    const was = now || stored;
+    const wasUrl = was?.url || DEVICE.url;
+    if (host(f.url) != host(wasUrl)) notes.push(`Recordings, and the API key, will go to ${host(f.url)}.`);
+    if (/^http:/i.test(f.url) && !/^http:/i.test(wasUrl))
+      notes.push('The recordings and the API key will travel unencrypted (http://, not https://).');
+    if (f.insecure && !(was?.insecure && f.url == wasUrl))
+      notes.push('It switches on Accept any certificate (Advanced options).');
+    if (f.unasked && !was?.unasked) notes.push('It switches on Update firmware without asking (Advanced options).');
     importedBonds = null;
     const n = f.bonds?.pairings.length || 0;
     if (f.bonds && n) {

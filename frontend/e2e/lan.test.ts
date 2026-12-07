@@ -385,6 +385,7 @@ describe.skipIf(!!process.env.E2E_ROOT)('home network: the settings file', () =>
       'Filled in from VocaKey-9F00. Check the settings, then tap Save.',
       'The file is from VocaKey-9F00; this device is VocaKey-3C4D.',
       'Recordings, and the API key, will go to stt.example.com.',
+      'It switches on Accept any certificate (Advanced options).',
     ]);
     await page.click('#sb');
     expect(await posted('/save')).toBe(
@@ -412,6 +413,7 @@ describe.skipIf(!!process.env.E2E_ROOT)('home network: the settings file', () =>
     expect(await page.$$eval('#xm p', (p) => p.map((x) => x.textContent))).toEqual([
       'Filled in from VocaKey-9F00. Check the settings, then tap Save.',
       'The file is from VocaKey-9F00; this device is VocaKey-3C4D.',
+      'It switches on Accept any certificate (Advanced options).',
       'It switches on Update firmware without asking (Advanced options).',
     ]);
     expect(await prop<boolean>('#una', 'checked')).toBe(true);
@@ -423,6 +425,26 @@ describe.skipIf(!!process.env.E2E_ROOT)('home network: the settings file', () =>
     await untilText('h1', 'Saved');
     const c = await stored(LAN);
     expect(c).toMatchObject({ has_key: 0, has_pass: 0, unasked: 1, prefs: { bright: 2, aon: 0, dim: 0, beep: 0, ble: 0 } });
+  });
+
+  test('a file with a pairing, imported after the PIN was replaced, leaves the form as it was', async () => {
+    await unlock();
+    await catchDownloads();
+    await page.click('#xe');
+    await page.click('#xpb');
+    await page.click('#xo');
+    await until('the export', `document.querySelector('#xd').innerText.startsWith('Saved as')`);
+    const [file] = await downloaded();
+    const f = JSON.parse(file.text);
+    f.wifi.network = 'FromTheFile';
+    await device(LAN, '/__device/new-pin?pin=654321');
+    await chooseFile(JSON.stringify(f));
+    await untilVisible('#gate');
+    await untilText('#gm', 'Wrong PIN. Open Settings, then Wi-Fi, on the device to see it.');
+    await page.type('#pi', '654321');
+    await untilVisible('#sf');
+    expect(await value('#ssid')).toBe('HomeWiFi-5G');
+    expect(await page.$$eval('#xm p', (p) => p.length)).toBe(0);
   });
 
   test('the pairing, exported with the PIN, and restored after it was forgotten', async () => {

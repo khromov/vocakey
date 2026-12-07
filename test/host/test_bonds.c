@@ -173,7 +173,7 @@ TEST_MAIN("bonds", {
 
     /* --- what a pairing must be: each of these is refused, written or read --- */
     const edit_fn bad[] = {
-        e_key_size_6, e_key_size_17, e_flag_unknown, e_no_ltk_ours, e_theirs_no_key, e_auth_without_ltk,
+        e_key_size_6, e_key_size_17, e_flag_unknown, e_no_ltk_ours, e_auth_without_ltk,
         e_irk_bytes_no_flag, e_csrk_bytes_no_flag, e_counter_no_csrk, e_ediv_no_ltk, e_peer_zero, e_peer_ones,
         e_peer_not_static, e_peer_type, e_cccd_handle_0, e_cccd_flags_0, e_cccd_flags_4, e_cccd_twice,
         e_cccd_changed_2, e_cccds_9, e_cccds_neg, e_csfc_8, e_csfc_without,
@@ -184,6 +184,15 @@ TEST_MAIN("bonds", {
         }
         CHECK(refused_when(bad[i]));
     }
+
+    /* A computer that handed over no key of its own (legacy pairing): NimBLE
+     * stores its empty record all the same, and so does a line. */
+    b = mac_bond();
+    e_theirs_no_key(&b);
+    CHECK(bond_valid(&b));
+    CHECK(text_of(&b, text) > 0);
+    CHECK(bond_from_text(text, strlen(text), &back));
+    CHECK(same(&b, &back));
 
     /* --- the reader: one exact grammar --- */
     CHECK(reads(MAC_TEXT));

@@ -31,6 +31,11 @@ static int decode(const char *src, size_t len, char *out, size_t out_cap)
             c = (char)((hi << 4) | lo);
             r += 2;
         }
+        if (c == '\0') {
+            /* Every value is kept as a C string (NVS, the Bearer header), where
+             * a NUL would cut it short without a word: an SSID to nothing. */
+            return FORMDEC_BAD;
+        }
         if (w + 1 >= out_cap) {
             return FORMDEC_BAD; /* refuse to truncate a credential silently */
         }

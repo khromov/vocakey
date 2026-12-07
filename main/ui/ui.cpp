@@ -614,8 +614,9 @@ static void worker_task(void *) {
       job(JOB_BLE_SWITCH | JOB_INFO);
     }
     // Every preference at once, from a settings file imported on the settings page (the state machine hands them over
-    // once a save of it can apply): what a tap on each control would do, so the screen follows at its next frame, the
-    // tones take the volume, the switch is thrown if it moved, and the worker stores them all a moment later
+    // once a save of it can apply): what a tap on each control would do, so the screen follows at its next frame (an
+    // open Display or Sound screen's slider too), the tones take the volume and the switch is thrown if it moved. Stored
+    // at once, not a moment later as a slider's drag is: the page reads them back from the store, for the next export
     portENTER_CRITICAL(&prefs_req_mux);
     const bool asked = prefs_requested;
     const ui_prefs_t ask = prefs_request;
@@ -624,7 +625,9 @@ static void worker_task(void *) {
     if (asked && !DEMO) {
       const bool bt_switched = (ask.bluetooth != 0) != (prefs.bluetooth != 0);
       prefs = ask;
-      prefs_changed();
+      prefs_save_at = 0;
+      const esp_err_t err = config_save_ui_prefs(&ask, erase_seen);
+      if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) ESP_LOGE(TAG, "could not store the preferences");
       halo_frame_wake();
       beeper_set_volume(prefs.beep_volume);
       if (bt_switched) job(JOB_BLE_SWITCH | JOB_INFO);

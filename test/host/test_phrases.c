@@ -63,9 +63,9 @@ TEST_MAIN("phrases", {
     CHECK_EQ_INT(ph.count, 2); /* ph1 was nothing but broken bytes */
     CHECK_EQ_STR(get(0), "abc");
     CHECK_EQ_STR(get(1), "d");
-    /* A NUL ends the phrase rather than hiding the rest of it from a check. */
-    CHECK_EQ_INT(parse("ph0=ab%00cd"), PHRASES_OK);
-    CHECK_EQ_STR(get(0), "ab");
+    /* A NUL cannot hide the rest of a phrase from a check: the field cannot be
+     * read (core/formdec.c refuses one), so the save is refused. */
+    CHECK_EQ_INT(parse("ph0=ab%00cd"), PHRASES_TOO_LONG);
 
     /* Only ph0..ph9; a field that merely starts with a phrase's name is not
      * one, and neither is an eleventh. */

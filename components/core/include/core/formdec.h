@@ -9,7 +9,7 @@
 
 enum {
     FORMDEC_NOT_FOUND = -1,
-    FORMDEC_BAD       = -2, /* malformed escape, or the value does not fit */
+    FORMDEC_BAD       = -2, /* malformed escape, a NUL (%00), or the value does not fit */
 };
 
 /* Find `name` in `body` and URL-decode its value into `out`.

@@ -224,6 +224,26 @@ describe('the settings file, read back', () => {
     expect('file' in r && r.file.phrases).toEqual(['a', 'b']);
   });
 
+  test('phrases come back tidied, as the device keeps them: a line break is a space, padding goes', () => {
+    const r = read((f) => (f.phrases = ['Hello\nworld', '  ' + 'x'.repeat(5) + '  ', '\t']));
+    expect('file' in r && r.file.phrases).toEqual(['Hello world', 'xxxxx']);
+  });
+
+  test('a NUL in any text is refused: the device would cut the value short there', () => {
+    expect(error((f) => (f.wifi.network = '\u0000'))).toContain('wifi.network has a NUL character');
+    expect(error((f) => (f.wifi.password = 'ab\u0000cd'))).toContain('wifi.password has a NUL character');
+    expect(error((f) => (f.transcription.apiKey = 'sk\u0000'))).toContain('transcription.apiKey has a NUL');
+  });
+
+  test('a choice named like something every object has is still not a choice', () => {
+    for (const name of ['toString', 'constructor', '__proto__', 'hasOwnProperty']) {
+      const r = read((f) => (f.display.rotation = name));
+      if (!('file' in r)) throw new Error(r.error);
+      expect(r.file.orient).toBe(null);
+      expect(r.notes).toEqual([`This firmware has no rotation “${name}”: the one set here stays.`]);
+    }
+  });
+
   test('a choice this firmware does not have keeps the current one, with a note', () => {
     const r = read((f) => {
       f.keyboard.layout = 'klingon';

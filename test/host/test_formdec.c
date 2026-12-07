@@ -88,10 +88,14 @@ TEST_MAIN("formdec", {
     /* Overflow detected mid-escape, too. */
     CHECK_EQ_INT(get("a=abc%41", "a", small, sizeof(small)), FORMDEC_BAD);
 
-    /* NUL bytes cannot be smuggled in to truncate a stored credential.
-     * They decode literally; the caller stores by returned length. */
-    CHECK_EQ_INT(get("a=x%00y", "a", v, sizeof(v)), 3);
-    CHECK_EQ_INT(v[1], 0);
+    /* NUL bytes cannot be smuggled in to truncate a stored credential: the
+     * values are kept as C strings, so one with a NUL in it is refused, escaped
+     * or raw. */
+    CHECK_EQ_INT(get("a=x%00y", "a", v, sizeof(v)), FORMDEC_BAD);
+    CHECK_EQ_STR(v, "");
+    CHECK_EQ_INT(get("a=%00", "a", v, sizeof(v)), FORMDEC_BAD);
+    CHECK_EQ_INT(form_get("a=x\0y", 5, "a", v, sizeof(v)), FORMDEC_BAD);
+    CHECK_EQ_INT(get("b=%00&a=1", "a", v, sizeof(v)), 1); /* another field's is not this one's */
 
     /* Defensive arguments. */
     CHECK_EQ_INT(form_get(NULL, 0, "a", v, sizeof(v)), FORMDEC_NOT_FOUND);

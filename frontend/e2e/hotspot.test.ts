@@ -516,6 +516,7 @@ withFile('hotspot: the settings file', () => {
       'Filled in from VocaKey-9F00. Check the settings, then tap Save.',
       'The file is from VocaKey-9F00; this device is VocaKey-1A2B.',
       'Recordings, and the API key, will go to stt.example.com.',
+      'It switches on Accept any certificate (Advanced options).',
     ]);
     expect(await value('#ssid')).toBe('Cabin');
     expect(await value('#pass')).toBe('pine cones');
@@ -634,6 +635,42 @@ withFile('hotspot: the settings file', () => {
     expect(await value('#ph0')).toBe('<img src=x onerror="window.__xss=3">');
     expect(await page.$$('#xm img')).toEqual([]);
     expect(await page.evaluate(() => (window as any).__xss)).toBeUndefined();
+  });
+
+  test('plain http, or any certificate, is pointed out against what the device has stored, every time', async () => {
+    await saveDirect('ssid=Net&url=https%3A%2F%2Fstt.example.com%2Fv1&model=m-1&layout=de&ph0=&orient=0');
+    await load();
+    const notes = () => page.$$eval('#xm p', (p) => p.map((x) => x.textContent));
+    const FILLED = 'Filled in from VocaKey-1A2B. Check the settings, then tap Save.';
+    const plain = settingsFile((f) => {
+      f.device = 'VocaKey-1A2B';
+      f.transcription.endpoint = 'http://stt.example.com/v1';
+      f.transcription.acceptAnyCertificate = false;
+    });
+    await chooseFile(plain);
+    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
+    expect(await notes()).toEqual([FILLED, 'The recordings and the API key will travel unencrypted (http://, not https://).']);
+    const anyCert = settingsFile((f) => {
+      f.device = 'VocaKey-1A2B';
+      f.transcription.endpoint = 'https://stt.example.com/v1';
+      f.transcription.acceptAnyCertificate = true;
+      f.updates.withoutAsking = true;
+    });
+    const SWITCHES = [
+      'It switches on Accept any certificate (Advanced options).',
+      'It switches on Update firmware without asking (Advanced options).',
+    ];
+    await chooseFile(anyCert);
+    await until('the notes', `document.querySelectorAll('#xm p').length == 3`);
+    expect(await notes()).toEqual([FILLED, ...SWITCHES]);
+    // Again, from another device's file: the form says so already, the device still does not.
+    await chooseFile(settingsFile((f) => (f.transcription.endpoint = 'https://stt.example.com/v1', f.updates.withoutAsking = true)));
+    await until('the notes', `document.querySelectorAll('#xm p').length == 4`);
+    expect(await notes()).toEqual([
+      'Filled in from VocaKey-9F00. Check the settings, then tap Save.',
+      'The file is from VocaKey-9F00; this device is VocaKey-1A2B.',
+      ...SWITCHES,
+    ]);
   });
 
   test('an exported file, imported again, gives the device back what it had', async () => {
@@ -763,6 +800,35 @@ withFile('hotspot: the Bluetooth pairings in a settings file', () => {
     await page.click('#xo');
     await untilText('#xr', 'Bluetooth is off on the device. Switch it on to export the pairings.');
     expect(await downloaded()).toEqual([]);
+  });
+
+  test('Enter on the pairing box exports, as OK does, and never saves the form the dialog sits in', async () => {
+    await saveDirect(SET_UP_BODY);
+    await load();
+    await catchDownloads();
+    await page.click('#xe');
+    await page.click('#xpb');
+    await page.keyboard.press('Enter');
+    await until('the export', `document.querySelector('#xd').innerText.startsWith('Saved as')`);
+    expect((await downloaded()).length).toBe(1);
+    expect(posts.filter((p) => p.path == '/save')).toEqual([]);
+    expect(await visible('#xx')).toBe(false);
+  });
+
+  test('an export that fails takes the last one’s text away', async () => {
+    await saveDirect(SET_UP_BODY);
+    await load();
+    await exportWith(false);
+    await page.click('#xw');
+    await page.click('#xy');
+    expect(await text('#xk')).toBe('Copied.');
+    await device(AP, '/__device/bt-stack-off');
+    await page.click('#xe');
+    await page.click('#xpb');
+    await page.click('#xo');
+    await untilText('#xr', 'Bluetooth is off on the device. Switch it on to export the pairings.');
+    expect(await page.$('#xw')).toBe(null);
+    expect(await visible('#xj')).toBe(false);
   });
 
   test('a line that is not a pairing refuses the file', async () => {

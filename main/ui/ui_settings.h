@@ -341,6 +341,8 @@ static void display_enter() {
 }
 static void display_update(float dt) {
   dp_dt = dt;
+  // Brightness set from elsewhere while this is open (a settings file): the slider follows, unless a finger holds it
+  if (!dp_slider.armed && dp_slider.value != prefs.brightness) slider_set(dp_slider, prefs.brightness);
   if (slider_update(dp_slider, dt)) prefs.brightness = dp_slider.value, prefs_changed();  // ui_power.h follows it
   if (option_update(dp_opt[0], dt)) prefs.always_on = !prefs.always_on, prefs_changed();
   if (option_update(dp_opt[1], dt)) pick_open(PICK_DIM);
@@ -379,6 +381,8 @@ static void sound_enter() {
   slider_init(so_slider, VOL_STEPS, volume_step());
 }
 static void sound_update(float dt) {
+  // As Display's slider: the volume set from elsewhere while this is open
+  if (!so_slider.armed && so_slider.value != volume_step()) slider_set(so_slider, volume_step());
   if (slider_update(so_slider, dt)) {
     prefs.beep_volume = (uint8_t)lroundf(so_slider.value * 100.0f / VOL_STEPS);
     prefs_changed();

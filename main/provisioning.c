@@ -329,7 +329,8 @@ bool provisioning_take_prefs(ui_prefs_t *out)
  * machine: on the PSRAM heap (they are keys, and 600 bytes), handed over
  * whole under the same lock. */
 typedef struct {
-    bond_addr_t id; /* the identity address the file says they belong to */
+    bond_addr_t id;   /* the identity address the file says they belong to */
+    uint32_t cleared; /* ble_bonds_cleared() at the save: a Forget or erase after it wins */
     int n;
     bond_t bonds[BONDS_MAX];
 } held_bonds_t;
@@ -353,31 +354,39 @@ static void hold_bonds(held_bonds_t *h)
     drop_bonds(old);
 }
 
-void provisioning_restore_bonds(void)
+const char *provisioning_restore_bonds(bool *failed)
 {
+    *failed = false;
     taskENTER_CRITICAL(&s_prefs_lock);
     held_bonds_t *h = s_bonds_held;
     s_bonds_held = NULL;
     taskEXIT_CRITICAL(&s_prefs_lock);
     if (h == NULL) {
-        return;
+        return NULL;
     }
     ble_bonds_result_t res;
-    const esp_err_t err = ble_bonds_restore(&h->id, h->bonds, h->n, &res);
+    const esp_err_t err = ble_bonds_restore(&h->id, h->bonds, h->n, h->cleared, &res);
     drop_bonds(h);
     /* The page has checked the address and that Bluetooth is on; this says
-     * what came of it, on the screen, where the person who saved is looking. */
+     * what came of it, for the screen, where the person who saved is looking. */
+    *failed = true;
     if (err == ESP_ERR_INVALID_ARG) {
         ESP_LOGW(TAG, "the settings file's pairings belong to another device; not restored");
-        ui_set_error("Pairings are another device's");
-    } else if (err != ESP_OK) {
-        ESP_LOGW(TAG, "pairings not restored: %s", esp_err_to_name(err));
-        ui_set_error("Pairings not restored");
-    } else if (res.restored > 0) {
-        ui_set_status(res.restored > 1 ? "Bluetooth pairings restored" : "Bluetooth pairing restored");
-    } else if (res.no_room > 0 || res.failed > 0) {
-        ui_set_error("Pairings not restored");
+        return "Pairings are another device's";
     }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "pairings not restored: %s", esp_err_to_name(err));
+        return "Pairings not restored";
+    }
+    if (res.restored > 0) {
+        *failed = false;
+        return res.restored > 1 ? "Bluetooth pairings restored" : "Bluetooth pairing restored";
+    }
+    if (res.no_room > 0 || res.failed > 0) {
+        return "Pairings not restored";
+    }
+    *failed = false;
+    return NULL; /* every one of them was paired already */
 }
 
 /* One "key":"value", pair. A value that cannot be escaped into the buffer
@@ -1212,6 +1221,7 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     if (hb->n > 0) {
         held_bonds_t *h = heap_caps_malloc(sizeof(*h), MALLOC_CAP_SPIRAM);
         if (h != NULL) {
+            hb->cleared = ble_bonds_cleared();
             memcpy(h, hb, sizeof(*h));
             hold_bonds(h);
         } else {

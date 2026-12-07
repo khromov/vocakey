@@ -82,6 +82,8 @@
     asking = false;
     busy = true;
     saved = '';
+    text = ''; // a failed export must not leave the last one's text to show
+    copied = '';
     showText = false;
     load((c, message) => {
       if (!c) return failed(message);
@@ -182,7 +184,14 @@
   }
 
   function keys(e: KeyboardEvent) {
-    if (asking && e.key == 'Escape') cancel();
+    if (!asking) return;
+    if (e.key == 'Escape') cancel();
+    // The dialog sits inside the settings form: Enter on its box would submit that form, a save. It is OK instead,
+    // as on the OK button, where the focus starts.
+    else if (e.key == 'Enter' && e.target instanceof HTMLInputElement) {
+      e.preventDefault();
+      go();
+    }
   }
 </script>
 
