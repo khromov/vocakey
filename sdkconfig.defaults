@@ -168,7 +168,9 @@ CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
 CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
 # Bonds survive a power cycle, so a paired computer reconnects on its own.
 CONFIG_BT_NIMBLE_NVS_PERSIST=y
-CONFIG_BT_NIMBLE_SVC_GAP_DEVICE_NAME="VocaKey Keyboard"
+# NimBLE's default name, never used: ble_kbd.c names the keyboard at start,
+# after the device ("VocaKey-A1B2", the setup hotspot's name).
+CONFIG_BT_NIMBLE_SVC_GAP_DEVICE_NAME="VocaKey"
 CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
 
 # Internal RAM, paid back for Bluetooth. With the controller and NimBLE in,

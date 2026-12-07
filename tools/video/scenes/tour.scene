@@ -25,9 +25,9 @@
 # Settings → Bluetooth, off and on
 17.0   tap settings
 18.2   tap 184 300                    # the Bluetooth card
-19.4   tap 184 106                    # the switch: off
+19.4   tap 184 134                    # the switch: off
 +0.1   bluetooth off
-21.0   tap 184 106                    # on: "Turning on"
+21.0   tap 184 134                    # on: "Turning on"
 22.2   bluetooth connected
 23.6   swipe back
 

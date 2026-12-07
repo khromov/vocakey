@@ -115,6 +115,7 @@ static Model M;      // the frame task's copy, taken at the start of update
 static portMUX_TYPE model_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile int model_level;         // the microphone, 0..100, fifty times a second: no lock, the last one wins
 static volatile bool model_hw_button;    // BOOT or PWR was pressed
+static volatile bool model_prefs_taken;  // the worker took a settings file's preferences: the screen wakes (ui_power.h)
 // The setup screen's QR code: a row of modules per word, bit x — module x. [0] — as made (under model_mux), [1] — the
 // frame task's copy
 #define QR_MAX 64
@@ -141,6 +142,11 @@ static bool info_same(const Info &a, const Info &b) {  // every field of Info
          a.ble_bonded == b.ble_bonded && a.layout == b.layout && a.send_key == b.send_key && a.orient == b.orient &&
          a.update_unasked == b.update_unasked;
 }
+// The device's name, "VocaKey-A1B2" (net_device_name): what the computer's Bluetooth list calls the keyboard, and the
+// setup hotspot's network. Read once, in ui_init, before the worker and the frame task exist, and never written again:
+// the frame task reads it with no lock (through DEV_NAME(), which demo mode answers with a made-up one)
+static char dev_name[DEVNAME_CAP];
+
 // The worker's findings changed: the frame task takes them, at the next refresh even while the screen is still
 static void info_changed() {
   info_gen = info_gen + 1;
@@ -185,6 +191,10 @@ static volatile uint32_t jobs;
 static volatile int job_layout = -1, job_send_key = -1, job_orient = -1;  // a stored setting to change (−1 — none)
 static volatile int job_unasked = -1;  // "Update firmware without asking" switched on the device: 0 / 1 (−1 — no)
 static volatile int bt_request = -1;     // the Bluetooth switch thrown from the settings page: 0 / 1 (−1 — no)
+static ui_prefs_t prefs_request;         // ui_set_prefs: every preference at once, under prefs_req_mux
+static uint32_t prefs_request_erase;     // and the store's erase count at the save that brought them
+static bool prefs_requested;
+static portMUX_TYPE prefs_req_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint32_t bt_show_until;  // ui_show_bluetooth: open its screen, until this halo_ms() | 1 (0 — no)
 static void job(uint32_t bits) {
   if (DEMO) return;  // demo mode: the worker does nothing for the screens
@@ -228,18 +238,21 @@ enum : uint8_t { MK_SHOWN = 1, MK_CLOSING = 2 };
 static volatile uint8_t mk_state;
 static volatile uint32_t mk_at;     // when the frame said so (esp_timer, ms; 32 bits, read whole by the button task)
 
-// What the screens take from outside and send out of the UI: the microphone's level, the battery, an event for the
-// state machine, a tone. A bring-up build passes them through ui_debug.h, whose overrides and demo mode stand in
+// What the screens take from outside and send out of the UI: the microphone's level, the battery, the device's name,
+// an event for the state machine, a tone. A bring-up build passes them through ui_debug.h, whose overrides and demo
+// mode stand in
 #if UI_DEBUG
 #include "ui_debug.h"
 #define MIC_LEVEL() dbg_level()
 #define BATTERY() dbg_battery()
+#define DEV_NAME() dbg_name()
 #define SM_POST(e) dbg_post(e)
 #define PHRASE_POST(k) dbg_phrase(k, P.gen)
 #define TONE(t) dbg_tone(t)
 #else
 #define MIC_LEVEL() model_level
 #define BATTERY() halo_battery()
+#define DEV_NAME() dev_name
 #define SM_POST(e) app_sm_post(e)
 #define PHRASE_POST(k) app_sm_phrase(k, P.gen)
 #define TONE(t) beeper_play(t)
@@ -599,8 +612,45 @@ static void worker_task(void *) {
     const int bt = __atomic_exchange_n(&bt_request, -1, __ATOMIC_RELAXED);
     if (bt >= 0 && !DEMO && (prefs.bluetooth != 0) != (bt != 0)) {
       prefs.bluetooth = bt != 0;
-      prefs_changed();
+      // Stored at once, not a moment later as a tap on the screen is: the page may export right after, and reads the
+      // switch back from the store (a later save of the screen's own changes, if one is due, writes the same)
+      const ui_prefs_t p = prefs;
+      const esp_err_t err = config_save_ui_prefs(&p, erase_seen);
+      if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) ESP_LOGE(TAG, "could not store the preferences");
       job(JOB_BLE_SWITCH | JOB_INFO);
+    }
+    // Every preference at once, from a settings file imported on the settings page (the state machine hands them over
+    // once a save of it can apply): what a tap on each control would do, so the screen follows at its next frame (an
+    // open Display or Sound screen's slider too), the tones take the volume and the switch is thrown if it moved. Stored
+    // at once, not a moment later as a slider's drag is: the page reads them back from the store, for the next export
+    portENTER_CRITICAL(&prefs_req_mux);
+    const bool asked = prefs_requested;
+    const ui_prefs_t ask = prefs_request;
+    const uint32_t ask_erase = prefs_request_erase;
+    prefs_requested = false;
+    portEXIT_CRITICAL(&prefs_req_mux);
+    // Against the erase count of the save that brought them, not this loop's: an erase from the page after that save
+    // makes them the device's as it was, and the store refuses them
+    const esp_err_t ask_err = asked && !DEMO ? config_save_ui_prefs(&ask, ask_erase) : ESP_OK;
+    if (asked && !DEMO && ask_err == ESP_ERR_INVALID_STATE) {
+      ESP_LOGW(TAG, "a settings file's preferences dropped: the device was erased after the save that brought them");
+    } else if (asked && !DEMO) {
+      if (ask_err != ESP_OK) ESP_LOGE(TAG, "could not store the preferences");
+      const bool bt_switched = (ask.bluetooth != 0) != (prefs.bluetooth != 0);
+      // The file's values win over a change made on the screen and not saved yet: this replaces it. prefs_save_at stays
+      // as it is, so that a change the frame task makes after this line is still saved; a save already due writes the
+      // file's values again
+      prefs = ask;
+      // The screen wakes, as for a button: dimmed or dark, it was so under the old Always On and dimming, which the
+      // frame looks at only on the way there; lit, the time to dim starts again under the new ones
+      model_prefs_taken = true;
+      halo_frame_wake();
+      beeper_set_volume(prefs.beep_volume);
+      // The rest of the save (rotation, layout, Send key, Updates) is in the store now too: the screens read it again
+      uint32_t bits = JOB_INFO;
+      if (bt_switched) bits |= JOB_BLE_SWITCH;
+      job(bits);
+      ESP_LOGI(TAG, "preferences taken from a settings file");
     }
     // An erase from the settings page wipes the preferences, the settings and the PIN along with the credentials.
     // What is held here is then of the device as it was: a preference changed a moment ago and not yet saved must not
@@ -759,6 +809,7 @@ extern "C" esp_err_t ui_init(void) {
   // Halo's screenshot and trace dumps are binary: the console must not turn their 0x0A bytes into CR LF
   usb_serial_jtag_vfs_set_tx_line_endings(ESP_LINE_ENDINGS_LF);
 #endif
+  net_device_name(dev_name, sizeof(dev_name));  // here, on app_main's task: the frame task only reads it
   started = xSemaphoreCreateBinary();
   if (!started) return ESP_ERR_NO_MEM;
   // Core 1: Halo's interrupts (the panel's TE line, its DMA, the touch chip) land on the core that starts it, and
@@ -931,6 +982,14 @@ extern "C" void ui_show_bluetooth(void) {
 
 extern "C" void ui_set_bluetooth(bool on) {
   bt_request = on;
+}
+
+extern "C" void ui_set_prefs(const ui_prefs_t *p, uint32_t erase_count) {
+  portENTER_CRITICAL(&prefs_req_mux);
+  prefs_request = *p;
+  prefs_request_erase = erase_count;
+  prefs_requested = true;
+  portEXIT_CRITICAL(&prefs_req_mux);
 }
 
 extern "C" void ui_phrases_changed(void) {

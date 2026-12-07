@@ -6,6 +6,7 @@
 #include "app_sm.h"
 #include "esp_check.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
@@ -235,6 +236,15 @@ bool net_wifi_sta_info(char *ssid, size_t ssid_cap, char *ip, size_t ip_cap)
         ssid[0] = '\0';
     }
     return true;
+}
+
+void net_device_name(char *out, size_t cap)
+{
+    uint8_t mac[6] = {0};
+    if (esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP) != ESP_OK) {
+        ESP_LOGE(TAG, "no access point MAC address: the device's name ends in 0000");
+    }
+    devname_format(mac, out, cap);
 }
 
 /* esp_wifi_set_max_tx_power requires the driver to be started, so every caller

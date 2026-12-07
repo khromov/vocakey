@@ -33,6 +33,10 @@ That is not a bug. It is the consequence of a deliberate choice:
   leaves your hands. It clears the whole NVS namespace (credentials, endpoint,
   settings PIN, phrases, the device's own preferences) and forgets every
   paired Bluetooth computer.
+- **A settings file is the key too.** **Export settings** on the settings page
+  writes the Wi-Fi password and the API key into the file as plain text (see
+  [The settings file](#the-settings-file)). Keep it where you would keep the
+  key, and delete it when you no longer need it.
 - **Phrases are not secret either.** They are stored in plaintext beside the
   settings, the settings page hands them back to whoever may see the settings,
   and the device shows their start on screen. A phrase is typed and then sent,
@@ -62,7 +66,9 @@ password, endpoint, and API key cross that link.
 - Reopening setup prefills the form from the stored configuration (`GET
   /config`): SSID, endpoint, model, language, whether any certificate is
   accepted, keyboard layout, Send key, orientation, phrases, firmware version,
-  **the API key and the Wi-Fi password**, and the state of the Bluetooth
+  **the API key and the Wi-Fi password**, the device's name (`VocaKey-XXXX`)
+  and the preferences set on the device itself (brightness, dimming, the
+  tones' volume, the Bluetooth switch), and the state of the Bluetooth
   keyboard (switched on, a computer paired, connected). The page shows both
   secrets, so they can be checked and copied: the owner's choice. Whoever may
   open the page could in any case point the endpoint at a server of their own
@@ -79,7 +85,7 @@ on your network, whatever loaded the page), so the parsers are pure functions in
 
 | Code | Test | Guards against |
 |---|---|---|
-| `core/formdec.c` | `test_formdec.c` (66 checks) | buffer overflow; truncated `%` escapes reading past the body; `pass` matching `password` and swapping two credentials |
+| `core/formdec.c` | `test_formdec.c` (97 checks) | buffer overflow; truncated `%` escapes reading past the body; a NUL (`%00`) cutting a stored value short; `pass` matching `password` and swapping two credentials; a number with a sign, a space or more digits than it may have (`form_get_uint`, the device's own preferences) |
 | `core/dnsreply.c` | `test_dnsreply.c` (8639 checks, incl. 4096 fuzz cases) | out-of-bounds writes; DNS compression-pointer loops; label lengths that run off the packet |
 
 `form_get()` **refuses to truncate**. An over-long value is rejected with a 400
@@ -126,6 +132,41 @@ need a six-digit PIN** that only the device shows, under Settings → Wi-Fi.
   the key from the setup hotspot (Settings → Wi-Fi → **Setup hotspot**) if you
   do not trust the other devices on your network.
 
+## The settings file
+
+**Export settings** on the settings page saves what the device has stored to a
+JSON file: the Wi-Fi network and **its password**, the endpoint, model and
+**API key**, the layout, the Send key, the phrases, "Update firmware without
+asking", and the preferences set on the device itself. Everything in it is
+plain text. The page builds the file itself, from the same answer that fills
+the form (`/config` on the hotspot, `/unlock` with the PIN on your network), so
+whoever may export could already read every value on the page: the export
+gives no one anything new. What it changes is where the secrets end up: in a
+downloads folder, a backup, a synced drive. So the page asks first, in a
+dialog of its own that says the file holds the Wi-Fi password and the API key,
+and saves nothing until OK. The settings PIN is never in the file, and
+neither are the Bluetooth pairings: the device has no way to hand out a
+pairing's keys, nor to take one in, so a file cannot be used to pose as the
+keyboard to your computer, and no pairing key ever crosses your Wi-Fi. After
+an erase, the computer pairs again, through the pairing window below.
+
+**Import settings** reads a file into the form, and nothing more: the device
+changes only on **Save**, through the same `/save` as anything typed, with the
+same PIN check on your network and the same checks of every field. A file is
+untrusted input (anyone can write one), so the page refuses a file that is not
+one, is of a version it does not know, or has a value of the wrong type, too
+long for the device, or out of range. It shows every value as text, never as
+markup. The device's own preferences, which the page has no fields for, go
+with that save as five whole numbers; the device refuses the save if any is
+not a plain number in its range (`form_get_uint`, `core/formdec.c`), and
+applies them only once nothing is being dictated.
+
+A file can carry another endpoint (where your recordings, and the API key with
+each of them, would then go) and can switch on "Update firmware without
+asking". The page says so when an import changes either, before you save. Only
+import a file you made, or one whose source you trust as you would trust
+someone typing into the page.
+
 ## Bluetooth
 
 With Bluetooth switched on, a paired computer receives every dictation, so
@@ -155,6 +196,11 @@ switch to find first. What it asks of you:
   Nothing can pair with it then.
 - **If you use Bluetooth, pair your own computer straight away** after setup
   or an erase. Once it is paired the window shuts.
+- **Pair the device you mean to.** The computer lists it as `VocaKey-XXXX`,
+  the name its Bluetooth screen shows under the title (its setup hotspot's
+  too): with two in range, the name tells them apart. It comes from the Wi-Fi
+  MAC address, and says no more than the fixed Bluetooth address the board
+  already advertises from.
 - **Check what is paired if typing goes missing.** The Bluetooth screen says
   "Connected" or "Not connected" when a computer is paired, and the main
   screen says where typing goes ("USB keyboard" / "Bluetooth keyboard"). A
@@ -231,6 +277,7 @@ both the Wi-Fi password and the key in plaintext.
 | In Bluetooth range of a device with nothing paired (new, or just erased) and Bluetooth on | **Can pair, and then receives every dictation** instead of your computer, until you forget the pairing. Cannot once a computer is paired, except in the three minutes after power-on or after **Pair a computer**. See Bluetooth above. |
 | The computer the device is plugged into (or software on it) | Can read the log. Can ask the device to restart into its bootloader, to be flashed: once the device is up, it restarts only if someone at the device taps **Restart**. **In the second or two after the device is switched on, can reset it into its bootloader without asking** (the chip's own USB port, above). **With "Update firmware without asking" on, can flash it at any time.** Flashed, it can make it type anything into the next computer, or read the stored key and Wi-Fi password. Cannot drive the screen or read it. |
 | Holding the device for 60 seconds with a USB cable | **Has your API key and endpoint.** |
+| Holding a settings file you exported | **Has your Wi-Fi password and API key.** Not the Bluetooth pairing, which is never in the file, so cannot pose as the keyboard to your computer. |
 | Holding the device, flash encryption enabled | Does not have the key. Not implemented; see above. |
 
 ## If a key leaks

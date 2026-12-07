@@ -28,6 +28,8 @@
 
   const linked = $derived(info?.st == 2);
   const pairable = $derived(info?.st == 1);
+  // What the computer's Bluetooth list calls the keyboard: the device's name, as its own Bluetooth screen shows it.
+  const name = $derived(info?.name || 'the VocaKey keyboard');
   const status = $derived(
     !info?.on
       ? 'Off. Typing goes over USB.'
@@ -35,10 +37,10 @@
         ? 'Connected.'
         : info.bonded
           ? pairable
-            ? 'Pairing is open: another computer can pair now.'
+            ? `Pairing is open: another computer can pair now. Find ${name} in its Bluetooth settings.`
             : 'The paired computer is away, or has Bluetooth off.'
           : pairable
-            ? 'Ready to pair. Find VocaKey Keyboard in your computer’s Bluetooth settings.'
+            ? `Ready to pair. Find ${name} in your computer’s Bluetooth settings.`
             : 'Turning on…',
   );
 

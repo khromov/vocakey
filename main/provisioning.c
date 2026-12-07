@@ -16,7 +16,6 @@
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
-#include "esp_mac.h"
 #include "esp_random.h"
 #include <stdbool.h>
 #include "esp_wifi.h"
@@ -291,6 +290,40 @@ static esp_err_t get_scan(httpd_req_t *req)
  * both secrets, hence the wipe after every use. */
 static app_config_t s_stored;
 
+/* The preferences a save brought (an imported settings file), until the state
+ * machine takes them (provisioning_take_prefs). The httpd task writes them
+ * and the state machine's reads them, so under a lock. */
+static portMUX_TYPE s_prefs_lock = portMUX_INITIALIZER_UNLOCKED;
+static ui_prefs_t s_prefs;
+static uint32_t s_prefs_erase; /* config_erase_count() at the save that brought them */
+static bool s_prefs_held;
+
+/* Holds *p for the state machine, stamped with the store's erase count as the
+ * save found it, or drops what is held, given NULL. */
+static void hold_prefs(const ui_prefs_t *p, uint32_t erase_count)
+{
+    taskENTER_CRITICAL(&s_prefs_lock);
+    if (p != NULL) {
+        s_prefs = *p;
+        s_prefs_erase = erase_count;
+    }
+    s_prefs_held = p != NULL;
+    taskEXIT_CRITICAL(&s_prefs_lock);
+}
+
+bool provisioning_take_prefs(ui_prefs_t *out, uint32_t *erase_count)
+{
+    taskENTER_CRITICAL(&s_prefs_lock);
+    const bool held = s_prefs_held;
+    if (held) {
+        *out = s_prefs;
+        *erase_count = s_prefs_erase;
+    }
+    s_prefs_held = false;
+    taskEXIT_CRITICAL(&s_prefs_lock);
+    return held;
+}
+
 /* One "key":"value", pair. A value that cannot be escaped into the buffer
  * becomes "", which the page treats the same as nothing-stored. */
 #define CFG_ESC_SLICE 64
@@ -316,17 +349,21 @@ static void send_cfg_field(httpd_req_t *req, const char *key, const char *val)
 
 #if CONFIG_VOCAKEY_ENABLE_BLE
 /* The Bluetooth keyboard as the device's own Bluetooth screen sees it, for the
- * page's copy of that screen: {"on":1,"bonded":0,"st":1}. `on` is the switch;
- * `bonded`, a computer is paired; `st` is ble_kbd_status_t -- 0 nothing, 1 a
- * new computer may pair now, 2 a paired one is connected. `on` 0 or 1 says the
- * switch has just been thrown that way: the link follows a moment later, and
- * the answer should not say otherwise meanwhile. */
-#define BT_JSON_CAP 48
+ * page's copy of that screen: {"on":1,"bonded":0,"st":1,"name":"VocaKey-A1B2"}.
+ * `on` is the switch; `bonded`, a computer is paired; `st` is ble_kbd_status_t
+ * -- 0 nothing, 1 a new computer may pair now, 2 a paired one is connected;
+ * `name`, what the computer's Bluetooth list calls the keyboard (letters,
+ * digits and a hyphen: nothing to escape). `on` 0 or 1 says the switch has
+ * just been thrown that way: the link follows a moment later, and the answer
+ * should not say otherwise meanwhile. */
+#define BT_JSON_CAP 64
 static void bt_json(char *out, size_t cap, int on)
 {
-    snprintf(out, cap, "{\"on\":%d,\"bonded\":%d,\"st\":%d}",
+    char name[DEVNAME_CAP];
+    net_device_name(name, sizeof(name));
+    snprintf(out, cap, "{\"on\":%d,\"bonded\":%d,\"st\":%d,\"name\":\"%s\"}",
              on >= 0 ? on : ble_kbd_enabled() ? 1 : 0, ble_kbd_bonded() ? 1 : 0,
-             (int)ble_kbd_status());
+             (int)ble_kbd_status(), name);
 }
 #endif
 
@@ -390,6 +427,11 @@ static esp_err_t send_config(httpd_req_t *req)
     (void)config_load(&s_stored); /* failure leaves empty fields: "nothing stored" */
 
     httpd_resp_sendstr_chunk(req, "{");
+    /* The device's name, "VocaKey-A1B2": the settings page names a settings
+     * file after it. */
+    char name[DEVNAME_CAP];
+    net_device_name(name, sizeof(name));
+    send_cfg_field(req, "id", name);
     send_cfg_field(req, "fw", esp_app_get_description()->version); /* release+githash */
     send_cfg_field(req, "ssid", s_stored.wifi_ssid);
     send_cfg_field(req, "url", s_stored.stt_url);
@@ -409,6 +451,15 @@ static esp_err_t send_config(httpd_req_t *req)
     httpd_resp_sendstr_chunk(req, flags);
     send_phrases(req, ph);
     free(ph);
+    /* The preferences set on the device itself, which the page has no fields
+     * for: a settings file holds them (and a save from one brings them back,
+     * save_form). As stored: the screen saves a change a moment after it. */
+    ui_prefs_t prefs;
+    (void)config_load_ui_prefs(&prefs); /* failure leaves the defaults */
+    char pj[96];
+    snprintf(pj, sizeof(pj), ",\"prefs\":{\"bright\":%u,\"aon\":%u,\"dim\":%u,\"beep\":%u,\"ble\":%u}",
+             prefs.brightness, prefs.always_on, prefs.dim_s, prefs.beep_volume, prefs.bluetooth);
+    httpd_resp_sendstr_chunk(req, pj);
 #if CONFIG_VOCAKEY_ENABLE_BLE
     /* The page shows its Bluetooth section only when this is here. */
     char bt[BT_JSON_CAP];
@@ -787,6 +838,10 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     /* static, not on the stack: a ~700-byte config. The AP serves one client
      * and httpd handles requests serially, so a single shared copy is safe. */
     static app_config_t cfg;
+    /* The store's erase count as this save finds it: preferences the save
+     * brings are stored against it (ui_set_prefs), so an erase after the save
+     * and before they are applied drops them. */
+    const uint32_t erase_at = config_erase_count();
     char *const body = sc->body;
     size_t len = 0;
     const esp_err_t got = read_body(req, body, MAX_BODY, &len);
@@ -838,6 +893,29 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
      * phrases, or one that could not load them: what is stored stays. */
     size_t ph_need = 0;
     const int nph = phrases_from_form(body, len, &sc->phrases, sc->raw, sizeof(sc->raw), &ph_need);
+    /* The preferences set on the device itself (ui_prefs_t). Only a save from
+     * an imported settings file sends them, and then all five; without them
+     * they stay as they are. Whole numbers in their ranges, the dimming one of
+     * the times the Display screen offers (ui_prefs_dim_offered): anything
+     * else is a malformed form, not something to clamp, since the page checked
+     * the file already. */
+    static const struct {
+        const char *name;
+        unsigned max;
+    } PREF_FIELDS[] = {
+        {"bright", UI_PREFS_BRIGHTNESS_MAX}, {"aon", 1}, {"dim", UI_PREFS_DIM_MAX_S}, {"beep", 100}, {"ble", 1},
+    };
+    unsigned pv[5] = {0};
+    _Static_assert(sizeof(PREF_FIELDS) / sizeof(PREF_FIELDS[0]) == 5, "one value per field");
+    int prefs_sent = 0;
+    bool prefs_bad = false;
+    for (int i = 0; i < 5; i++) {
+        const int n = form_get_uint(body, len, PREF_FIELDS[i].name, PREF_FIELDS[i].max, &pv[i]);
+        prefs_sent += n == 0;
+        prefs_bad |= n == FORMDEC_BAD;
+    }
+    prefs_bad |= prefs_sent != 0 && prefs_sent != 5;
+    prefs_bad |= prefs_sent == 5 && !ui_prefs_dim_offered(pv[2]);
 
     /* Wipe the body: it held both passwords in plaintext. */
     memset(body, 0, MAX_BODY);
@@ -878,7 +956,7 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     } else if (nlang == FORMDEC_BAD) {
         refused = "The language code is too long.";
     } else if (nlayout == FORMDEC_BAD || nclear == FORMDEC_BAD || nclearpass == FORMDEC_BAD ||
-               nins == FORMDEC_BAD || nunask == FORMDEC_BAD) {
+               nins == FORMDEC_BAD || nunask == FORMDEC_BAD || prefs_bad) {
         refused = "The form arrived malformed.";
     } else if (nph == PHRASES_TOO_LONG) {
         /* The page refuses this itself, with the same bar; what gets here is
@@ -960,6 +1038,20 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     }
     memset(&cfg, 0, sizeof(cfg));
 
+    /* The device's own preferences are not stored here: the screens own them.
+     * They are held for the state machine, which applies this save once
+     * nothing is in flight and hands them over then (app_sm.c). */
+    if (prefs_sent == 5) {
+        const ui_prefs_t p = {
+            .brightness  = (uint8_t)pv[0],
+            .always_on   = (uint8_t)pv[1],
+            .dim_s       = (uint16_t)pv[2],
+            .beep_volume = (uint8_t)pv[3],
+            .bluetooth   = (uint8_t)pv[4],
+        };
+        hold_prefs(&p, erase_at);
+    }
+
     if (s_lan) {
         if (wifi_changed) {
             send_result(req, PAGE_SAVED_LAN_NET);
@@ -994,6 +1086,10 @@ static esp_err_t post_erase(httpd_req_t *req)
         if (!ok) {
             return ESP_OK;
         }
+        /* An imported file's preferences, not applied yet, are of the device
+         * as it was: dropped first. Ones the state machine has taken already
+         * carry the erase count of their save, and are refused by the store. */
+        hold_prefs(NULL, 0);
         config_erase();
         ble_kbd_forget_all();
         pin_set_cached(""); /* the stored PIN went with the rest; the next look draws a new one */
@@ -1004,6 +1100,7 @@ static esp_err_t post_erase(httpd_req_t *req)
         return ESP_OK;
     }
 
+    hold_prefs(NULL, 0); /* as on the home network, above */
     config_erase();
     ble_kbd_forget_all(); /* a board being handed on must not keep typing to your computer */
     pin_set_cached("");
@@ -1144,9 +1241,9 @@ static void dns_task(void *arg)
 
 static void make_identity(prov_info_t *info)
 {
-    uint8_t mac[6] = {0};
-    esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
-    snprintf(info->ssid, sizeof(info->ssid), "VocaKey-%02X%02X", mac[4], mac[5]);
+    /* The device's name, which the Bluetooth keyboard has too. */
+    _Static_assert(sizeof(info->ssid) >= DEVNAME_CAP, "the hotspot's SSID buffer is too small for the name");
+    net_device_name(info->ssid, sizeof(info->ssid));
 
     /* A fresh password every boot, from the hardware RNG. It is displayed on
      * the screen, so there is no reason for it to be guessable or reused. */

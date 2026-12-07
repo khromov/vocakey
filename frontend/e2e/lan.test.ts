@@ -2,7 +2,10 @@
 import { describe, expect, test } from 'bun:test';
 import {
   attr,
+  catchDownloads,
+  chooseFile,
   device,
+  downloaded,
   focused,
   LAN,
   open,
@@ -12,11 +15,13 @@ import {
   posts,
   prop,
   retype,
+  settingsFile,
   setup,
   set,
   stored,
   text,
   unlock,
+  until,
   untilText,
   untilVisible,
   value,
@@ -224,7 +229,7 @@ describe('home network', () => {
     await open(LAN);
     await untilText('#bs', 'The paired computer is away, or has Bluetooth off.');
     await page.click('#bp');
-    await untilText('#bs', 'Pairing is open: another computer can pair now.');
+    await untilText('#bs', 'Pairing is open: another computer can pair now. Find VocaKey-3C4D in its Bluetooth settings.');
     expect(await text('#bp')).toBe('Pairing is open');
     expect(await prop<boolean>('#bp', 'disabled')).toBe(true);
     // Not connected, the page asks every three seconds, with the PIN; replaced on the device, the PIN is refused.
@@ -311,5 +316,116 @@ describe('home network', () => {
     await untilVisible('#gate');
     expect(await savedPin()).toBeNull();
     expect(await prop<boolean>('#gf', 'hidden')).toBe(false);
+  });
+});
+
+const SAVED_FILE = 'Saved as vocakey-3C4D-settings.json. Keep it private: it holds your Wi-Fi password and API key.';
+
+// Not on the old page (E2E_ROOT), which had no settings file.
+describe.skipIf(!!process.env.E2E_ROOT)('home network: the settings file', () => {
+  test('only behind the PIN', async () => {
+    await open(LAN);
+    expect(await visible('#xs')).toBe(false);
+    await page.type('#pi', PIN);
+    await untilVisible('#xs');
+    expect(await text('#xn')).toBe(''); // the sign-in sheet's note is the hotspot's
+  });
+
+  test('Export asks the device again, with the PIN, and saves everything it has', async () => {
+    await unlock();
+    posts.length = 0;
+    await catchDownloads();
+    await page.click('#xe');
+    await page.click('#xo');
+    await untilText('#xd', SAVED_FILE);
+    expect(posts).toEqual([{ path: '/unlock', body: `pin=${PIN}` }]);
+    const [file] = await downloaded();
+    expect(file.name).toBe('vocakey-3C4D-settings.json');
+    expect(JSON.parse(file.text)).toMatchObject({
+      device: 'VocaKey-3C4D',
+      wifi: { network: 'HomeWiFi-5G', password: 'correct horse' },
+      transcription: {
+        endpoint: 'https://api.openai.com/v1/audio/transcriptions',
+        model: 'gpt-transcribe',
+        language: '',
+        apiKey: 'sk-mock-0000',
+        acceptAnyCertificate: false,
+      },
+      keyboard: { layout: 'se-mac', sendKey: 'cmd-enter' },
+      phrases: ['On my way!', 'Quote " and back\\slash', 'Sounds good, thanks!'],
+      display: { rotation: 'auto', brightness: 4, alwaysOn: false, dimAfterSeconds: 60 },
+      sound: { volume: 40 },
+      bluetooth: { on: true },
+      updates: { withoutAsking: false },
+    });
+  });
+
+  test('Export with a PIN replaced on the device goes back to the PIN step', async () => {
+    await unlock();
+    await catchDownloads();
+    await device(LAN, '/__device/new-pin?pin=654321');
+    await page.click('#xe');
+    await page.click('#xo');
+    await untilVisible('#gate');
+    await untilText('#gm', 'Wrong PIN. Open Settings, then Wi-Fi, on the device to see it.');
+    expect(await savedPin()).toBeNull();
+    expect(await downloaded()).toEqual([]);
+    await page.type('#pi', '654321');
+    await untilVisible('#sf');
+    expect(await text('#xe')).toBe('Export settings');
+  });
+
+  test('Import, then Save: the body holds the file, and the PIN last', async () => {
+    await unlock();
+    await chooseFile(settingsFile());
+    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
+    expect(await page.$$eval('#xm p', (p) => p.map((x) => x.textContent))).toEqual([
+      'Filled in from VocaKey-9F00. Check the settings, then tap Save.',
+      'The file is from VocaKey-9F00; this device is VocaKey-3C4D.',
+      'Recordings, and the API key, will go to stt.example.com.',
+      'It switches on Accept any certificate (Advanced options).',
+      'It switches Bluetooth off: typing will go over USB.',
+      'It changes the device’s brightness, dimming or tones.',
+    ]);
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(
+      'ssid=Cabin&pass=pine%20cones&url=https%3A%2F%2Fstt.example.com%2Fv1%2Faudio%2Ftranscriptions' +
+        '&model=whisper-1&lang=de&key=sk-file-1&insecure=1&unasked=0&layout=de&sendkey=2' +
+        '&ph0=Bis%20gleich!&ph1=Danke%20%26%20tsch%C3%BCss&ph2=&ph3=&ph4=&ph5=&ph6=&ph7=&ph8=&ph9=' +
+        `&orient=1&bright=2&aon=0&dim=0&beep=0&ble=0&pin=${PIN}`,
+    );
+    await untilText('h1', 'Saved');
+    expect(await text('main')).toContain('The device is joining the new Wi-Fi network');
+  });
+
+  test('a file’s empty secrets delete the stored ones, and a switch that lets a computer flash it is pointed out', async () => {
+    await unlock();
+    await chooseFile(
+      settingsFile((f) => {
+        f.wifi.network = 'HomeWiFi-5G';
+        f.wifi.password = '';
+        f.transcription.endpoint = 'https://api.openai.com/v1/audio/transcriptions';
+        f.transcription.apiKey = '';
+        f.updates.withoutAsking = true;
+      }),
+    );
+    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
+    expect(await page.$$eval('#xm p', (p) => p.map((x) => x.textContent))).toEqual([
+      'Filled in from VocaKey-9F00. Check the settings, then tap Save.',
+      'The file is from VocaKey-9F00; this device is VocaKey-3C4D.',
+      'It switches on Accept any certificate (Advanced options).',
+      'It switches on Update firmware without asking (Advanced options).',
+      'It switches Bluetooth off: typing will go over USB.',
+      'It changes the device’s brightness, dimming or tones.',
+    ]);
+    expect(await prop<boolean>('#una', 'checked')).toBe(true);
+    expect(await attr('#uah', 'class')).toBe('h warn');
+    await page.click('#sb');
+    const body = await posted('/save');
+    expect(body).toContain('ssid=HomeWiFi-5G&clearpass=1&pass=&url=');
+    expect(body).toContain('&clearkey=1&key=&insecure=1&unasked=1&layout=de&');
+    await untilText('h1', 'Saved');
+    const c = await stored(LAN);
+    expect(c).toMatchObject({ has_key: 0, has_pass: 0, unasked: 1, prefs: { bright: 2, aon: 0, dim: 0, beep: 0, ble: 0 } });
   });
 });

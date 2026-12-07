@@ -134,6 +134,14 @@ static void apply_config(void)
 {
     hid_kbd_set_layout(config_kbd_layout(&s_cfg));
     orient_set_mode(s_cfg.orientation);
+    /* A save from an imported settings file brings the preferences set on
+     * the device itself too: the screens own them, and take them here, with
+     * the rest of the save, never halfway through a dictation. */
+    ui_prefs_t prefs;
+    uint32_t erase_count = 0;
+    if (provisioning_take_prefs(&prefs, &erase_count)) {
+        ui_set_prefs(&prefs, erase_count);
+    }
 }
 
 /* Which of two parked events wins: entering setup (an erase) over a rejoin

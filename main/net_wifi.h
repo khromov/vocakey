@@ -1,4 +1,5 @@
-/* Wi-Fi: the station, and the radio setup that provisioning shares with it.
+/* Wi-Fi: the station, and the radio setup that provisioning shares with it;
+ * and the device's name, which comes from the access point's MAC address.
  *
  * There is no clock sync. TLS here ignores certificate dates
  * (CONFIG_MBEDTLS_HAVE_TIME_DATE is off, ESP-IDF's default), so HTTPS works
@@ -10,6 +11,7 @@
 #include <stdint.h>
 
 #include "config_store.h"
+#include "core/devname.h"
 #include "esp_err.h"
 
 /* netif, the default event loop, and esp_wifi_init(). Must run after NVS is up
@@ -49,6 +51,15 @@ void net_wifi_stay(void);
 /* The network we are on and our address on it, for the Wi-Fi screen. False
  * while not associated with an address. */
 bool net_wifi_sta_info(char *ssid, size_t ssid_cap, char *ip, size_t ip_cap);
+
+/* The device's name, "VocaKey-A1B2" (core/devname.h), from the Wi-Fi access
+ * point's MAC address: the setup hotspot's SSID and the Bluetooth keyboard's
+ * name. Every place that shows or sends either takes it from here, so the two
+ * cannot come apart (the Bluetooth address is another one, base MAC + 2: its
+ * last bytes would make a different name). cap at least DEVNAME_CAP; less
+ * gives "". Reads eFuse, never flash, and needs no Wi-Fi driver: any task,
+ * any time after boot. */
+void net_device_name(char *out, size_t cap);
 
 uint32_t net_wifi_retries(void);
 

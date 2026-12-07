@@ -137,8 +137,9 @@ const char *config_kbd_layout(const app_config_t *cfg);
 
 /* Preferences set on the device itself, by the UI. Same namespace as the rest
  * (so "Erase stored credentials" resets them too), but loaded and saved on
- * their own: the settings page never reads or writes them, and saving one
- * never rewrites the credentials. */
+ * their own, and saving one never rewrites the credentials. The settings page
+ * reads them only for a settings file, and a save from an imported one hands
+ * them to the UI through the state machine (ui_set_prefs), which stores them. */
 #define UI_PREFS_BRIGHTNESS_MAX     8
 #define UI_PREFS_DIM_NEVER          0 /* dim_s: the screen never dims */
 #define UI_PREFS_DIM_MIN_S          15
@@ -148,6 +149,14 @@ const char *config_kbd_layout(const app_config_t *cfg);
 #define UI_PREFS_DEFAULT_DIM_S      30
 #define UI_PREFS_DEFAULT_BEEP_VOL   65
 #define UI_PREFS_DEFAULT_BLUETOOTH  1
+
+/* The dimming times the Display screen offers (ui_settings.h's DIM_S): the
+ * only ones a settings file's save may set, so that the screen can name what
+ * is stored. */
+static inline bool ui_prefs_dim_offered(unsigned s)
+{
+    return s == UI_PREFS_DIM_NEVER || s == 15 || s == 30 || s == 60 || s == 300;
+}
 
 typedef struct {
     uint8_t  brightness;  /* 0..8, a step index; default 6 */

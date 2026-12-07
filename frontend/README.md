@@ -59,6 +59,53 @@ As a form would: `application/x-www-form-urlencoded`, built from the form's own 
 another checkout with `E2E_ROOT=/path/to/checkout bun run e2e` (it uses that checkout's page and mock), the same
 tests compare two versions of the page.
 
+## The settings file
+
+`src/lib/settingsfile.ts` writes and reads it; `src/components/SettingsFile.svelte` is its part of the page. The
+device never sees the file: an export is built in the browser from `/config` (hotspot) or `/unlock` (home network,
+asked again with the PIN, so the file is what the device has now, not what the page loaded), and an import fills the
+form, which **Save** sends as usual. Version 1, indented JSON, every key always present:
+
+```json
+{
+  "format": "vocakey-settings",
+  "version": 1,
+  "device": "VocaKey-A1B2",
+  "firmware": "1.0-0614a31",
+  "exported": "2026-12-07T10:00:00.000Z",
+  "wifi": { "network": "HomeWiFi", "password": "<the Wi-Fi password>" },
+  "transcription": {
+    "endpoint": "https://api.openai.com/v1/audio/transcriptions",
+    "model": "gpt-transcribe",
+    "language": "",
+    "apiKey": "<the API key>",
+    "acceptAnyCertificate": false
+  },
+  "keyboard": { "layout": "se-mac", "sendKey": "cmd-enter" },
+  "phrases": ["On my way!"],
+  "display": { "rotation": "auto", "brightness": 6, "alwaysOn": true, "dimAfterSeconds": 30 },
+  "sound": { "volume": 65 },
+  "bluetooth": { "on": true },
+  "updates": { "withoutAsking": false }
+}
+```
+
+`sendKey` is one of `enter`, `cmd-enter`, `ctrl-enter`, `shift-enter` (send_key_t's order); `rotation` one of
+`upright`, `upside-down`, `auto`; `dimAfterSeconds` 0 (never), 15, 30, 60 or 300, the choices the device's Display screen has; `brightness` 0 to 8; `volume` 0 to 100.
+An empty endpoint or model on the device is written as the default it stands for.
+
+Reading one checks every value against the firmware's own limits (the same `DEVICE` the fields' `maxlength` comes
+from, in bytes of UTF-8 as the device counts them) and refuses the whole file on any wrong type, length or range, or
+an unknown `format` or `version`. A layout, Send key or rotation this firmware lacks is the exception: that setting
+stays as it is, with a note. Display, Sound and the Bluetooth switch have no fields on the page: after an import, five
+hidden fields carry them in the save, `bright`, `aon`, `dim`, `beep` and `ble`, after `orient`. A save without them
+leaves the device's preferences alone; the device takes all five or refuses the save. `tests/settingsfile.test.ts`
+covers the reading; `e2e/` the dialog, the download, the paste and the exact bodies.
+
+The file never holds the Bluetooth pairings, and the page neither asks the device for them nor sends any. A file
+written by an earlier build of this page may have `identity` and `pairings` in `bluetooth`: reading it ignores them,
+as it ignores any key it does not know.
+
 ## tools/cdp.ts: the page in Chrome, a command at a time
 
 For testing by hand or by an agent: a small server keeps a Chrome running (headless unless `--headed`), and each

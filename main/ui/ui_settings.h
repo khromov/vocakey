@@ -1,7 +1,7 @@
 // ui_settings.h — Settings: a list of cards, and the screens they open.
 //
 //   Wi-Fi             the network, the settings page's address and PIN; New PIN; the setup hotspot
-//   Bluetooth         the keyboard link: on or off, pair a computer, forget it
+//   Bluetooth         the keyboard link: its name on the computer, on or off, pair a computer, forget it
 //   Keyboard layout   a picker over the layouts the settings page offers
 //   Send key          what the Send button strikes
 //   Display           brightness, whether a dimmed screen stays visible (Always On), when to dim, which way up
@@ -108,7 +108,8 @@ static const Picker PICK_ORIENT = {
       if (!DEMO) job_orient = ORIENTS[k];
     },
 };
-// How long the screen stays lit with nobody touching it; 0 — it never dims
+// How long the screen stays lit with nobody touching it; 0 — it never dims. A settings file may hold only these
+// (config_store.h's ui_prefs_dim_offered, frontend/src/lib/settingsfile.ts's DIM_CHOICES)
 static const uint16_t DIM_S[5] = {15, 30, 60, 300, UI_PREFS_DIM_NEVER};
 static const char *const DIM_NAMES[5] = {"15 seconds", "30 seconds", "1 minute", "5 minutes", "Never"};
 static int dim_index() {
@@ -212,9 +213,11 @@ static void wifi_draw() {
 static const HaloScreen WIFI_SCREEN = {wifi_enter, wifi_update, wifi_layout, wifi_draw, false, 0};
 
 // ---------- Bluetooth ----------
+// Under the title, the name the computer's Bluetooth list shows for this keyboard (DEV_NAME: the device's name, the
+// setup hotspot's too), in every state: what to look for when pairing, and which device it is among the computer's.
 // The switch decides where typing goes: on, with a computer paired, always over Bluetooth, whether or not a USB cable
 // is in; off (or on with nothing paired yet), over USB. Under it, the link and what can be done about it
-static Item bt_head, bt_state, bt_note[2];
+static Item bt_head, bt_as, bt_name, bt_state, bt_note[2];
 static Option bt_switch;
 static Button bt_pair, bt_forget;
 static float bt_confirm;  // seconds left in which a second tap on Forget does it
@@ -246,11 +249,32 @@ static void bt_update(float dt) {
   }
 #endif
 }
+#if CONFIG_VOCAKEY_ENABLE_BLE
+static char bt_name_s[PROV_AP_SSID_CAP];  // the name as shown (demo mode's, from `ui hotspot`, may be any SSID)
+static char bt_look_s[48];                // "Look for <name> in"
+// A line of two strings, centred together, each in its own colour
+static void label2(HaloItem &a, HaloItem &b, const HaloView &v, const HaloFont &f, float mid, const char *sa,
+                   const char *sb, float y, uint32_t ca, uint32_t cb) {
+  const float wa = halo_text_width(f, sa), x = CX - (wa + halo_text_width(f, sb)) / 2;
+  text_mid(a, f, sa, mid, x, y, 1, ca, 1, &halo_black);
+  text_mid(b, f, sb, mid, x + wa, y, 1, cb, 1, &halo_black);
+  a.align = b.align = 0, a.on_black = b.on_black = true, a.spacing = b.spacing = 0;
+  halo_view_commit(a, v), halo_view_commit(b, v);
+}
+#endif
 static void bt_layout(const HaloView &v0) {
   const HaloView v = shifted(v0);
   bt_laid = true;
-  label(bt_head, v, t_title, MID_TITLE, "Bluetooth", 44, TEXT);
+  label(bt_head, v, t_title, MID_TITLE, "Bluetooth", 42, TEXT);
 #if CONFIG_VOCAKEY_ENABLE_BLE
+  // "Shown as VocaKey-A1B2": the words grey, the name white. Cut to fit only in demo mode, whose name `ui hotspot`
+  // may make any length; the real one is 12 characters
+  static const char AS[] = "Shown as ";
+  text_fit(bt_name_s, sizeof(bt_name_s), t20, DEV_NAME(), OPT_W - halo_text_width(t20, AS));
+  label2(bt_as, bt_name, v, t20, MID20, AS, bt_name_s, 82, DIM, TEXT);
+  char look[sizeof(bt_name_s) + 16];
+  snprintf(look, sizeof(look), "Look for %s in", bt_name_s);
+  text_fit(bt_look_s, sizeof(bt_look_s), t20, look, OPT_W);
   const bool on = prefs.bluetooth, bonded = on && I.ble_bonded;
   const bool pairing = on && M.ble == BLE_KBD_PAIRABLE, linked = on && M.ble == BLE_KBD_CONNECTED;
   // Just switched on: the stack starts and a paired computer reconnects within a second or so. Say only that until
@@ -265,7 +289,7 @@ static void bt_layout(const HaloView &v0) {
                    : linked   ? "All typing goes here, with"
                    : starting ? ""
                    : bonded   ? (pairing ? "Pairing is open: another" : "The paired computer is away")
-                   : pairing  ? "Look for VocaKey Keyboard in"
+                   : pairing  ? bt_look_s
                               : "Pair a computer to type";
   const char *n1 = !on        ? ""
                    : linked   ? "or without a USB cable"
@@ -273,10 +297,10 @@ static void bt_layout(const HaloView &v0) {
                    : bonded   ? (pairing ? "computer can pair now" : "or has Bluetooth off")
                    : pairing  ? "the computer's Bluetooth list"
                               : "without a USB cable";
-  option_layout(bt_switch, v, 106, "Bluetooth", nullptr, on ? 1 : 0, bt_dt);
-  label(bt_state, v, t24, MID24, state, 166, linked ? C_ACCENT : TEXT);
-  label(bt_note[0], v, t20, MID20, n0, 210, DIM);
-  label(bt_note[1], v, t20, MID20, n1, 238, DIM);
+  option_layout(bt_switch, v, 134, "Bluetooth", nullptr, on ? 1 : 0, bt_dt);
+  label(bt_state, v, t24, MID24, state, 192, linked ? C_ACCENT : TEXT);
+  label(bt_note[0], v, t20, MID20, n0, 228, DIM);
+  label(bt_note[1], v, t20, MID20, n1, 254, DIM);
   // One connection at a time, and a connected board does not advertise: a new computer can only pair while the
   // paired one is away, so with it connected the button has nothing to do
   const bool can_pair = on && !linked && !pairing;
@@ -294,6 +318,7 @@ static void bt_layout(const HaloView &v0) {
 static void bt_draw() {
   halo_item_draw(bt_head), halo_item_draw(bt_state), halo_item_draw(bt_note[0]), halo_item_draw(bt_note[1]);
 #if CONFIG_VOCAKEY_ENABLE_BLE
+  halo_item_draw(bt_as), halo_item_draw(bt_name);
   option_draw(bt_switch);
   button_draw(bt_pair), button_draw(bt_forget);
 #endif
@@ -317,6 +342,8 @@ static void display_enter() {
 }
 static void display_update(float dt) {
   dp_dt = dt;
+  // Brightness set from elsewhere while this is open (a settings file): the slider follows, unless a finger holds it
+  if (!dp_slider.armed && dp_slider.value != prefs.brightness) slider_set(dp_slider, prefs.brightness);
   if (slider_update(dp_slider, dt)) prefs.brightness = dp_slider.value, prefs_changed();  // ui_power.h follows it
   if (option_update(dp_opt[0], dt)) prefs.always_on = !prefs.always_on, prefs_changed();
   if (option_update(dp_opt[1], dt)) pick_open(PICK_DIM);
@@ -355,6 +382,8 @@ static void sound_enter() {
   slider_init(so_slider, VOL_STEPS, volume_step());
 }
 static void sound_update(float dt) {
+  // As Display's slider: the volume set from elsewhere while this is open
+  if (!so_slider.armed && so_slider.value != volume_step()) slider_set(so_slider, volume_step());
   if (slider_update(so_slider, dt)) {
     prefs.beep_volume = (uint8_t)lroundf(so_slider.value * 100.0f / VOL_STEPS);
     prefs_changed();

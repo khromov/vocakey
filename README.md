@@ -82,13 +82,15 @@ it raises its own Wi-Fi network and shows a QR code.
 
 1. Scan the QR code, or join `VocaKey-XXXX` with the eight-digit password on
    screen. That password is regenerated from the hardware RNG every boot.
+   `VocaKey-XXXX` is the device's name, four hex digits from its MAC address,
+   the same every boot; the Bluetooth keyboard has the same name.
 2. A setup page opens by itself. Pick your Wi-Fi from the nearby networks (or
    type its name), paste an API key if your service needs one, and choose the
    keyboard layout your computer is set to. The endpoint, model and language
    are under **Transcription**, set to OpenAI's by default. If the computer will be
    reached over Bluetooth rather than a USB cable, the page's **Bluetooth**
-   section says the device is ready to pair: pair "VocaKey Keyboard" from the
-   computer now, or later.
+   section says the device is ready to pair: pair it from the computer now, or
+   later. It is listed under the hotspot's name, `VocaKey-XXXX`.
 3. The device saves the settings and joins your network. It does not reboot:
    on this board a software reset powers it off.
 
@@ -108,6 +110,25 @@ own preferences and any Bluetooth pairings.
 The page also has the device's **Bluetooth** screen: the switch, what the link
 is doing, **Pair a computer** and **Forget computer**. Those act at once, as
 they do on the device, rather than on Save.
+
+**Settings file.** Under **Settings file**, near the bottom of the page,
+**Export settings** saves everything the device has stored to a file named for
+it, `vocakey-XXXX-settings.json`: the Wi-Fi network and its password, the
+transcription service with its API key, the keyboard layout, the Send key, the
+phrases, Update firmware without asking, and what is set on the device itself
+(Display, Sound and the Bluetooth switch). It asks first, because the file
+holds the Wi-Fi password and the API key as plain text: keep it as you would
+keep the key. **Import settings** fills the page in from a file; nothing
+changes on the device until you tap **Save**, which applies it as any save
+does (after the dictation under way, if there is one). The file can come from
+another VocaKey, to set a new one up like an old one. The PIN is not in it,
+nor the Bluetooth pairing, nor anything the device finds out for itself (the
+networks nearby, whether a computer is connected). So after an erase, an
+import brings every setting back but not the pairing: remove the device from
+the computer's Bluetooth settings, then pair it again as the first time. A
+phone's sign-in sheet, where the setup page usually opens, may neither save
+nor open files: **No file? Show the text** shows the file's text to copy, and
+**Paste a file's text instead** takes it back.
 
 ## Using it
 
@@ -160,11 +181,16 @@ they do on the device, rather than on Save.
   on, with a computer paired, it types over Bluetooth and nowhere else, whether
   or not a USB cable is in (so it works the same on a computer's port, a
   charger, a power bank or its battery). Switched off, or on with nothing
-  paired yet, it types over USB. Pair
-  "VocaKey Keyboard" from the computer's Bluetooth settings. A new computer can
-  pair only while nothing is paired yet, in the first three minutes after
-  power-on, or for three minutes after **Pair a computer** on the device or on
-  its settings page.
+  paired yet, it types over USB. Pair it from the computer's Bluetooth
+  settings, where it is listed as `VocaKey-XXXX`: the name the Bluetooth
+  screen shows under its title ("Shown as"), the same as the setup hotspot's.
+  A new computer can pair only while nothing is paired yet, in the first three
+  minutes after power-on, or for three minutes after **Pair a computer** on the
+  device or on its settings page.
+  Earlier firmware called the keyboard "VocaKey Keyboard". A computer that
+  paired with it under that name may go on showing the old name until you
+  remove the device there and pair it again; it still connects and types
+  meanwhile, since the pairing itself is kept.
   There is one connection at a time, so a second computer can pair only while
   the first is not connected (that button is unavailable while it is). The
   Bluetooth icon next to USB is blue while pairing is open and green while a
@@ -231,7 +257,8 @@ typed into the host.**
 | Phrases: up to ten, typed and sent with one tap | ✅ implemented; hardware validation pending |
 | PWR hold to power off after 4 s, with a countdown on screen | ✅ the PMIC's setting and the countdown on hardware; the hold itself, with a finger on the button: hardware validation pending |
 | Settings page on the LAN, PIN first | ✅ on hardware, from Chromium and WebKit; on a phone: validation pending |
-| Bluetooth on the settings page | ✅ on hardware: the state and the switch, from Chromium and WebKit; Pair and Forget against a mock device only |
+| Bluetooth on the settings page | ✅ on hardware: the state and the switch, from Chromium and WebKit; Forget from Chromium; Pair against a mock device only |
+| Settings file: export and import on the settings page | ✅ on hardware, on the home network, from Chromium: export, an import that changed the device's own preferences, and an import back that left every setting as it was; the hotspot and a phone's sign-in sheet: validation pending |
 | The Bluetooth screen opening when there is no computer to type into | ✅ the screen opening, on hardware; a real press with no computer: validation pending |
 | Upright, upside down, and auto-flip (QMI8658) | ✅ implemented; hardware validation pending |
 | Selectable keyboard layouts — 14, see below | ✅ implemented; macOS tables checked against macOS's own layout data, hardware validation pending |
@@ -424,6 +451,7 @@ components/core/   pure C, no esp_* headers, host-testable
   formdec.c        setup-portal form parsing; untrusted input
   phrases.c        the settings page's phrase fields: tidied, gaps closed
   menukey.c        BOOT and PWR in a menu: which is on top, whose press it is, what it does
+  devname.c        the device's name, VocaKey-A1B2: the hotspot's and the Bluetooth keyboard's
   dnsreply.c       captive-portal DNS; untrusted input, fuzzed
   wav.c  multipart.c  jsonesc.c
 
@@ -451,7 +479,8 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   stt_client.c     streams multipart straight out of PSRAM; never copies the WAV;
                    resumes the last upload's TLS session
   hid_kbd.c        composite CDC + HID, so installing HID does not blind the console
-  ble_kbd.c        Bluetooth LE keyboard (NimBLE), with a gated pairing window
+  ble_kbd.c        Bluetooth LE keyboard (NimBLE), with a gated pairing window;
+                   named after the device (net_wifi.c's net_device_name())
   beeper.c         press/release tones; the board has no haptics
   diagnostics.c    heartbeat: names whichever task has wedged
   psram_task.h     a task with its stack in PSRAM, for tasks that never touch flash
