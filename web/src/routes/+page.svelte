@@ -9,7 +9,9 @@
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { dev } from '$app/env';
 	import { CHAPTERS } from '#lib/story.ts';
+	import { copy } from '#lib/copy.svelte.ts';
 	import type { ScreenPlayer } from '#lib/screen/types.ts';
 	import { createScreenPlayer } from '#lib/screen/player.ts';
 	import { trackChapter, snapToSteps, smoothstep, type ChapterTracker } from '#lib/scroll.ts';
@@ -21,7 +23,7 @@
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
 	import SiteFooter from '#lib/components/SiteFooter.svelte';
 	import PriceBadge, { ON_DEVICE } from '#lib/components/PriceBadge.svelte';
-
+	import CopyToggle from '#lib/components/CopyToggle.svelte';
 
 	// The player is an outside object with getters: kept raw, never proxied
 	let player = $state.raw<ScreenPlayer>();
@@ -113,6 +115,7 @@
 		<div class="steps">
 			{#each CHAPTERS as ch, i (ch.id)}
 				{@const s = live ? copyStyle(i, chapter) : undefined}
+				{@const words = copy.text.story[ch.id]}
 				<article class="step" data-step={i} aria-labelledby="chapter-{ch.id}">
 					<div class="rail">
 						<div
@@ -122,9 +125,9 @@
 							style:--slide={s ? `${s.slide}px` : null}
 						>
 							<!-- Only the first screen needs telling that the story goes on below -->
-							{#if i === 0}<p class="hint mono" aria-hidden="true">(Scroll)</p>{/if}
-							<Headline text={ch.headline} level={i === 0 ? 1 : 2} id="chapter-{ch.id}" />
-							<p class="lede">{ch.body}</p>
+							{#if i === 0}<p class="hint mono" aria-hidden="true">{copy.text.scrollHint}</p>{/if}
+							<Headline text={words.headline} level={i === 0 ? 1 : 2} id="chapter-{ch.id}" />
+							<p class="lede">{words.body}</p>
 						</div>
 					</div>
 					{#if i === 0 && player}
@@ -153,6 +156,9 @@
 </main>
 
 <SiteFooter />
+
+<!-- Development only: switches the copy between its two sets (#lib/copy.svelte.ts) -->
+{#if dev}<CopyToggle />{/if}
 
 <style>
 	/*

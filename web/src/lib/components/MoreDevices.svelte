@@ -9,6 +9,7 @@
 -->
 <script lang="ts">
 	import { REPO } from '#lib/site.ts';
+	import { copy, lines } from '#lib/copy.svelte.ts';
 	type Shape = 'round' | 'watch' | 'square';
 
 	const SHAPES: { shape: Shape; label: string }[] = [
@@ -31,12 +32,15 @@
 			.join('&');
 		return `${repo}/issues/new?${query}`;
 	}
+
+	const t = $derived(copy.text.devices);
+	const title = $derived(lines(t.title));
 </script>
 
 <section id="devices" class="devices" aria-labelledby="devices-title">
 	<header class="words">
-		<h3 id="devices-title" class="display">More devices <em>soon.</em></h3>
-		<p class="body">VocaKey is coming to other boards. Tell us which one you’d like next.</p>
+		<h3 id="devices-title" class="display">{title[0]}{#if title[1]}{' '}<em>{title[1]}</em>{/if}</h3>
+		<p class="body">{t.body}</p>
 	</header>
 
 	<ul class="shelf" aria-label="Coming soon">
@@ -51,7 +55,7 @@
 					{/if}
 					<div class="case">
 						<div class="screen">
-							<span class="soon mono">Coming soon</span>
+							<span class="soon mono">{t.comingSoon}</span>
 						</div>
 						{#if shape === 'watch'}
 							<span class="key crown"></span>
@@ -67,7 +71,7 @@
 
 	<p class="ask">
 		<a class="button" href={SUGGEST}>
-			Suggest a device
+			{t.suggest}
 			<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
 				<path
 					d="M5 11 11 5M6 4.5h5.5V10"

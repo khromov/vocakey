@@ -6,12 +6,17 @@
 	import { onMount } from 'svelte';
 	import { stillUrl, SETUP_STILL_2X } from '#lib/screen/frames.ts';
 	import FlatDevice from '#lib/components/FlatDevice.svelte';
+	import { copy, around, lines, LINKED } from '#lib/copy.svelte.ts';
 
 	onMount(() => {
 		// Registers <esp-web-install-button>. Until then the element is inert and only its "activate" slot shows.
 		import('esp-web-tools').catch((err) => console.warn('The installer did not load', err));
 	});
 
+	const t = $derived(copy.text.install);
+	// The board's sentence, cut around its name (a link) and then its price
+	const board = $derived(around(t.board.body, LINKED.board));
+	const price = $derived(around(board[2], LINKED.price));
 </script>
 
 <svelte:head>
@@ -22,19 +27,20 @@
 <section id="install" class="install" aria-labelledby="install-title">
 	<div>
 		<header class="intro">
-			<h2 id="install-title" class="title display">Set it up<br /> in a minute.</h2>
+			<h2 id="install-title" class="title display">
+				{#each lines(t.title) as line, i (i)}{#if i > 0}<br />{' '}{/if}{line}{/each}
+			</h2>
 		</header>
 
 		<ol class="steps">
 			<li class="step">
 				<span class="num display" aria-hidden="true">01</span>
 				<div class="content">
-					<h3 class="display">Get the board</h3>
-					<!-- Waveshare lists it at $27.99 to $29.99 -->
+					<h3 class="display">{t.board.title}</h3>
 					<p>
-						VocaKey runs on Waveshare’s
-						<a href="https://www.waveshare.com/esp32-s3-touch-amoled-1.8.htm">ESP32-S3-Touch-AMOLED-1.8</a>, V2 board
-						(about <span class="price">$30</span>).
+						{board[0]}<a href="https://www.waveshare.com/esp32-s3-touch-amoled-1.8.htm">{board[1]}</a>{price[0]}<span
+							class="price">{price[1]}</span
+						>{price[2]}
 					</p>
 				</div>
 			</li>
@@ -42,7 +48,7 @@
 			<li class="step">
 				<span class="num display" aria-hidden="true">02</span>
 				<div class="content">
-					<h3 class="display">Install it</h3>
+					<h3 class="display">{t.flash.title}</h3>
 					<div class="installer">
 						<esp-web-install-button manifest="manifest.json">
 							<button slot="activate" type="button" class="cta">
@@ -56,29 +62,26 @@
 										stroke-linejoin="round"
 									/>
 								</svg>
-								Install VocaKey
+								{t.flash.button}
 							</button>
-							<p slot="unsupported" class="unavailable">Installing needs Chrome or Edge on a computer.</p>
-							<p slot="not-allowed" class="unavailable">Installing needs this page over https.</p>
+							<p slot="unsupported" class="unavailable">{t.flash.unsupported}</p>
+							<p slot="not-allowed" class="unavailable">{t.flash.notAllowed}</p>
 						</esp-web-install-button>
-						<noscript><p class="unavailable">Installing needs JavaScript, in Chrome or Edge on a computer.</p></noscript>
+						<noscript><p class="unavailable">{t.flash.noScript}</p></noscript>
 					</div>
 					<!-- No browser named here: where it cannot install, the button shows the "unsupported" note -->
-					<p class="small">You need a USB-C cable that carries data.</p>
+					<p class="small">{t.flash.cable}</p>
 					<!-- A running VocaKey reads BOOT as talk and PWR as Undo; only BOOT held while it powers up enters
 					     download mode -->
-					<p class="small">
-						Updating? Switch it off (hold PWR until the screen goes dark), then hold BOOT, tap PWR, let go of BOOT,
-						and install.
-					</p>
+					<p class="small">{t.flash.updating}</p>
 				</div>
 			</li>
 
 			<li class="step">
 				<span class="num display" aria-hidden="true">03</span>
 				<div class="content">
-					<h3 class="display">Scan the code</h3>
-					<p>Scan it with your phone to join its Wi-Fi, then choose your Wi-Fi and add your API key.</p>
+					<h3 class="display">{t.setup.title}</h3>
+					<p>{t.setup.body}</p>
 				</div>
 				<!-- The device as it greets you, its setup screen in the flat drawing the 60 fps callout uses. In the
 				     prerendered markup, so it holds its space from the start and shows without scripts -->

@@ -14,6 +14,7 @@
 	import serifItalicLatin from '@fontsource/instrument-serif/files/instrument-serif-latin-400-italic.woff2?url';
 	import interLatin from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url';
 	import type { LayoutProps } from './$types';
+	import { copy } from '#lib/copy.svelte.ts';
 
 	let { children }: LayoutProps = $props();
 
@@ -26,24 +27,23 @@
 	});
 
 	const SITE = 'https://khromov.github.io/vocakey/';
-	const TITLE = 'VocaKey: the open voice keyboard';
-	const DESCRIPTION =
-		'An open source device you talk to. Hold the button, speak, let go, and your words are typed into any app or AI agent, over USB or Bluetooth.';
+	const title = $derived(copy.text.meta.title);
+	const description = $derived(copy.text.meta.description);
 	const IMAGE_ALT =
 		'“The open voice keyboard.” beside VocaKey, a small black keyboard whose touchscreen says Ready, and a $30 price sticker.';
 </script>
 
 <svelte:head>
-	<title>{TITLE}</title>
-	<meta name="description" content={DESCRIPTION} />
+	<title>{title}</title>
+	<meta name="description" content={description} />
 	<link rel="canonical" href={SITE} />
 	<link rel="preload" as="font" type="font/woff2" crossorigin="anonymous" href={serifLatin} />
 	<link rel="preload" as="font" type="font/woff2" crossorigin="anonymous" href={serifItalicLatin} />
 	<link rel="preload" as="font" type="font/woff2" crossorigin="anonymous" href={interLatin} />
 	<meta property="og:type" content="website" />
 	<meta property="og:site_name" content="VocaKey" />
-	<meta property="og:title" content={TITLE} />
-	<meta property="og:description" content={DESCRIPTION} />
+	<meta property="og:title" content={title} />
+	<meta property="og:description" content={description} />
 	<meta property="og:url" content={SITE} />
 	<!-- The share image is static/og.png, rendered from the /og/ page by scripts/og.mjs. Crawlers need it absolute. -->
 	<meta property="og:image" content="{SITE}og.png" />
@@ -52,8 +52,8 @@
 	<meta property="og:image:height" content="630" />
 	<meta property="og:image:alt" content={IMAGE_ALT} />
 	<meta name="twitter:card" content="summary_large_image" />
-	<meta name="twitter:title" content={TITLE} />
-	<meta name="twitter:description" content={DESCRIPTION} />
+	<meta name="twitter:title" content={title} />
+	<meta name="twitter:description" content={description} />
 	<meta name="twitter:image" content="{SITE}og.png" />
 	<meta name="twitter:image:alt" content={IMAGE_ALT} />
 	<!-- Without scripts nothing adds the class, and the browser's own restore on reload is a jump anyway (base.css) -->

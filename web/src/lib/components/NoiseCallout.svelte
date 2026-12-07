@@ -290,6 +290,7 @@
 
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { copy } from '#lib/copy.svelte.ts';
 
 	let picture: HTMLDivElement;
 	let beforeCanvas: HTMLCanvasElement;
@@ -813,16 +814,14 @@
 		<h3 id="noise-title" class="display">
 			Crystal clear voice <span class="second">with <em>ClearVoice</em><span class="wink mono">(not trademark)</span></span>
 		</h3>
-		<p class="body">
-			Every dictation is cleaned up on the device before it's sent, so your speech service hears you loud and clear.
-		</p>
+		<p class="body">{copy.text.clearVoice.body}</p>
 	</header>
 
 	<!-- A picture of what the words say, so a screen reader skips it -->
 	<div class="picture" aria-hidden="true" bind:this={picture}>
 		<div class="panel before">
 			<div class="head">
-				<p class="label"><span class="mono">Before</span> <em>ClearVoice</em></p>
+				<p class="label"><span class="mono">{copy.text.clearVoice.before}</span> <em>ClearVoice</em></p>
 				<div class="meter">
 					<canvas bind:this={beforeMeter}></canvas>
 					{#if !live}
@@ -847,7 +846,7 @@
 		</div>
 		<div class="panel after">
 			<div class="head">
-				<p class="label"><span class="mono">After</span> <em>ClearVoice</em></p>
+				<p class="label"><span class="mono">{copy.text.clearVoice.after}</span> <em>ClearVoice</em></p>
 				<div class="meter">
 					<canvas bind:this={afterMeter}></canvas>
 					{#if !live}

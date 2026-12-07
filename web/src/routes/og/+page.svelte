@@ -7,7 +7,7 @@
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { CHAPTERS } from '#lib/story.ts';
+	import { copy } from '#lib/copy.svelte.ts';
 	import type { ScreenPlayer } from '#lib/screen/types.ts';
 	import { createScreenPlayer } from '#lib/screen/player.ts';
 	import { framing } from '#lib/stage/framing.ts';
@@ -105,8 +105,8 @@
 		<p class="wordmark display">VocaKey</p>
 
 		<div class="copy">
-			<Headline text={CHAPTERS[0].headline} level={1} />
-			<p class="line">An open source device you talk to.</p>
+			<Headline text={copy.text.story.hello.headline} level={1} />
+			<p class="line">{copy.text.meta.shareLine}</p>
 		</div>
 
 		<div class="price" style:left="{STICKER.x}px" style:top="{STICKER.y}px">

@@ -7,15 +7,8 @@
 	Generic on purpose: no product's look or wording. Paper and ink, the device's emerald as the one accent.
 -->
 <script lang="ts" module>
-	import {
-		CHAPTERS,
-		DICTATION,
-		MISTAKE,
-		PHRASE,
-		PHRASE_REPLY,
-		REPLY,
-		type ComputerAct
-	} from '#lib/story.ts';
+	import { CHAPTERS, type ComputerAct } from '#lib/story.ts';
+	import { COPY, copy, type CopySetName, type SiteCopy } from '#lib/copy.svelte.ts';
 
 	interface Message {
 		/** Stable per message, so a message already shown is not shown arriving again. */
@@ -59,10 +52,21 @@
 	 */
 	const OWN_CLOCK_WAIT = 0.5;
 
+	/** A copy set's conversation (#lib/copy.svelte.ts), with the typed messages already split into keys. */
+	interface Chat {
+		text: SiteCopy['chat'];
+		dictation: string[];
+		mistake: string[];
+		phrase: string[];
+	}
 	const keys = (s: string) => Array.from(s);
-	const DICTATION_KEYS = keys(DICTATION);
-	const MISTAKE_KEYS = keys(MISTAKE);
-	const PHRASE_KEYS = keys(PHRASE);
+	/** Every copy set's, made once: the card reads the active one every frame. */
+	const CHATS = Object.fromEntries(
+		Object.entries(COPY).map(([name, { chat }]) => [
+			name,
+			{ text: chat, dictation: keys(chat.dictation), mistake: keys(chat.mistake), phrase: keys(chat.phrase) }
+		])
+	) as Record<CopySetName, Chat>;
 
 	/** `all` typed in proportion to how far t is from `from` to `to`. */
 	function typedBy(all: string[], t: number, from: number, to: number): string {
@@ -72,19 +76,21 @@
 	}
 
 	/** A prompt sent at `at`, and the agent's side of it by time t: nothing, working, or its answer. */
-	function exchange(key: string, prompt: string, answer: string, t: number, at: number): Message[] {
+	function exchange(chat: Chat, key: string, prompt: string, answer: string, t: number, at: number): Message[] {
 		const you: Message = { key, who: 'you', text: prompt };
 		if (t < at + WORKING_AFTER) return [you];
 		const done = t >= at + ANSWER_AFTER;
-		return [you, { key: `${key}-agent`, who: 'agent', text: done ? answer : 'Working…', working: !done }];
+		return [you, { key: `${key}-agent`, who: 'agent', text: done ? answer : chat.text.working, working: !done }];
 	}
 
 	function cardAt(
+		chat: Chat,
 		act: ComputerAct,
 		t: number,
 		marks: Record<string, number> | undefined,
 		settled: boolean
 	): CardState {
+		const { dictation, mistake, reply, phrase, phraseReply } = chat.text;
 		const mark = (name: keyof typeof FALLBACK) => marks?.[name] ?? FALLBACK[name];
 		// With reduced motion every act is at rest, past all of its moments
 		if (settled) t = Infinity;
@@ -92,35 +98,35 @@
 			case 'type': {
 				const from = mark('typing');
 				const to = mark('typed');
-				const text = typedBy(DICTATION_KEYS, t, from, to);
+				const text = typedBy(chat.dictation, t, from, to);
 				return { thread: [], text, keys: t >= from && t < to, enter: false };
 			}
 			case 'send': {
 				const at = mark('send');
-				if (t < at) return { thread: [], text: DICTATION, keys: false, enter: false };
-				const thread = exchange('d', DICTATION, REPLY, t, at);
+				if (t < at) return { thread: [], text: dictation, keys: false, enter: false };
+				const thread = exchange(chat, 'd', dictation, reply, t, at);
 				return { thread, text: '', keys: false, enter: t < at + ENTER_SECONDS };
 			}
 			case 'undo': {
 				// The exchange from the chapter before stays in the thread
 				const at = mark('undo');
-				const thread = exchange('d', DICTATION, REPLY, Infinity, 0);
-				if (t < at) return { thread, text: MISTAKE, keys: false, enter: false };
-				const gone = Math.ceil((MISTAKE_KEYS.length * (t - at)) / UNDO_SECONDS);
-				const left = Math.max(0, MISTAKE_KEYS.length - gone);
-				return { thread, text: MISTAKE_KEYS.slice(0, left).join(''), keys: left > 0, enter: false };
+				const thread = exchange(chat, 'd', dictation, reply, Infinity, 0);
+				if (t < at) return { thread, text: mistake, keys: false, enter: false };
+				const gone = Math.ceil((chat.mistake.length * (t - at)) / UNDO_SECONDS);
+				const left = Math.max(0, chat.mistake.length - gone);
+				return { thread, text: chat.mistake.slice(0, left).join(''), keys: left > 0, enter: false };
 			}
 			case 'phrases': {
 				// A fresh conversation: the list is open on the screen, and the card stays short until the phrase goes out
 				const tap = mark('tap');
 				const sent = Math.max(mark('sent'), tap);
 				if (t >= sent) {
-					const thread = exchange('p', PHRASE, PHRASE_REPLY, t, sent);
+					const thread = exchange(chat, 'p', phrase, phraseReply, t, sent);
 					return { thread, text: '', keys: false, enter: t < sent + ENTER_SECONDS };
 				}
 				const from = tap + PHRASE_AFTER;
 				const to = Math.min(from + PHRASE_SECONDS, sent);
-				return { thread: [], text: typedBy(PHRASE_KEYS, t, from, to), keys: t >= from && t < to, enter: false };
+				return { thread: [], text: typedBy(chat.phrase, t, from, to), keys: t >= from && t < to, enter: false };
 			}
 		}
 	}
@@ -129,9 +135,6 @@
 	function look(c: CardState): string {
 		return `${c.text}\u0000${+c.keys}${+c.enter}${c.thread.map((m) => `${m.key}${m.working ? '…' : ''}`).join(',')}`;
 	}
-
-	/** The empty composer's hint. */
-	const PLACEHOLDER = 'Talk to your agent…';
 
 	const ACTS = new Set<string>(CHAPTERS.flatMap((c) => (c.computer ? [c.computer] : [])));
 	const isAct = (s: string): s is ComputerAct => ACTS.has(s);
@@ -166,7 +169,7 @@
 		/** The act playing on the card's own clock, and that clock, s. */
 		let ownAct: ComputerAct | undefined;
 		let ownT = 0;
-		let shown = look(card);
+		let shown = copy.set + look(card);
 		const tick = (now: number) => {
 			raf = requestAnimationFrame(tick);
 			const dt = last ? Math.min(0.1, Math.max(0, (now - last) / 1000)) : 0;
@@ -202,8 +205,9 @@
 				} else ownAct = undefined;
 			}
 			if (!act) return;
-			const next = cardAt(act, t, player?.marks[act], reducedMotion);
-			const key = look(next);
+			// The copy set is part of the look: switching it (in development) shows the other set's messages at once
+			const next = cardAt(CHATS[copy.set], act, t, player?.marks[act], reducedMotion);
+			const key = copy.set + look(next);
 			if (key !== shown) {
 				shown = key;
 				card = next;
@@ -247,7 +251,7 @@
 	style:visibility={presence === 0 ? 'hidden' : null}
 	style:--lift="{reducedMotion ? 0 : (1 - presence) * 14}px"
 >
-	<p class="caption mono">On your computer</p>
+	<p class="caption mono">{copy.text.chat.caption}</p>
 	<div class="thread">
 		{#each card.thread as m (m.key)}
 			<div class="row {m.who}" in:open>
@@ -258,7 +262,7 @@
 		{/each}
 	</div>
 	<div class="composer">
-		<span class="text" data-placeholder={card.text ? null : PLACEHOLDER}>
+		<span class="text" data-placeholder={card.text ? null : copy.text.chat.placeholder}>
 			{card.text}<span class="caret" class:keys={card.keys || reducedMotion}></span>
 		</span>
 		<!-- Enter: what Send strikes. Ready while there is something to send, lit for a moment as it goes. -->

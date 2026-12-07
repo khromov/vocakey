@@ -9,13 +9,16 @@
 -->
 <script lang="ts">
 	import { REPO } from '#lib/site.ts';
+	import { copy, lines } from '#lib/copy.svelte.ts';
 	import { onMount } from 'svelte';
 
-	// "Works with" is all the page claims for any of them
+	const t = $derived(copy.text.speech);
+	const title = $derived(lines(t.title));
+	// "Works with" is all the page claims for any of them. `title` names the group's label in the copy.
 	const GROUPS = [
-		{ id: 'speech-cloud', title: 'In the cloud', services: ['OpenAI', 'Groq'] },
-		{ id: 'speech-local', title: 'On your own network', services: ['Ollama', 'Speaches'] }
-	];
+		{ id: 'speech-cloud', title: 'cloud', services: ['OpenAI', 'Groq'] },
+		{ id: 'speech-local', title: 'local', services: ['Ollama', 'Speaches'] }
+	] as const;
 	/** Every bubble's place in the rise-in, across both groups, so they come in one after another. */
 	const order = (g: number, k: number): number =>
 		GROUPS.slice(0, g).reduce((n, group) => n + group.services.length, 0) + k;
@@ -47,15 +50,15 @@
 
 <section id="speech" class="speech" aria-labelledby="speech-title">
 	<header class="words">
-		<h3 id="speech-title" class="display">Choose who <em>listens.</em></h3>
-		<p class="body">OpenAI by default. Or a server on your own network, so your voice stays at home.</p>
+		<h3 id="speech-title" class="display">{title[0]}{#if title[1]}{' '}<em>{title[1]}</em>{/if}</h3>
+		<p class="body">{t.body}</p>
 	</header>
 
 	<div class="cloud" class:armed class:shown bind:this={cloud}>
 		<div class="groups">
 			{#each GROUPS as group, g (group.id)}
 				<div class="group">
-					<p id={group.id} class="group-title">{group.title}</p>
+					<p id={group.id} class="group-title">{t[group.title]}</p>
 					<ul aria-labelledby={group.id}>
 						{#each group.services as name, k (name)}
 							<li style:--i={order(g, k)}>
@@ -70,7 +73,7 @@
 		<ul class="rest">
 			<li class="any" style:--i={COUNT}>
 				<a class="bubble" href={ENDPOINTS_DOC}>
-					<span class="name">Any OpenAI-compatible transcription API</span>
+					<span class="name">{t.any}</span>
 					<span class="visually-hidden">: how to set one up</span>
 					<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
 						<path

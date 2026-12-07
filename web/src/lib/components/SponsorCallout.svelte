@@ -4,13 +4,17 @@
 -->
 <script lang="ts">
 	import { SPONSORS } from '#lib/site.ts';
+	import { copy, lines } from '#lib/copy.svelte.ts';
+
+	const t = $derived(copy.text.sponsor);
+	const title = $derived(lines(t.title));
 </script>
 
 <section id="sponsor" class="sponsor" aria-labelledby="sponsor-title">
-	<h3 id="sponsor-title" class="display">Keep it <em>going.</em></h3>
+	<h3 id="sponsor-title" class="display">{title[0]}{#if title[1]}{' '}<em>{title[1]}</em>{/if}</h3>
 
 	<div class="ask">
-		<p class="body">The software is free. Sponsoring pays for the time it takes.</p>
+		<p class="body">{t.body}</p>
 		<p class="row">
 			<a class="button" href={SPONSORS}>
 				<svg class="heart" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
@@ -19,7 +23,7 @@
 						fill="currentColor"
 					/>
 				</svg>
-				Sponsor on GitHub
+				{t.button}
 			</a>
 		</p>
 	</div>

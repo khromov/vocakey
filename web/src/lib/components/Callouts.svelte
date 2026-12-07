@@ -16,12 +16,17 @@
 	import { onMount } from 'svelte';
 	import { asset } from '$app/paths';
 	import { REPO } from '#lib/site.ts';
+	import { copy, around, LINKED } from '#lib/copy.svelte.ts';
 	import SpeechServices from '#lib/components/SpeechServices.svelte';
 	import Accessorize from '#lib/components/Accessorize.svelte';
 	import NoiseCallout from '#lib/components/NoiseCallout.svelte';
 	import MoreDevices from '#lib/components/MoreDevices.svelte';
 	import SponsorCallout from '#lib/components/SponsorCallout.svelte';
 
+
+	const t = $derived(copy.text);
+	/** The open source point, cut around "on GitHub": a link */
+	const github = $derived(around(t.points.openSource.body, LINKED.github));
 
 	let video: HTMLVideoElement;
 	let playing = $state(false);
@@ -76,10 +81,8 @@
 	<div class="smooth">
 		<div class="words">
 			<p class="figure display" aria-hidden="true">60<span class="unit mono">fps</span></p>
-			<h3 class="display">Butter smooth UI.</h3>
-			<p class="body">
-				Every screen runs at 60 frames a second, so lists glide under your thumb the way they do on a phone.
-			</p>
+			<h3 class="display">{t.smooth.title}</h3>
+			<p class="body">{t.smooth.body}</p>
 		</div>
 
 		<figure class="device">
@@ -116,7 +119,7 @@
 						<path d="M2.5 1.2 10.5 6l-8 4.8z" fill="currentColor" />
 					{/if}
 				</svg>
-				{playing ? 'Pause' : 'Play'}
+				{playing ? t.smooth.pause : t.smooth.play}
 			</button>
 		</figure>
 	</div>
@@ -128,13 +131,12 @@
 
 	<ul class="points">
 		<li>
-			<h3 class="display">Your keyboard layout</h3>
-			<!-- keymap_layouts[] in components/core/keymap.c -->
-			<p>Fourteen layouts, so accents and symbols come out right.</p>
+			<h3 class="display">{t.points.layouts.title}</h3>
+			<p>{t.points.layouts.body}</p>
 		</li>
 		<li>
-			<h3 class="display">Open source</h3>
-			<p>All of it is <a href={REPO}>on GitHub</a>. Change what you like.</p>
+			<h3 class="display">{t.points.openSource.title}</h3>
+			<p>{github[0]}<a href={REPO}>{github[1]}</a>{github[2]}</p>
 		</li>
 	</ul>
 </section>

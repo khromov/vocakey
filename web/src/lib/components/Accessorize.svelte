@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
 	import { asset } from '$app/paths';
+	import { copy } from '#lib/copy.svelte.ts';
 
 	/**
 	 * The grip's photo: put the file in web/static/media/ (4:3, about 1600 x 1200, a JPEG) and set its path here, e.g.
@@ -30,14 +31,14 @@
 				<span class="corner tr"></span>
 				<span class="corner bl"></span>
 				<span class="corner br"></span>
-				<p class="mono">(Photo soon)</p>
+				<p class="mono">{copy.text.grip.photoSoon}</p>
 			</div>
 		{/if}
 	</figure>
 
 	<div class="words">
-		<h3 id="accessorize-title" class="display">Accessorize.</h3>
-		<p class="body">A 3D-printed grip makes it nicer to hold while you talk.</p>
+		<h3 id="accessorize-title" class="display">{copy.text.grip.title}</h3>
+		<p class="body">{copy.text.grip.body}</p>
 	</div>
 </section>
 

@@ -1,11 +1,16 @@
 <script lang="ts">
 	import { REPO } from '#lib/site.ts';
-	const LINKS = [
-		{ label: 'GitHub', href: REPO },
-		{ label: 'Hardware', href: `${REPO}/blob/main/docs/hardware.md` },
-		{ label: 'Security', href: `${REPO}/blob/main/docs/security.md` },
-		{ label: 'Custom endpoints', href: `${REPO}/blob/main/docs/custom-endpoints.md` }
-	];
+	import { copy, around, LINKED } from '#lib/copy.svelte.ts';
+
+	const t = $derived(copy.text.footer);
+	const LINKS = $derived([
+		{ label: t.github, href: REPO },
+		{ label: t.hardware, href: `${REPO}/blob/main/docs/hardware.md` },
+		{ label: t.security, href: `${REPO}/blob/main/docs/security.md` },
+		{ label: t.endpoints, href: `${REPO}/blob/main/docs/custom-endpoints.md` }
+	]);
+	/** The credit, cut around the earlier project's name: a link */
+	const credit = $derived(around(t.credit, LINKED.taptalk));
 </script>
 
 <footer>
@@ -19,7 +24,7 @@
 			</ul>
 		</nav>
 		<p class="credit mono">
-			Based on <a href="https://github.com/jrfferreira/taptalk-keyboard">TapTalk Keyboard</a> by João Ferreira
+			{credit[0]}<a href="https://github.com/jrfferreira/taptalk-keyboard">{credit[1]}</a>{credit[2]}
 		</p>
 	</div>
 </footer>

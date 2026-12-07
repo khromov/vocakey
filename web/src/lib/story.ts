@@ -1,6 +1,6 @@
 // The scroll story, one entry per chapter. The page lays out one step per chapter; the 3D stage and the device's
-// screen read the same list, so a chapter's words, what its screen shows and what happens around the device stay
-// together. Poses live in stage/poses.ts, keyed by chapter id.
+// screen read the same list, so what a chapter's screen shows and what happens around the device stay together. Its
+// words (headline and body) live in copy.svelte.ts and its poses in stage/poses.ts, both keyed by chapter id.
 //
 // Scroll position is a single number, `chapter`: 0 when the first step is centred in the viewport, 1 when the second
 // is, and so on up to CHAPTERS.length - 1. Fractions are in between. (See scroll.ts.)
@@ -23,12 +23,10 @@ export type ScreenScene =
  */
 export type ComputerAct = 'type' | 'send' | 'undo' | 'phrases';
 
+export type ChapterId = 'hello' | 'talk' | 'type' | 'send' | 'undo' | 'usb' | 'pair' | 'phrases';
+
 export interface Chapter {
-	id: string;
-	/** Two lines at most; '\n' breaks the line. */
-	headline: string;
-	/** One sentence, two at most. */
-	body: string;
+	id: ChapterId;
 	screen: ScreenScene;
 	computer?: ComputerAct;
 	/** A USB-C cable plugged into the device's right edge. */
@@ -42,73 +40,41 @@ export interface Chapter {
 export const CHAPTERS: Chapter[] = [
 	{
 		id: 'hello',
-		headline: 'The open\nvoice keyboard.',
-		body: 'An open source device you talk to. Hold the button, say it, let go, and the words land wherever your cursor is.',
 		screen: 'boot'
 	},
 	{
 		id: 'talk',
-		headline: 'Hold\nto talk.',
-		body: 'Hold the big button, or the one on the side, then just talk.',
 		screen: 'talk',
 		bootKey: true
 	},
 	{
 		id: 'type',
-		headline: 'Let go.\nIt types.',
-		body: 'Your words arrive as keystrokes, in any app, as if you had typed them yourself.',
 		screen: 'type',
 		computer: 'type'
 	},
 	{
 		id: 'send',
-		headline: 'Send it.',
-		body: 'Send presses Enter, so your prompt goes straight to the agent.',
 		screen: 'send',
 		computer: 'send'
 	},
 	{
 		id: 'undo',
-		headline: 'Made a\nmistake?',
-		body: 'Undo deletes what you just said. Tap again to go further back.',
 		screen: 'undo',
 		computer: 'undo'
 	},
 	{
 		id: 'usb',
-		headline: 'Plug it in.',
-		body: 'Your computer sees an ordinary keyboard. No app, no driver.',
 		screen: 'usb',
 		cable: true
 	},
 	{
 		id: 'pair',
-		headline: 'Or cut\nthe cord.',
-		body: 'Pair it over Bluetooth once, and it reconnects by itself.',
 		screen: 'pair',
 		rings: true
 	},
 	{
 		id: 'phrases',
-		headline: 'Say it\nonce.',
-		body: 'Save up to ten phrases on the settings page. Open Phrases on the device, tap one, and it’s typed and sent.',
 		screen: 'phrases',
 		computer: 'phrases'
 	}
 ];
-
-// The card's conversation with an agent. Each short enough for one line in the card, at its narrowest too (about
-// 270px of text), and the typed ones to type in step with the screen's marks.
-
-/** The prompt said in 'talk' (dictation.scene's voice), typed in the 'type' chapter and sent in 'send'. */
-export const DICTATION = 'Fix the login bug and add a test for it.';
-/** The agent's answer to it, once sent. */
-export const REPLY = 'Fixed. A test now covers it.';
-/** The one that 'undo' types and takes back. */
-export const MISTAKE = 'Rewrite the whole thing in Rust.';
-/**
- * The saved phrase the 'phrases' chapter taps, typed and sent in one go, and the agent's answer to it. As demo mode
- * has it (main/ui/ui_debug.h), since site-phrases.scene shows its card on the screen.
- */
-export const PHRASE = 'Run the tests and fix what fails';
-export const PHRASE_REPLY = 'Two were failing. Both pass now.';
