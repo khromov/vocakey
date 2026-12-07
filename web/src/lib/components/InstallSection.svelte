@@ -109,8 +109,9 @@
 		background: var(--paper);
 		/* Content at most --section-max wide, centred (like the callouts and the footer); never closer to the edges
 		   than the gutter */
+		/* Little below: the last step's own padding already ends it, and the next section starts with its rule */
 		padding: clamp(96px, 16vh, 180px) max(var(--gutter), calc((100% - var(--section-max)) / 2))
-			clamp(72px, 12vh, 140px);
+			clamp(40px, 6vh, 80px);
 	}
 
 	.title {
