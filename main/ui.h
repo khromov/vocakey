@@ -50,12 +50,14 @@ void ui_note_hw_button(void);
  * (no dictation, no Send, no Undo, no tone). It is theirs while a menu is open:
  * a screen over the main one (Settings and what it opens, Phrases), the setup
  * screen, or the question a computer's request to flash raises. While the
- * first screen closes back to the main one, only the bottom button's still is
+ * first screen closes back to the main one, or the question fades out after
+ * its answer, only the bottom button's still is
  * (core/menukey.h, which also says what a press does there). Which of the two
  * is on top is taken as the picture is turned now. False while there is no
  * screen, or its frames have stopped. The frame task acts on it at its next
- * frame. The button task calls it for BOOT; a PWR tap goes through
- * ui_pwr_event, which calls it. Safe from any task. */
+ * frame, and that frame lights the screen (no ui_note_hw_button for it). The
+ * button task calls it for BOOT; a PWR tap goes through ui_pwr_event, which
+ * calls it. Safe from any task. */
 bool ui_menu_take(bool boot);
 
 /* The CPU back at 240 MHz now. While the screen is dimmed or dark it runs at

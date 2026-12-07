@@ -21,16 +21,19 @@
  * The press is still the menu's: it neither dictates, sends nor undoes.
  *
  * Which presses are the menu's (menukey_is_menus): every one while a menu is
- * on the screen. While the first screen over the main one is closing to it
- * (the bottom button, or a back swipe let go), a press of the top button is
- * the main screen's already, so that BOOT dictates at once after a back; one
- * of the bottom button is still the menu's, where it does nothing, so that a
- * back pressed twice does not become an Undo (or, upside down, a Send).
+ * on the screen. While it is closing (the first screen over the main one on
+ * its way back to it, after the bottom button or a back swipe let go; or the
+ * update question fading out after its answer), a press of the top button is
+ * the main screen's already, so that upright BOOT dictates at once after a
+ * back; one of the bottom button is still the menu's, where it does nothing,
+ * so that a Back or Not now pressed twice does not become an Undo (or,
+ * upside down, a Send).
  *
- * A press that comes while the screen is dimmed or dark only lights it: the
- * person may not be looking, and a button, unlike a touch, is pressed without
- * aiming at anything. Holding PWR (the power-off countdown) covers everything,
- * and a press then does nothing.
+ * A press that comes while the screen is dimming, dimmed or dark only lights
+ * it: the person may not be looking, and a button, unlike a touch, is pressed
+ * without aiming at anything. The power-off countdown (PWR held) is not a
+ * menu: over a menu, that menu's presses do nothing; over the main screen,
+ * BOOT does what it always did there.
  *
  * Pure; main/ui/ui.cpp asks it once per press. */
 #pragma once
@@ -48,7 +51,7 @@ menukey_role_t menukey_role(bool boot, bool flipped);
 
 /* Whether a press is the menu's rather than the main screen's (a dictation, a
  * Send, an Undo). shown: a menu is on the screen and not closing; closing: the
- * first screen over the main one is closing to it. */
+ * menu is closing (see above). */
 bool menukey_is_menus(menukey_role_t role, bool shown, bool closing);
 
 /* What covers the screen, the uppermost first */

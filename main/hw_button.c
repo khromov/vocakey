@@ -71,9 +71,8 @@ static void pwr_poll(void)
     if (ev & UI_PWR_STAY) {
         net_wifi_stay();
     }
-    if (ev & UI_PWR_MENU) { /* a menu is open: the tap was its, and is already handed over (ui.h) */
+    if (ev & UI_PWR_MENU) { /* a menu's tap, already handed over; it lights the screen there (ui.h) */
         ESP_LOGI(TAG, "PWR in a menu");
-        ui_note_hw_button();
     }
     if (!(ev & UI_PWR_CLICK)) {
         return;
@@ -148,9 +147,9 @@ static void button_task(void *arg)
         if (pressed && ui_menu_take(true)) {
             /* A menu's press (ui.h), handed over: not a dictation nor a Send,
              * and its release is nobody's. Taken at the press, as a dictation
-             * would start: what it does shows at the next frame. */
+             * would start: what it does, and the screen lighting, show at the
+             * next frame. */
             ESP_LOGI(TAG, "BOOT in a menu");
-            ui_note_hw_button();
         } else if (pressed) {
             ui_full_speed(); /* first, before the tone: see ui.h */
             may_send = can_act();

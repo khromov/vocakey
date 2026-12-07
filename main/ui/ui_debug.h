@@ -18,7 +18,8 @@
 //   ui batt N|off|real [charging]       the battery: N %, none, or the real one
 //   ui dim             dim now (not in demo mode)                       ui off   every override off (what shows
 //                      then: the device itself, or in demo mode the device as it was when demo mode began)
-//   ui                 what is on: demo, grab, home (the main screen is up), frames, the clock, the overrides
+//   ui                 what is on: demo, grab, home (the main screen is up), menu and closing (whose a BOOT or PWR
+//                      press is: ui_menu_take), flip, frames, the clock, the overrides
 //   ui pmic            the power chip's registers, to the log (read only)
 //   ui show bluetooth  open the Bluetooth screen, as a press does that finds no computer to type into
 //   ui ask update      the question a computer's request to flash raises (ui_update.h), as from the keyboard's
@@ -40,7 +41,8 @@
 // ends. The overrides above supply the states. What the screen shows stops following the hardware (the model and the
 // worker's findings are held as they were, the overrides on top), the microphone is silent unless `ui level` or
 // `ui voice` says otherwise, the recording's length counts itself, the PIN is blank unless `ui pin` sets one, and the
-// screen never dims. A real BOOT press still starts a real dictation: nobody touches the board during a take.
+// screen never dims. A real BOOT press on the main screen still starts a real dictation: nobody touches the board
+// during a take.
 //   ui demo 1|0        on / off (off by default, and after every reset)
 //   ui set KEY N       demo mode only — a setting as the screens show it: layout (0..13), sendkey (0..3), rotation
 //                      (0 upright, 1 upside down, 2 automatic), bright (0..8), alwayson (0|1), dim (seconds, 0 never),
@@ -575,8 +577,7 @@ static void dbg_command(const char *a) {
   } else if (!strcmp(key, "key")) {
     const bool boot = !strcmp(rest, "boot");
     if (!boot && strcmp(rest, "pwr")) LOG("ui key boot|pwr\n");
-    else if (ui_menu_take(boot)) ui_note_hw_button();
-    else LOG("ui key: not a menu's press: %s would %s; not simulated\n", boot ? "BOOT" : "PWR", boot ? "talk" : "undo");
+    else if (!ui_menu_take(boot)) LOG("ui key: not a menu's press: %s would %s; not simulated\n", boot ? "BOOT" : "PWR", boot ? "talk" : "undo");
   } else if (!strcmp(key, "model")) {
     char what[8] = "", val[16] = "";
     int st = -2;

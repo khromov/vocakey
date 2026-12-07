@@ -373,10 +373,13 @@ static void update(float dt) {
   halo_finger_update();  // the finger — once a frame, first
   diag_beat_ui();
   model_take();
-  // BOOT and PWR pressed in a menu since the last frame, and whether the screen was lit for them: as it fades to
-  // black it already looks dark, as for a touch (power_tick); fading to dimmed it is still lit
+  // BOOT and PWR pressed in a menu since the last frame, and whether the screen was lit for them: fully, not on its
+  // way to dimmed or dark, which halfway through already looks it. Such a press lights the screen, in this same frame
+  // (power_tick takes it as a hardware button's): a menu's press needs no ui_note_hw_button, whose frame could come after
+  // this one
   const uint32_t keys = __atomic_exchange_n(&mk_queue, 0, __ATOMIC_RELAXED);
-  const bool lit = pw_mode == PW_ACTIVE || (pw_mode == PW_FADING && prefs.always_on);
+  const bool lit = pw_mode == PW_ACTIVE;
+  if (keys) model_hw_button = true;
   off_tick(dt);     // PWR held down: the countdown to the power chip switching the board off
   upd_tick(dt);     // the computer asks to flash new firmware
   power_tick(dt);   // dimming and brightness; hides a touch that only woke a black screen
@@ -395,11 +398,15 @@ static void update(float dt) {
     case FR_SETUP: setup_update(dt); break;
     case FR_NAV: halo_nav_update(dt); break;  // transitions, the top screen's update, the screens' layout
   }
-  // For the presses after this frame: what is open. The question counts while it is asked or the device restarts, not
-  // while it fades after Not now: a press then is for what is under it (a dictation, on the main screen). A screen
-  // closing to the main one is the bottom button's still, and no longer the top one's (menukey_is_menus)
-  const bool closing = halo_nav_closing();
-  mk_state = (upd_until || M.setup || (!halo_nav_at_home() && !closing) ? MK_SHOWN : 0) | (closing ? MK_CLOSING : 0);
+  // For the presses after this frame: what is open. Closing: the first screen over the main one on its way back to
+  // it, or the question fading out after its answer (or its time running out) — still the bottom button's, so that a
+  // second Back or Not now is not an Undo, and no longer the top one's, which is for what is under it (a dictation,
+  // upright, on the main screen). menukey_is_menus. The power-off countdown is not a menu: over a menu, that menu's
+  // presses go to it and do nothing (menu_keys); over the main screen, BOOT does what it always did there
+  const bool nav_closing = halo_nav_closing();
+  const bool shown = upd_until || M.setup || (!halo_nav_at_home() && !nav_closing);
+  const bool closing = !shown && (nav_closing || upd_up);
+  mk_state = (shown ? MK_SHOWN : 0) | (closing ? MK_CLOSING : 0);
   mk_at = (uint32_t)(esp_timer_get_time() / 1000);
 #if UI_DEBUG
   dbg_frame();  // `ui grab`: this frame, whole, for the computer
@@ -802,7 +809,10 @@ extern "C" bool ui_menu_take(bool boot) {
   // What is open as the last frame left it, if that was under a second ago: frames run at least 15 times a second,
   // dimmed or dark, so an older one means a frame task that has stopped, and BOOT then dictates as it does with no
   // screen at all
-  if (!start_ok || (uint32_t)(esp_timer_get_time() / 1000) - mk_at > 1000) return false;
+  // mk_at first, the clock after: a frame that runs between the two then only makes the clock later. The other way
+  // round a frame could stamp mk_at after the clock was read, and the difference wrap to a stale one
+  const uint32_t at = mk_at;
+  if (!start_ok || (int32_t)((uint32_t)(esp_timer_get_time() / 1000) - at) > 1000) return false;
   const menukey_role_t role = menukey_role(boot, halo_flipped());
   const uint8_t st = mk_state;
   if (!menukey_is_menus(role, st & MK_SHOWN, st & MK_CLOSING)) return false;

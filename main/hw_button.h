@@ -23,7 +23,7 @@
  *
  * Either button also brings a dimmed screen back to full brightness; the
  * tones are the confirmation when nobody is looking at it. With a menu open,
- * a press on a dimmed or dark screen does only that. */
+ * a press on a dimming, dimmed or dark screen does only that. */
 #pragma once
 
 #include "esp_err.h"

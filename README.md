@@ -146,10 +146,11 @@ they do on the device, rather than on Save.
   play no tone. The **bottom** one goes back one screen (from the first, to
   the main screen), answers the update question with Not now, and is the
   setup screen's Back when it has one. The **top** one does nothing in a
-  menu; once you go back to the main screen it dictates at once, even before
-  the animation has finished. Upright, BOOT is on top and PWR under it; with
-  the screen turned upside down (by Rotation, or Automatic) PWR is on top. A
-  press on a dimmed or dark screen only lights it. Restart on the update
+  menu; once you go back to the main screen it does its main-screen job at
+  once, even before the animation has finished (upright, BOOT dictates).
+  Upright, BOOT is on top and PWR under it; with the screen turned upside
+  down (by Rotation, or Automatic) PWR is on top. A press on a screen that is
+  dimming, dimmed or dark only lights it. Restart on the update
   question and the "Without asking" switch take a tap: a button pressed
   without looking must never let a computer flash the device.
 - **Power off:** hold **PWR** for four seconds. After the first second the
@@ -293,7 +294,7 @@ the build stops and names the patch. The patches:
 | `0009-no-serial-wait` | Starts without waiting 300 ms for a USB serial terminal, and makes the second drawing core's semaphores only when it draws |
 | `0010-idle-frame-rate` | Lets a still screen be updated on only every n-th refresh (`halo_frame_every`), woken for the next refresh by anything that changes (`halo_frame_wake`, touch reports, the battery); the TE interrupt wakes the frame task only at the refresh it waits for |
 | `0011-panel-sleep-wake` | With the panel asleep (`halo_display_on(false)`), runs the frames by the clock instead of waiting for a TE that never comes, so a wake goes straight to Sleep Out; keeps Display Off until the whole new picture is in the panel's memory, so the stale one from before the sleep is never shown |
-| `0013-nav-closing` | Says when the one screen over the main one is closing for good (`halo_nav_closing`): a back let go, or the back command. A top-button press then dictates at once instead of waiting out the animation |
+| `0013-nav-closing` | Says when the one screen over the main one is closing for good (`halo_nav_closing`): a back let go, or the back command. A top-button press is then the main screen's at once (upright, BOOT dictates) instead of waiting out the animation |
 
 ### Build
 
