@@ -22,7 +22,6 @@
 	import SiteFooter from '#lib/components/SiteFooter.svelte';
 	import PriceBadge, { ON_DEVICE } from '#lib/components/PriceBadge.svelte';
 
-	const TOTAL = String(CHAPTERS.length).padStart(2, '0');
 
 	// The player is an outside object with getters: kept raw, never proxied
 	let player = $state.raw<ScreenPlayer>();
@@ -122,10 +121,8 @@
 							style:opacity={s?.opacity}
 							style:--slide={s ? `${s.slide}px` : null}
 						>
-							<div class="meta mono" aria-hidden="true">
-								<p class="counter"><span class="now">{String(i + 1).padStart(2, '0')}</span> / {TOTAL}</p>
-								{#if i === 0}<p class="hint">(Scroll)</p>{/if}
-							</div>
+							<!-- Only the first screen needs telling that the story goes on below -->
+							{#if i === 0}<p class="hint mono" aria-hidden="true">(Scroll)</p>{/if}
 							<Headline text={ch.headline} level={i === 0 ? 1 : 2} id="chapter-{ch.id}" />
 							<p class="lede">{ch.body}</p>
 						</div>
@@ -215,16 +212,9 @@
 		transform: translateY(var(--slide, 0px));
 	}
 
-	.meta {
-		display: flex;
-		justify-content: space-between;
-		align-items: baseline;
-		gap: 16px;
+	.hint {
 		color: var(--ink-3);
 		margin-bottom: clamp(10px, 2svh, 22px);
-	}
-	.now {
-		color: var(--ink);
 	}
 
 	/* As wide as the column allows (the theme's scale evens out the faces' widths), but never taller than the space

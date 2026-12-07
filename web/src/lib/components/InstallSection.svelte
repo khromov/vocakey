@@ -21,7 +21,6 @@
 <section id="install" class="install" aria-labelledby="install-title">
 	<div>
 		<header class="intro">
-			<p class="kicker mono">(Install)</p>
 			<h2 id="install-title" class="title display">Set it up<br /> in a minute.</h2>
 		</header>
 
@@ -110,10 +109,6 @@
 			clamp(72px, 12vh, 140px);
 	}
 
-	.kicker {
-		color: var(--ink-3);
-		margin-bottom: 18px;
-	}
 	.title {
 		/* Width-matched across the themes, like the chapter headlines, with the same limit on how tall it may grow; the
 		   floor scales too, or the wide face would break onto a third line on phones */

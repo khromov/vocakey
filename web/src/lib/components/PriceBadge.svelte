@@ -1,18 +1,18 @@
 <!--
 	The price sticker: a soft twelve-pointed star in the device's emerald, the price at its centre in the display face.
-	The star turns slowly, its rounded points being the only motion; the price stays upright. Assistive tech hears
-	`label` once; everything drawn is decoration.
+	It lands once, with a little give, and then stays still: a price is not news that needs to keep moving. Assistive
+	tech hears `label` once; everything drawn is decoration.
 
 	Sized by `size` (any CSS length), else by --badge-size from the parent, else 128px. Everything inside scales with
 	it. `animated={false}` draws it still and fully there, for a still image (the share card). Animated, it lands when
-	`show` turns true and then turns; with reduced motion it only fades in, and never turns.
+	`show` turns true; with reduced motion it only fades in.
 -->
 <script module lang="ts">
 	/**
 	 * A rounded star as an SVG path in a 200-unit box centred on 0: `points` tips on a circle of radius 100, and as
 	 * many valleys between them at `inner` times that. Every corner is rounded by a circular arc that takes a share of
 	 * the two edges beside it: the tips a generous share, so they read as soft points rather than spikes; the valleys a
-	 * smaller one, so the points stay distinct while the star turns. The shares must add up to at most 1.
+	 * smaller one, so the points stay distinct at small sizes. The shares must add up to at most 1.
 	 */
 	function roundedStar(points: number, inner: number, tipShare: number, valleyShare: number): string {
 		const corners: [number, number][] = [];
@@ -50,7 +50,7 @@
 		return d + 'Z';
 	}
 
-	/** Twelve points: enough to read as a seal, few enough that each one can be followed as it turns. */
+	/** Twelve points: enough to read as a seal, few enough that each one stays distinct. */
 	const STAR = roundedStar(12, 0.8, 0.5, 0.3);
 
 	/**
@@ -130,8 +130,8 @@
 		position: relative;
 		color: var(--ink);
 	}
-	/* Its shadow: a soft disc that stays put under the turning star (a drop-shadow on the star would turn with it, and
-	   be filtered again every frame). The device's green, deepened, so it reads as lifted off the paper, not grey. */
+	/* Its shadow: a soft disc under the star (a drop-shadow on the star would follow its points, and its landing would
+	   filter it again every frame). The device's green, deepened, so it reads as lifted off the paper, not grey. */
 	.sticker::before {
 		content: '';
 		position: absolute;
@@ -170,15 +170,12 @@
 		font-size: 40px;
 	}
 
-	/* In: it lands with a little give once shown, then the star turns, once a minute. */
+	/* In: it lands with a little give once shown, and stays put. */
 	.waiting {
 		visibility: hidden;
 	}
 	.animated {
 		animation: land 0.9s cubic-bezier(0.3, 1.35, 0.5, 1) both;
-	}
-	.animated .star {
-		animation: turn 60s linear infinite;
 	}
 	@keyframes land {
 		from {
@@ -187,11 +184,6 @@
 		}
 		40% {
 			opacity: 1;
-		}
-	}
-	@keyframes turn {
-		to {
-			transform: rotate(1turn);
 		}
 	}
 	@keyframes appear {
@@ -203,9 +195,6 @@
 	@media (prefers-reduced-motion: reduce) {
 		.animated {
 			animation: appear 0.4s ease-out 0.2s both;
-		}
-		.animated .star {
-			animation: none;
 		}
 	}
 </style>

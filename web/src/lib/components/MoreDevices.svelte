@@ -4,7 +4,7 @@
 	drawn in CSS, not any real product, so none of them promises a particular board. A button opens a new GitHub issue
 	with a short template for suggesting one.
 
-	A slow sheen passes over the screens one after another, waking each label a little as it goes. With reduced motion
+	A slow sheen passes over the screens one after another, waking each "Coming soon" a little as it goes. With reduced motion
 	they are still.
 -->
 <script lang="ts">
@@ -42,7 +42,8 @@
 	<ul class="shelf" aria-label="Coming soon">
 		{#each SHAPES as { shape, label }, i (shape)}
 			<li style:--i={i}>
-				<!-- The caption says what it is; the drawing is only a picture of it -->
+				<!-- The shapes speak for themselves on screen; a screen reader gets their names -->
+				<span class="visually-hidden">{label}</span>
 				<div class="device {shape}" aria-hidden="true">
 					{#if shape === 'watch'}
 						<span class="strap"></span>
@@ -60,7 +61,6 @@
 						{/if}
 					</div>
 				</div>
-				<p class="label mono">{label}</p>
 			</li>
 		{/each}
 	</ul>
@@ -79,7 +79,6 @@
 				/>
 			</svg>
 		</a>
-		<span class="where mono">Opens an issue on GitHub</span>
 	</p>
 </section>
 
@@ -127,13 +126,9 @@
 	/* Each drawing centred in a box as tall as the tallest (the watch with its straps), so the labels share a line */
 	li {
 		display: grid;
-		grid-template-rows: calc(256 * var(--u)) auto;
+		grid-template-rows: calc(256 * var(--u));
 		justify-items: center;
 		align-items: center;
-		row-gap: max(12px, calc(26 * var(--u)));
-	}
-	.label {
-		color: var(--ink-3);
 	}
 
 	.device {
@@ -346,9 +341,6 @@
 	}
 	.button:hover svg {
 		transform: translate(2px, -2px);
-	}
-	.where {
-		color: var(--ink-3);
 	}
 
 	@media (min-width: 760px) {

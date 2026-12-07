@@ -1,7 +1,8 @@
 <!--
 	Who turns the recording into text. VocaKey posts the audio to an OpenAI-compatible POST /v1/audio/transcriptions
 	(docs/custom-endpoints.md), so it works with anything that serves that API, in the cloud or on your own network.
-	Text bubbles, no logos: brand marks would need permission and would shout over the page.
+	Text bubbles, no logos: brand marks would need permission and would shout over the page. They come in two groups,
+	the services in the cloud and the ones you run yourself, since where the audio goes is what tells them apart.
 
 	The bubbles rise in, one after another, when the cluster comes into view, then float gently and out of step. With
 	reduced motion (or without scripts) they are simply there, still.
@@ -10,15 +11,15 @@
 	import { REPO } from '#lib/site.ts';
 	import { onMount } from 'svelte';
 
-	type Service = { name: string; where: 'cloud' | 'self-hosted' };
-
 	// "Works with" is all the page claims for any of them
-	const SERVICES: Service[] = [
-		{ name: 'OpenAI', where: 'cloud' },
-		{ name: 'Groq', where: 'cloud' },
-		{ name: 'Ollama', where: 'self-hosted' },
-		{ name: 'Speaches', where: 'self-hosted' }
+	const GROUPS = [
+		{ id: 'speech-cloud', title: 'In the cloud', services: ['OpenAI', 'Groq'] },
+		{ id: 'speech-local', title: 'On your own network', services: ['Ollama', 'Speaches'] }
 	];
+	/** Every bubble's place in the rise-in, across both groups, so they come in one after another. */
+	const order = (g: number, k: number): number =>
+		GROUPS.slice(0, g).reduce((n, group) => n + group.services.length, 0) + k;
+	const COUNT = order(GROUPS.length, 0);
 	const ENDPOINTS_DOC = `${REPO}/blob/main/docs/custom-endpoints.md`;
 
 	let cloud: HTMLElement;
@@ -51,18 +52,23 @@
 	</header>
 
 	<div class="cloud" class:armed class:shown bind:this={cloud}>
-		<p id="speech-label" class="label mono">(Works with)</p>
-		<ul aria-labelledby="speech-label">
-			{#each SERVICES as service, i (service.name)}
-				<li style:--i={i}>
-					<span class="bubble">
-						<span class="name display">{service.name}</span>
-						<span class="where mono">{service.where}</span>
-					</span>
-				</li>
+		<div class="groups">
+			{#each GROUPS as group, g (group.id)}
+				<div class="group">
+					<p id={group.id} class="group-title">{group.title}</p>
+					<ul aria-labelledby={group.id}>
+						{#each group.services as name, k (name)}
+							<li style:--i={order(g, k)}>
+								<span class="bubble"><span class="name display">{name}</span></span>
+							</li>
+						{/each}
+					</ul>
+				</div>
 			{/each}
-			<!-- A row of its own: the whole family, in ink, and a link to how to point VocaKey at one -->
-			<li class="any" style:--i={SERVICES.length}>
+		</div>
+		<!-- A row of its own: the whole family, in ink, and a link to how to point VocaKey at one -->
+		<ul class="rest">
+			<li class="any" style:--i={COUNT}>
 				<a class="bubble" href={ENDPOINTS_DOC}>
 					<span class="name">Any OpenAI-compatible transcription API</span>
 					<span class="visually-hidden">: how to set one up</span>
@@ -114,10 +120,18 @@
 	.cloud {
 		margin-top: clamp(40px, 7vh, 72px);
 	}
-	.label {
-		color: var(--ink-3);
+
+	/* The two groups: stacked on phones, side by side and centred on wider screens */
+	.groups {
+		display: grid;
+		gap: 32px;
+		justify-content: center;
+	}
+	.group-title {
+		color: var(--ink-2);
+		font-size: 0.9375rem;
 		text-align: center;
-		margin-bottom: 18px;
+		margin-bottom: 14px;
 	}
 
 	/* A centred cluster that wraps; every other bubble sits a little lower, so it reads as a cloud, not a row */
@@ -136,13 +150,10 @@
 		margin-top: 14px;
 	}
 
-	/* A speech bubble: one corner tucked in, where its tail would be. On phones the tag goes under the name, or
-	   "self-hosted" makes the bubbles too wide to pair up and they stack one to a row. */
+	/* A speech bubble: one corner tucked in, where its tail would be */
 	.bubble {
 		display: inline-flex;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 6px;
+		align-items: center;
 		padding: 0.6em 1.1em 0.65em;
 		border-radius: 1.6em 1.6em 1.6em 0.45em;
 		background: var(--paper-raised);
@@ -156,17 +167,14 @@
 		letter-spacing: var(--display-tracking-small);
 		line-height: 1;
 	}
-	.where {
-		color: var(--ink-3);
-		white-space: nowrap;
+	/* The last, wider and in ink, on a row of its own under both groups and not lowered */
+	.rest {
+		margin-top: clamp(24px, 4vh, 36px);
 	}
-
-	/* The last, wider and in ink, on a row of its own and not lowered */
 	.any {
 		flex-basis: 100%;
 		display: flex;
 		justify-content: center;
-		margin-top: 8px;
 	}
 	.any .bubble {
 		flex-direction: row;
@@ -206,20 +214,18 @@
 			/* Sits on the headline's baseline, near enough */
 			padding-bottom: 0.3em;
 		}
+		.groups {
+			grid-template-columns: auto auto;
+			gap: clamp(48px, 8vw, 120px);
+		}
 		ul {
 			gap: 16px 14px;
 		}
 		.bubble {
-			flex-direction: row;
-			align-items: baseline;
-			gap: 10px;
 			padding: 0.55em 1.1em 0.6em;
 		}
 		li:nth-child(even) {
 			margin-top: 26px;
-		}
-		.any {
-			margin-top: 14px;
 		}
 	}
 

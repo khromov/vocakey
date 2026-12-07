@@ -21,7 +21,6 @@
 				</svg>
 				Sponsor on GitHub
 			</a>
-			<span class="who mono">@khromov</span>
 		</p>
 	</div>
 </section>
@@ -110,10 +109,6 @@
 		60% {
 			transform: scale(1.12);
 		}
-	}
-
-	.who {
-		color: var(--ink-3);
 	}
 
 	/* Wider: on the callouts' 7:5 split, the headline left, the ask right; both start under the rule */
