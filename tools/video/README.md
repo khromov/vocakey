@@ -45,7 +45,9 @@ Rules:
   never `power`, `boot`, `flip` or `ui demo 0` in the middle of work. Scenes cannot contain them. (`pwr long` and
   `pwr edge` type nothing: they put up and take down the countdown that holding PWR shows, with no power-off behind
   it. In demo mode, like every other synthetic press.)
-- Demo mode cannot stop the **physical BOOT button**: it starts a real dictation. Nobody touches the board during a
+- `ui key boot|pwr` presses BOOT or PWR for an open menu (the bottom one goes back, or is Not now on the update
+  question), and nothing when no menu takes it. It acts as a real press would, so it is demo mode only, like `tap`.
+- Demo mode cannot stop the **physical BOOT button**: on the main screen it starts a real dictation. Nobody touches the board during a
   take (a real finger on the glass would also become part of the take).
 - Demo mode is not stored: a reset or a reflash ends it (and the next capture turns it on again).
 - Flash only bring-up builds (`sdkconfig.bringup`); never the HID build, never `esptool erase-*`.
@@ -355,11 +357,12 @@ in `ui.cpp` and the screens that compile to the identical shipping code when `CO
 
 | command | |
 |---|---|
-| `ui` | status: `ui: demo=… want=… grab=… home=… frames=… clock_us=…` and the overrides |
+| `ui` | status: `ui: demo=… want=… grab=… home=… menu=… closing=… flip=… frames=… clock_us=…` and the overrides |
 | `ui demo 1\|0` | demo mode, taken at the start of the next frame (so the clock must run, or a `step` must come, for it to change; `ui` shows `want` at once and `demo` when it has) |
 | `ui state/setup/pending/wifi/ble/bonded/host/usb/level/voice/clip/batt/error/status/ssid/ip/pin …` | overrides (see the header) |
 | `ui set KEY N`, `ui hotspot SSID PASS` | demo mode only |
 | `ui off` | every override off — demo mode stays as it is |
+| `ui key boot\|pwr` | BOOT or PWR pressed for an open menu (`core/menukey.h`); nothing when no menu takes it. Like `tap`: demo mode only |
 | `ui grab on\|off` | render every computed frame (1 MB of PSRAM, 12 KB internal RAM while on) / stop and free |
 | `ui grab [key] [N]` | send frame N since `ui grab on` (waits up to 2 s), as changes or whole |
 | `ui grab again` | the last frame sent, whole |

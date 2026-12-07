@@ -177,8 +177,13 @@ passphrase on its screen, in words and in the QR code.
 The console takes one line of input on the shipping build, and nothing else:
 `vocakey update`, the request to restart into the ROM bootloader so that a
 computer can flash the device (`tools/flash.sh`). The device does not act on it.
-It asks on its screen, and only a tap on **Restart** restarts it; **Not now**,
-or half a minute without an answer, and nothing happens. A computer that could
+It asks on its screen, and only a tap on **Restart** restarts it; **Not now**
+(or the bottom hardware button), or half a minute without an answer, and
+nothing happens. Restart is a tap and never a hardware button: upright, the
+top button is BOOT, the Send and dictation key that is pressed without
+looking, and the computer chooses when the question is up (it reads the log,
+and may ask again and again). For the same reason the "Without asking"
+switch on the device takes a tap, not a button. A computer that could
 restart its keyboard into the bootloader by itself could flash it with firmware
 of its own: one that types commands into the next computer it is plugged into,
 or reads the stored key and Wi-Fi password. So a person at the device decides,

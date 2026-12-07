@@ -45,6 +45,21 @@ void ui_set_clip(uint32_t ms, int peak);
  * once (its tone, its event). */
 void ui_note_hw_button(void);
 
+/* A press of BOOT (boot = true) or PWR, offered to the menus: true if it is
+ * theirs, and then it is handed over, and the caller does nothing else with it
+ * (no dictation, no Send, no Undo, no tone). It is theirs while a menu is open:
+ * a screen over the main one (Settings and what it opens, Phrases), the setup
+ * screen, or the question a computer's request to flash raises. While the
+ * first screen closes back to the main one, or the question fades out after
+ * its answer, only the bottom button's still is
+ * (core/menukey.h, which also says what a press does there). Which of the two
+ * is on top is taken as the picture is turned now. False while there is no
+ * screen, or its frames have stopped. The frame task acts on it at its next
+ * frame, and that frame lights the screen (no ui_note_hw_button for it). The
+ * button task calls it for BOOT; a PWR tap goes through ui_pwr_event, which
+ * calls it. Safe from any task. */
+bool ui_menu_take(bool boot);
+
 /* The CPU back at 240 MHz now. While the screen is dimmed or dark it runs at
  * 80 (ui/ui_power.h), and the frame task puts it back when the screen lights,
  * a frame later; BOOT and PWR call this first, so that their tone, the
@@ -112,9 +127,15 @@ void ui_show_main(void);
  * at four seconds, which is the PMIC's own doing (pmic.h has both times), and
  * from the long press until the key is let go the screen counts down to it
  * (ui/ui_off.h): this call is also what feeds that countdown, so it must keep
- * being made. One caller only: the button task. */
+ * being made. One caller only: the button task.
+ *
+ * A short press that is a menu's (ui_menu_take) is handed to it here, once,
+ * and reported as UI_PWR_MENU instead of UI_PWR_CLICK, so that it can never
+ * also be an Undo. In demo mode too, where the click itself is dropped: a
+ * menu's press leaves nothing on the board. */
 #define UI_PWR_CLICK (1u << 0)
 #define UI_PWR_LONG  (1u << 1)
+#define UI_PWR_MENU  (1u << 4)
 /* Held so close to the power-off that the board is about to go: time to leave
  * the network (net_wifi_leave()), once per hold. Then, once that hold has
  * ended with the board still on (let go at the last moment, or the chip did

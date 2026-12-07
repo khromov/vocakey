@@ -18,11 +18,15 @@
 //   ui batt N|off|real [charging]       the battery: N %, none, or the real one
 //   ui dim             dim now (not in demo mode)                       ui off   every override off (what shows
 //                      then: the device itself, or in demo mode the device as it was when demo mode began)
-//   ui                 what is on: demo, grab, home (the main screen is up), frames, the clock, the overrides
+//   ui                 what is on: demo, grab, home (the main screen is up), menu and closing (whose a BOOT or PWR
+//                      press is: ui_menu_take), flip, frames, the clock, the overrides
 //   ui pmic            the power chip's registers, to the log (read only)
 //   ui show bluetooth  open the Bluetooth screen, as a press does that finds no computer to type into
 //   ui ask update      the question a computer's request to flash raises (ui_update.h), as from the keyboard's
 //                      console in a shipping build. Restart restarts into the bootloader (not in demo mode)
+//   ui key boot|pwr    a press of BOOT or PWR as the button task offers it to the menus (ui_menu_take, core/menukey.h):
+//                      which of the two is the top one follows the rotation. One the menus do not take is not simulated
+//                      (the real press would talk, Send or Undo). Halo's own `pwr` is the real PWR tap
 //   ui model state NAME | clip MS   not an override: what the state machine (ui_set_state) and the capture task
 //                      (ui_set_clip) tell the screen, said by hand, to see what the screen makes of their order.
 //                      Nothing records or types; the state machine itself is not told, and its next transition
@@ -37,7 +41,8 @@
 // ends. The overrides above supply the states. What the screen shows stops following the hardware (the model and the
 // worker's findings are held as they were, the overrides on top), the microphone is silent unless `ui level` or
 // `ui voice` says otherwise, the recording's length counts itself, the PIN is blank unless `ui pin` sets one, and the
-// screen never dims. A real BOOT press still starts a real dictation: nobody touches the board during a take.
+// screen never dims. A real BOOT press on the main screen still starts a real dictation: nobody touches the board
+// during a take.
 //   ui demo 1|0        on / off (off by default, and after every reset)
 //   ui set KEY N       demo mode only — a setting as the screens show it: layout (0..13), sendkey (0..3), rotation
 //                      (0 upright, 1 upside down, 2 automatic), bright (0..8), alwayson (0|1), dim (seconds, 0 never),
@@ -453,8 +458,9 @@ static void dbg_text(volatile bool &has, char *dst, size_t cap, const char *s) {
 }
 
 static void dbg_status() {
-  LOG("ui: demo=%d want=%d grab=%d home=%d frames=%lu clock_us=%lu\n", demo, dbg.want_demo, gr.armed,
-      halo_nav_at_home(), (unsigned long)dbg.frames, (unsigned long)halo_us());
+  LOG("ui: demo=%d want=%d grab=%d home=%d menu=%d closing=%d flip=%d frames=%lu clock_us=%lu\n", demo, dbg.want_demo,
+      gr.armed, halo_nav_at_home(), mk_state & MK_SHOWN ? 1 : 0, mk_state & MK_CLOSING ? 1 : 0, halo_flipped(),
+      (unsigned long)dbg.frames, (unsigned long)halo_us());
   LOG("ui: state=%d setup=%d pending=%d wifi=%d ble=%d bonded=%d host=%d usb=%d level=%d voice=%lu clip=%d batt=%d\n",
       dbg.state, dbg.setup, dbg.pending, dbg.wifi, dbg.ble, dbg.bonded, dbg.host, dbg.usb, dbg.level,
       (unsigned long)dbg.voice, dbg.clip, dbg.batt);
@@ -568,6 +574,10 @@ static void dbg_command(const char *a) {
     ui_show_bluetooth();
   } else if (!strcmp(key, "ask") && !strcmp(rest, "update")) {
     ui_ask_update();
+  } else if (!strcmp(key, "key")) {
+    const bool boot = !strcmp(rest, "boot");
+    if (!boot && strcmp(rest, "pwr")) LOG("ui key boot|pwr\n");
+    else if (!ui_menu_take(boot)) LOG("ui key: not a menu's press: %s would %s; not simulated\n", boot ? "BOOT" : "PWR", boot ? "talk" : "undo");
   } else if (!strcmp(key, "model")) {
     char what[8] = "", val[16] = "";
     int st = -2;
@@ -580,7 +590,7 @@ static void dbg_command(const char *a) {
     else LOG("ui model state NAME | clip MS\n");
   } else {
     LOG("ui [state|setup|pending|wifi|ble|bonded|host|usb|level|voice|clip|batt|error|status|ssid|ip|pin|dim|off|"
-        "demo|set|hotspot|phrases|grab|pmic|show|model] ... (main/ui/ui_debug.h)\n");
+        "demo|set|hotspot|phrases|grab|pmic|show|ask|key|model] ... (main/ui/ui_debug.h)\n");
   }
   halo_frame_wake();  // an override shows at the next refresh, on a still screen too (ui_power.h)
 }

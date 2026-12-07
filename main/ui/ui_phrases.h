@@ -4,6 +4,8 @@
 // screen if none is paired). The phrases are written on the settings page; with none there yet, this screen says so,
 // and where that page is.
 //
+// The hardware buttons (core/menukey.h): the bottom one goes back; the top one does nothing in a list.
+//
 // Each card has its number in a disc, as the settings page numbers the fields ("Phrase 3"): the font has Latin letters
 // only, so a Cyrillic phrase shows as question marks (text_fit), and the number is then what tells two of them apart.
 // Included from ui.cpp after ui_settings.h.

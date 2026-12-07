@@ -17,7 +17,8 @@
 // screen that changed; whatever a screen owns is touched only from those two. Other tasks reach the screen through
 // ui.h's setters, which write `model` under a spinlock; update() takes a copy, M, once a frame. Anything slow or
 // blocking that a tap asks for — NVS, the Wi-Fi API, Bluetooth — is handed to the worker task as a job, and what the
-// worker learns comes back the same way, as `info` / I.
+// worker learns comes back the same way, as `info` / I. BOOT and PWR, pressed while a menu is open, come the same way
+// too: the button task hands the press over (ui_menu_take) and the frame acts on it (menu_keys, core/menukey.h).
 #include <Halo.h>
 
 #include "src/halo_assets.h"
@@ -29,6 +30,7 @@ extern "C" {
 #include "beeper.h"
 #include "ble_kbd.h"
 #include "config_store.h"
+#include "core/menukey.h"
 #include "diagnostics.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
@@ -216,6 +218,16 @@ static const LayoutChoice LAYOUTS[] = {
 };
 #define N_LAYOUTS (int)(sizeof(LAYOUTS) / sizeof(LAYOUTS[0]))
 
+// ---------- BOOT and PWR while a menu is open (core/menukey.h) ----------
+// The button task hands a press over as the top or the bottom one (ui_menu_take), if it is the menu's; the frame acts on
+// it at its next frame (menu_keys, below the screens), and says each frame, for the presses after it, what is open
+static volatile uint32_t mk_queue;  // the presses since the last frame: 1 << menukey_role_t
+// What is open, as of the last frame, in one byte so that a press never sees half of one frame and half of the next:
+// MK_SHOWN — a menu is on the screen, and not closing; MK_CLOSING — the first screen over the main one is closing to it
+enum : uint8_t { MK_SHOWN = 1, MK_CLOSING = 2 };
+static volatile uint8_t mk_state;
+static volatile uint32_t mk_at;     // when the frame said so (esp_timer, ms; 32 bits, read whole by the button task)
+
 // What the screens take from outside and send out of the UI: the microphone's level, the battery, an event for the
 // state machine, a tone. A bring-up build passes them through ui_debug.h, whose overrides and demo mode stand in
 #if UI_DEBUG
@@ -276,6 +288,36 @@ struct Item : HaloItem {
 
 #include "ui_power.h"
 
+// ---------- BOOT and PWR in a menu: what this frame does with them ----------
+// What covers the screen decides (core/menukey.h): the uppermost of the power-off countdown, the question to flash (up
+// until it has faded, so that a press while it is still on the screen does nothing to what is under it), the setup
+// screen, a screen over the main one (not one already closing to it: the press is then for the main screen, where it
+// does nothing). lit — the screen as it was when the presses came, before this frame's power_tick lit it for them: a
+// press on a dimmed or dark screen only lights it. The bottom one first, each against the screen as the one before left
+// it: both at once, and the top one finds whatever the bottom one did
+static void menu_keys(uint32_t keys, bool lit) {
+  for (const menukey_role_t role : {MENUKEY_BOTTOM, MENUKEY_TOP}) {
+    if (!(keys & 1u << role)) continue;
+    menukey_ctx_t c = {};
+    c.layer = off_up                                    ? MENUKEY_LAYER_COUNTDOWN
+              : upd_up                                  ? MENUKEY_LAYER_UPDATE
+              : M.setup                                 ? MENUKEY_LAYER_SETUP
+              : !halo_nav_at_home() && !halo_nav_closing() ? MENUKEY_LAYER_SCREEN
+                                                        : MENUKEY_LAYER_MAIN;
+    c.lit = lit;
+    c.update_asking = upd_asking();
+    c.setup_back = M.setup_exit;
+    const menukey_action_t a = menukey_action(role, &c);
+    ESP_LOGI(TAG, "%s button in a menu: %s", role == MENUKEY_TOP ? "top" : "bottom", menukey_action_name(a));
+    switch (a) {
+      case MENUKEY_BACK: nav_back(); break;  // from the screen in place, or from the one opening (once it is in place)
+      case MENUKEY_NOT_NOW: upd_not_now(); break;
+      case MENUKEY_SETUP_BACK: SM_POST(EV_SETUP_EXIT); break;  // as its Back button does
+      case MENUKEY_NOTHING: break;
+    }
+  }
+}
+
 // ---------- The frame ----------
 enum { FR_NAV, FR_SETUP, FR_DARK, FR_OFF, FR_UPDATE };
 static int fr_mode = FR_NAV;  // what draw() draws: set at the end of update, so both see the same frame
@@ -331,6 +373,13 @@ static void update(float dt) {
   halo_finger_update();  // the finger — once a frame, first
   diag_beat_ui();
   model_take();
+  // BOOT and PWR pressed in a menu since the last frame, and whether the screen was lit for them: fully, not on its
+  // way to dimmed or dark, which halfway through already looks it. Such a press lights the screen, in this same frame
+  // (power_tick takes it as a hardware button's): a menu's press needs no ui_note_hw_button, whose frame could come after
+  // this one
+  const uint32_t keys = __atomic_exchange_n(&mk_queue, 0, __ATOMIC_RELAXED);
+  const bool lit = pw_mode == PW_ACTIVE;
+  if (keys) model_hw_button = true;
   off_tick(dt);     // PWR held down: the countdown to the power chip switching the board off
   upd_tick(dt);     // the computer asks to flash new firmware
   power_tick(dt);   // dimming and brightness; hides a touch that only woke a black screen
@@ -341,6 +390,7 @@ static void update(float dt) {
                    : M.setup            ? FR_SETUP
                                         : FR_NAV;
   if (mode != fr_mode) fr_mode = mode, halo_damage_all();  // another layer: everything from scratch
+  if (keys) menu_keys(keys, lit);
   if (mode == FR_NAV) bt_show_tick();
   switch (mode) {
     case FR_OFF: off_update(); break;
@@ -348,6 +398,16 @@ static void update(float dt) {
     case FR_SETUP: setup_update(dt); break;
     case FR_NAV: halo_nav_update(dt); break;  // transitions, the top screen's update, the screens' layout
   }
+  // For the presses after this frame: what is open. Closing: the first screen over the main one on its way back to
+  // it, or the question fading out after its answer (or its time running out) — still the bottom button's, so that a
+  // second Back or Not now is not an Undo, and no longer the top one's, which is for what is under it (a dictation,
+  // upright, on the main screen). menukey_is_menus. The power-off countdown is not a menu: over a menu, that menu's
+  // presses go to it and do nothing (menu_keys); over the main screen, BOOT does what it always did there
+  const bool nav_closing = halo_nav_closing();
+  const bool shown = upd_until || M.setup || (!halo_nav_at_home() && !nav_closing);
+  const bool closing = !shown && (nav_closing || upd_up);
+  mk_state = (shown ? MK_SHOWN : 0) | (closing ? MK_CLOSING : 0);
+  mk_at = (uint32_t)(esp_timer_get_time() / 1000);
 #if UI_DEBUG
   dbg_frame();  // `ui grab`: this frame, whole, for the computer
 #endif
@@ -744,6 +804,23 @@ extern "C" void ui_note_hw_button(void) {
   halo_frame_wake();
 }
 
+extern "C" bool ui_menu_take(bool boot) {
+  // The top or the bottom one as the picture is turned now: as the person holding it saw the two when they pressed.
+  // What is open as the last frame left it, if that was under a second ago: frames run at least 15 times a second,
+  // dimmed or dark, so an older one means a frame task that has stopped, and BOOT then dictates as it does with no
+  // screen at all
+  // mk_at first, the clock after: a frame that runs between the two then only makes the clock later. The other way
+  // round a frame could stamp mk_at after the clock was read, and the difference wrap to a stale one
+  const uint32_t at = mk_at;
+  if (!start_ok || (int32_t)((uint32_t)(esp_timer_get_time() / 1000) - at) > 1000) return false;
+  const menukey_role_t role = menukey_role(boot, halo_flipped());
+  const uint8_t st = mk_state;
+  if (!menukey_is_menus(role, st & MK_SHOWN, st & MK_CLOSING)) return false;
+  __atomic_fetch_or(&mk_queue, 1u << role, __ATOMIC_RELAXED);
+  halo_frame_wake();
+  return true;
+}
+
 extern "C" void ui_ask_update(void) {
   // The worker reads whether to ask, and then raises the question (upd_asked). Demo mode: the question, always
   // (its own counter, not the model, which demo mode does not read), and nothing that could restart. Demo mode asked
@@ -873,8 +950,11 @@ extern "C" uint8_t ui_pwr_event(void) {
     model_hw_button = true;
     halo_frame_wake();  // a tap wakes it by the caller's ui_note_hw_button(), after its tone
   }
+  // A tap with a menu open is the menu's: handed to it here, where it is told once whether a menu is open, so that it
+  // cannot also be taken for an Undo by a caller that looks again and finds the menu just closed. In demo mode too
+  const uint8_t menu = (ev & HALO_PWR_CLICK) && ui_menu_take(false) ? UI_PWR_MENU : 0;
   // Demo mode: PWR's Undo stays on the board, and so does the network (a rejoin still goes out: harmless if nothing
   // was left, and the way back if demo mode began during the hold)
-  if (DEMO) return net & UI_PWR_STAY;
-  return (ev & HALO_PWR_CLICK ? UI_PWR_CLICK : 0) | (ev & HALO_PWR_LONG ? UI_PWR_LONG : 0) | net;
+  if (DEMO) return (net & UI_PWR_STAY) | menu;
+  return (ev & HALO_PWR_CLICK && !menu ? UI_PWR_CLICK : 0) | (ev & HALO_PWR_LONG ? UI_PWR_LONG : 0) | net | menu;
 }

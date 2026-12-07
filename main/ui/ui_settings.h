@@ -10,7 +10,9 @@
 //   About             the firmware, the battery, the network
 //
 // Whatever needs typing — the Wi-Fi password, the API key, the endpoint — stays on the settings page in a browser.
-// Every screen opens with Halo's Android 16 transition and closes with a swipe from the left edge.
+// Every screen opens with Halo's Android 16 transition and closes with a swipe from the left edge, or the bottom
+// hardware button. The top one does nothing here (core/menukey.h): the lists and the screens with several controls
+// leave the choosing to the finger, and Updates' one switch, which lets any computer flash the device, is a tap.
 // Included from ui.cpp.
 #include <new>
 
