@@ -5,9 +5,10 @@
 // E2E_ROOT runs the tests against another checkout's page and mock (an older commit's, in a git worktree) to see
 // both pages behave the same. CHROME names the browser; the default is Google Chrome where it usually is.
 import { afterAll, beforeAll, beforeEach } from 'bun:test';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import puppeteer, { type Browser, type HTTPRequest, type Page } from 'puppeteer-core';
+import puppeteer, { type Browser, type ElementHandle, type HTTPRequest, type Page } from 'puppeteer-core';
 
 export const PIN = '123456';
 const ROOT = resolve(process.env.E2E_ROOT || join(import.meta.dir, '..', '..'));
@@ -166,6 +167,63 @@ export async function posted(path: string, timeout = 5000): Promise<string> {
     if (Date.now() > end) throw new Error(`no POST to ${path}`);
     await Bun.sleep(25);
   }
+}
+
+/** A settings file, as an export writes one (frontend/src/lib/settingsfile.ts), changed by `edit`. */
+export function settingsFile(edit: (f: any) => void = () => {}): string {
+  const f = {
+    format: 'vocakey-settings',
+    version: 1,
+    device: 'VocaKey-9F00',
+    firmware: '1.0-abc1234',
+    exported: '2026-12-07T10:00:00.000Z',
+    wifi: { network: 'Cabin', password: 'pine cones' },
+    transcription: {
+      endpoint: 'https://stt.example.com/v1/audio/transcriptions',
+      model: 'whisper-1',
+      language: 'de',
+      apiKey: 'sk-file-1',
+      acceptAnyCertificate: true,
+    },
+    keyboard: { layout: 'de', sendKey: 'ctrl-enter' },
+    phrases: ['Bis gleich!', 'Danke & tschüss'],
+    display: { rotation: 'upside-down', brightness: 2, alwaysOn: false, dimAfterSeconds: 0 },
+    sound: { volume: 0 },
+    bluetooth: { on: false },
+    updates: { withoutAsking: false },
+  };
+  edit(f);
+  return JSON.stringify(f, null, 2);
+}
+
+/** From now on, a download the page starts is kept, not saved: its file name and what it holds (downloaded()). */
+export async function catchDownloads() {
+  await page.evaluate(() => {
+    const w = window as any;
+    w.__downloads = [];
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+      if (this.download) w.__downloads.push({ name: this.download, href: this.href });
+    };
+  });
+}
+
+/** The downloads the page has started since catchDownloads(), each with its text. */
+export async function downloaded(): Promise<{ name: string; text: string }[]> {
+  return page.evaluate(async () => {
+    const out = [];
+    for (const d of (window as any).__downloads) out.push({ name: d.name, text: await (await fetch(d.href)).text() });
+    return out;
+  });
+}
+
+/** Chooses a file with this text in the page's file picker (#xf), as a person would. */
+export async function chooseFile(text: string, name = 'settings.json') {
+  const dir = mkdtempSync(join(tmpdir(), 'vocakey-e2e-'));
+  const path = join(dir, name);
+  writeFileSync(path, text);
+  const input = await page.$('#xf');
+  if (!input) throw new Error('no file picker');
+  await (input as ElementHandle<HTMLInputElement>).uploadFile(path);
 }
 
 /** The settings the mock device has stored, through the page's own door: /config on the hotspot, /unlock on the

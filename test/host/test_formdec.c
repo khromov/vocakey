@@ -6,6 +6,11 @@ static int get(const char *body, const char *name, char *out, size_t cap)
     return form_get(body, strlen(body), name, out, cap);
 }
 
+static int num(const char *body, const char *name, unsigned max, unsigned *out)
+{
+    return form_get_uint(body, strlen(body), name, max, out);
+}
+
 TEST_MAIN("formdec", {
     char v[64];
 
@@ -97,4 +102,38 @@ TEST_MAIN("formdec", {
     /* body_len is honoured over any NUL: a short length must not read on. */
     CHECK_EQ_INT(form_get("a=1&b=2", 3, "b", v, sizeof(v)), FORMDEC_NOT_FOUND);
     CHECK_EQ_INT(form_get("a=1&b=2", 3, "a", v, sizeof(v)), 1);
+
+    /* --- whole numbers (the device's own preferences, from a settings file) --- */
+    unsigned u = 77;
+    CHECK_EQ_INT(num("dim=30&beep=65", "dim", 300, &u), 0);
+    CHECK_EQ_INT(u, 30);
+    CHECK_EQ_INT(num("dim=30&beep=65", "beep", 100, &u), 0);
+    CHECK_EQ_INT(u, 65);
+    CHECK_EQ_INT(num("a=0", "a", 0, &u), 0);
+    CHECK_EQ_INT(u, 0);
+    CHECK_EQ_INT(num("a=007", "a", 8, &u), 0); /* leading zeros are digits too */
+    CHECK_EQ_INT(u, 7);
+    CHECK_EQ_INT(num("a=300", "a", 300, &u), 0);
+    CHECK_EQ_INT(u, 300);
+    CHECK_EQ_INT(num("a=%31", "a", 9, &u), 0); /* an escaped digit is a digit */
+    CHECK_EQ_INT(u, 1);
+    u = 77;
+    CHECK_EQ_INT(num("a=301", "a", 300, &u), FORMDEC_BAD);
+    CHECK_EQ_INT(num("b=1", "a", 9, &u), FORMDEC_NOT_FOUND);
+    CHECK_EQ_INT(num("a=", "a", 9, &u), FORMDEC_BAD);
+    CHECK_EQ_INT(num("a=-1", "a", 9, &u), FORMDEC_BAD);
+    CHECK_EQ_INT(num("a=%2B1", "a", 9, &u), FORMDEC_BAD); /* "+1" */
+    CHECK_EQ_INT(num("a=+1", "a", 9, &u), FORMDEC_BAD);   /* " 1" */
+    CHECK_EQ_INT(num("a=1%20", "a", 9, &u), FORMDEC_BAD);
+    CHECK_EQ_INT(num("a=1x", "a", 9, &u), FORMDEC_BAD);
+    CHECK_EQ_INT(num("a=1.0", "a", 9, &u), FORMDEC_BAD);
+    CHECK_EQ_INT(num("a=0x1", "a", 9, &u), FORMDEC_BAD);
+    CHECK_EQ_INT(num("a=1%00", "a", 9, &u), FORMDEC_BAD);
+    CHECK_EQ_INT(num("a=%zz", "a", 9, &u), FORMDEC_BAD);
+    /* Six digits are refused before they are added up, and a number too long
+     * for the field's buffer too: nothing wraps round into range. */
+    CHECK_EQ_INT(num("a=000001", "a", 9, &u), FORMDEC_BAD);
+    CHECK_EQ_INT(num("a=4294967297", "a", 9, &u), FORMDEC_BAD);
+    CHECK_EQ_INT(num("a=99999", "a", 65535, &u), FORMDEC_BAD);
+    CHECK_EQ_INT(u, 77); /* untouched by every refusal */
 })

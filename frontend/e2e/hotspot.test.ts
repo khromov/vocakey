@@ -3,8 +3,11 @@ import { describe, expect, test } from 'bun:test';
 import {
   AP,
   attr,
+  catchDownloads,
   choose,
+  chooseFile,
   device,
+  downloaded,
   focused,
   open,
   page,
@@ -12,10 +15,12 @@ import {
   posts,
   prop,
   retype,
+  settingsFile,
   setup,
   set,
   stored,
   text,
+  until,
   untilText,
   untilVisible,
   value,
@@ -24,6 +29,16 @@ import {
 
 const URL0 = 'https://api.openai.com/v1/audio/transcriptions';
 const EMPTY_PHRASES = Array.from({ length: 10 }, (_, i) => `ph${i}=`).join('&');
+
+/** What the mock device on the hotspot stores after a save of `body` (straight to it, not through the page). */
+async function saveDirect(body: string) {
+  const r = await fetch(`${AP}/save`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body,
+  });
+  if (!r.ok) throw new Error(`save: ${r.status} ${await r.text()}`);
+}
 
 /** Loaded, with the stored settings filled in (the phrases' bar shows once they have arrived). */
 async function load() {
@@ -401,5 +416,239 @@ describe('hotspot', () => {
     expect(await prop<boolean>('#bp', 'disabled')).toBe(true);
     await page.click('#bo');
     await untilText('#bs', 'Ready to pair. Find VocaKey-5E1A in your computer’s Bluetooth settings.');
+  });
+});
+
+// Not on the old page (E2E_ROOT), which had no settings file.
+const withFile = describe.skipIf(!!process.env.E2E_ROOT);
+
+const SET_UP_BODY =
+  'ssid=Net&pass=pw%201&url=https%3A%2F%2Fstt.example.com%2Fv1&model=m-1&lang=sv&key=sk-1&insecure=1&unasked=1' +
+  '&layout=de&sendkey=3&ph0=Hi%20there&ph1=Bye&orient=4';
+
+withFile('hotspot: the settings file', () => {
+  test('Export asks first, says what the file holds, and Cancel or Escape sends nothing', async () => {
+    await saveDirect(SET_UP_BODY);
+    await load();
+    const asked: string[] = [];
+    page.on('request', (r) => asked.push(new URL(r.url()).pathname));
+    expect(await text('#xe')).toBe('Export settings');
+    expect(await visible('#xx')).toBe(false);
+    await page.click('#xe');
+    expect(await visible('#xx')).toBe(true);
+    expect(await attr('#xx [role=dialog]', 'aria-modal')).toBe('true');
+    expect(await text('#xh')).toBe('Export settings?');
+    expect((await text('#xb')).replace(/\s+/g, ' ')).toBe(
+      'The file holds your Wi-Fi password and your API key, as plain text. Anyone with the file can join your network and use the key. Keep it somewhere private.',
+    );
+    expect(await focused()).toBe('xo');
+    await page.click('#xc');
+    expect(await visible('#xx')).toBe(false);
+    expect(await focused()).toBe('xe');
+    await page.click('#xe');
+    await page.keyboard.press('Escape');
+    expect(await visible('#xx')).toBe(false);
+    await Bun.sleep(200);
+    expect(asked.filter((p) => p != '/bt')).toEqual([]); // the Bluetooth section's poll aside
+  });
+
+  test('OK saves what the device has stored, as a file named for the device', async () => {
+    await saveDirect(SET_UP_BODY);
+    await load();
+    await set('#lang', 'fr'); // typed here and not saved: not in the file
+    await catchDownloads();
+    await page.click('#xe');
+    await page.click('#xo');
+    await untilText('#xd', 'Saved as vocakey-1A2B-settings.json. Keep it private: it holds your Wi-Fi password and API key.');
+    const files = await downloaded();
+    expect(files.map((f) => f.name)).toEqual(['vocakey-1A2B-settings.json']);
+    const f = JSON.parse(files[0].text);
+    expect(Date.parse(f.exported)).toBeGreaterThan(Date.now() - 60000);
+    delete f.exported;
+    expect(f).toEqual({
+      format: 'vocakey-settings',
+      version: 1,
+      device: 'VocaKey-1A2B',
+      firmware: 'preview',
+      wifi: { network: 'Net', password: 'pw 1' },
+      transcription: {
+        endpoint: 'https://stt.example.com/v1',
+        model: 'm-1',
+        language: 'sv',
+        apiKey: 'sk-1',
+        acceptAnyCertificate: true,
+      },
+      keyboard: { layout: 'de', sendKey: 'shift-enter' },
+      phrases: ['Hi there', 'Bye'],
+      display: { rotation: 'auto', brightness: 6, alwaysOn: true, dimAfterSeconds: 30 },
+      sound: { volume: 65 },
+      bluetooth: { on: true },
+      updates: { withoutAsking: true },
+    });
+    // The text, for a browser that would not save the file.
+    expect(await visible('#xj')).toBe(false);
+    expect(await text('#xw')).toBe('No file? Show the text');
+    await page.click('#xw');
+    expect(await value('#xj')).toBe(files[0].text);
+    await page.click('#xy');
+    expect(await text('#xk')).toBe('Copied.');
+    expect(await value('#lang')).toBe('fr');
+  });
+
+  test('a device that was never set up has nothing to export', async () => {
+    await load();
+    await page.click('#xe');
+    await page.click('#xo');
+    await untilText('#xr', 'Nothing to export yet: save the settings first.');
+  });
+
+  test('Import fills the form; Save sends it, with the preferences set on the device', async () => {
+    await load();
+    expect(await text('#xn')).toBe(
+      'In a phone’s sign-in sheet, files may not save or open. Use the text instead, or open http://192.168.4.1 in a browser.',
+    );
+    await chooseFile(settingsFile());
+    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
+    expect(await page.$$eval('#xm p', (p) => p.map((x) => x.textContent))).toEqual([
+      'Filled in from VocaKey-9F00. Check the settings, then tap Save.',
+      'The file is from VocaKey-9F00; this device is VocaKey-1A2B.',
+      'Recordings, and the API key, will go to stt.example.com.',
+    ]);
+    expect(await value('#ssid')).toBe('Cabin');
+    expect(await value('#pass')).toBe('pine cones');
+    expect(await value('#url')).toBe('https://stt.example.com/v1/audio/transcriptions');
+    expect(await value('#model')).toBe('whisper-1');
+    expect(await value('#lang')).toBe('de');
+    expect(await value('#key')).toBe('sk-file-1');
+    expect(await value('#layout')).toBe('de');
+    expect(await value('#sendkey')).toBe('2');
+    expect(await value('#orient')).toBe('1');
+    expect(await visible('#advs')).toBe(true);
+    expect(await prop<boolean>('#ins', 'checked')).toBe(true);
+    expect(await prop<boolean>('#una', 'checked')).toBe(false);
+    expect(await value('#ph0')).toBe('Bis gleich!');
+    expect(await value('#ph1')).toBe('Danke & tschüss');
+    expect(await visible('#ph1')).toBe(true);
+    expect(await visible('#ph2')).toBe(false);
+    expect(await text('#xr')).toBe('');
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(
+      'ssid=Cabin&pass=pine%20cones&url=https%3A%2F%2Fstt.example.com%2Fv1%2Faudio%2Ftranscriptions' +
+        '&model=whisper-1&lang=de&key=sk-file-1&insecure=1&unasked=0&layout=de&sendkey=2' +
+        '&ph0=Bis%20gleich!&ph1=Danke%20%26%20tsch%C3%BCss&' +
+        EMPTY_PHRASES.replace('ph0=&ph1=&', '') +
+        '&orient=1&bright=2&aon=0&dim=0&beep=0&ble=0',
+    );
+    await untilText('h1', 'Saved');
+    const c = await stored(AP);
+    expect(c).toMatchObject({
+      ssid: 'Cabin',
+      pass: 'pine cones',
+      key: 'sk-file-1',
+      url: 'https://stt.example.com/v1/audio/transcriptions',
+      model: 'whisper-1',
+      lang: 'de',
+      layout: 'de',
+      sendkey: 2,
+      orient: 1,
+      insecure: 1,
+      unasked: 0,
+      phrases: ['Bis gleich!', 'Danke & tschüss'],
+      prefs: { bright: 2, aon: 0, dim: 0, beep: 0, ble: 0 },
+      bt: { on: 0 },
+    });
+  });
+
+  test('a save without a file leaves the preferences set on the device alone', async () => {
+    await load();
+    await page.type('#ssid', 'Net');
+    await page.click('#sb');
+    expect(await posted('/save')).not.toContain('bright');
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).prefs).toEqual({ bright: 6, aon: 1, dim: 30, beep: 65, ble: 1 });
+  });
+
+  test('Import refuses what is not a settings file, and the form stays as it was', async () => {
+    await saveDirect(SET_UP_BODY);
+    await load();
+    for (const [file, message] of [
+      ['{"hello": 1}', 'This is not a VocaKey settings file.'],
+      ['not json', 'This is not a VocaKey settings file.'],
+      [settingsFile((f) => (f.version = 2)), 'This settings file is from newer firmware (format version 2). Update this device, then import it again.'],
+      [settingsFile((f) => (f.wifi.password = 'p'.repeat(65))), 'This file cannot be imported: wifi.password is too long.'],
+      [settingsFile((f) => (f.display.brightness = 99)), 'This file cannot be imported: display.brightness must be a whole number from 0 to 8.'],
+    ]) {
+      await chooseFile(file);
+      await untilText('#xr', message);
+      expect(await value('#ssid')).toBe('Net');
+      expect(await page.$$('#xm p')).toEqual([]);
+    }
+    // A good one afterwards clears the message.
+    await chooseFile(settingsFile());
+    await untilText('#xr', '');
+    expect(await value('#ssid')).toBe('Cabin');
+  });
+
+  test('a choice this firmware lacks keeps the current one, and says so', async () => {
+    await saveDirect(SET_UP_BODY);
+    await load();
+    await chooseFile(settingsFile((f) => (f.keyboard.layout = 'tlh')));
+    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
+    expect(await page.$$eval('#xm p', (p) => p.map((x) => x.textContent))).toContain(
+      'This firmware has no keyboard layout “tlh”: the one set here stays.',
+    );
+    expect(await value('#layout')).toBe('de');
+  });
+
+  test('Import by pasting the text', async () => {
+    await load();
+    expect(await visible('#xt')).toBe(false);
+    await page.click('#xp');
+    expect(await visible('#xt')).toBe(true);
+    expect(await focused()).toBe('xt');
+    expect(await prop<boolean>('#xg', 'disabled')).toBe(true);
+    await set('#xt', settingsFile());
+    await page.click('#xg');
+    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
+    expect(await value('#ssid')).toBe('Cabin');
+    expect(await visible('#xt')).toBe(false);
+  });
+
+  test('what a file holds is text, never markup', async () => {
+    await load();
+    await chooseFile(
+      settingsFile((f) => {
+        f.device = '<img src=x onerror=__xss=1>';
+        f.wifi.network = '<img src=x onerror=__xss=2>';
+        f.phrases = ['<img src=x onerror="window.__xss=3">'];
+      }),
+    );
+    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
+    expect(await page.$eval('#xm p', (p) => p.textContent)).toBe(
+      'Filled in from <img src=x onerror=__xss=1>. Check the settings, then tap Save.',
+    );
+    expect(await value('#ssid')).toBe('<img src=x onerror=__xss=2>');
+    expect(await value('#ph0')).toBe('<img src=x onerror="window.__xss=3">');
+    expect(await page.$$('#xm img')).toEqual([]);
+    expect(await page.evaluate(() => (window as any).__xss)).toBeUndefined();
+  });
+
+  test('an exported file, imported again, gives the device back what it had', async () => {
+    await saveDirect(SET_UP_BODY);
+    const before = await stored(AP);
+    await load();
+    await catchDownloads();
+    await page.click('#xe');
+    await page.click('#xo');
+    await untilText('#xd', 'Saved as vocakey-1A2B-settings.json. Keep it private: it holds your Wi-Fi password and API key.');
+    const [file] = await downloaded();
+    // Meanwhile the device changes, and the page is opened again.
+    await saveDirect('ssid=Other&url=http%3A%2F%2F10.0.0.2%2Fv1&model=x&layout=us&ph0=&orient=0');
+    await load();
+    await chooseFile(file.text);
+    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
+    await page.click('#sb');
+    await untilText('h1', 'Saved');
+    expect(await stored(AP)).toEqual(before);
   });
 });

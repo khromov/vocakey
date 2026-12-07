@@ -80,3 +80,29 @@ int form_get(const char *body, size_t body_len, const char *name, char *out, siz
 
     return FORMDEC_NOT_FOUND;
 }
+
+int form_get_uint(const char *body, size_t body_len, const char *name, unsigned max, unsigned *out)
+{
+    char v[8];
+    const int n = form_get(body, body_len, name, v, sizeof(v));
+    if (n < 0) {
+        return n;
+    }
+    /* Five digits at most, checked before they are added up: nothing wraps
+     * round into range. */
+    if (n == 0 || n > 5) {
+        return FORMDEC_BAD;
+    }
+    unsigned x = 0;
+    for (int i = 0; i < n; i++) {
+        if (v[i] < '0' || v[i] > '9') {
+            return FORMDEC_BAD;
+        }
+        x = x * 10 + (unsigned)(v[i] - '0');
+    }
+    if (x > max) {
+        return FORMDEC_BAD;
+    }
+    *out = x;
+    return 0;
+}

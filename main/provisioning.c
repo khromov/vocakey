@@ -290,6 +290,45 @@ static esp_err_t get_scan(httpd_req_t *req)
  * both secrets, hence the wipe after every use. */
 static app_config_t s_stored;
 
+/* The device's name, as its setup hotspot is called (make_identity):
+ * "VocaKey-A1B2". The settings page names a settings file after it. */
+static void device_name(char *out, size_t cap)
+{
+    uint8_t mac[6] = {0};
+    esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
+    snprintf(out, cap, "VocaKey-%02X%02X", mac[4], mac[5]);
+}
+
+/* The preferences a save brought (an imported settings file), until the state
+ * machine takes them (provisioning_take_prefs). The httpd task writes them
+ * and the state machine's reads them, so under a lock. */
+static portMUX_TYPE s_prefs_lock = portMUX_INITIALIZER_UNLOCKED;
+static ui_prefs_t s_prefs;
+static bool s_prefs_held;
+
+/* Holds *p for the state machine, or drops what is held, given NULL. */
+static void hold_prefs(const ui_prefs_t *p)
+{
+    taskENTER_CRITICAL(&s_prefs_lock);
+    if (p != NULL) {
+        s_prefs = *p;
+    }
+    s_prefs_held = p != NULL;
+    taskEXIT_CRITICAL(&s_prefs_lock);
+}
+
+bool provisioning_take_prefs(ui_prefs_t *out)
+{
+    taskENTER_CRITICAL(&s_prefs_lock);
+    const bool held = s_prefs_held;
+    if (held) {
+        *out = s_prefs;
+    }
+    s_prefs_held = false;
+    taskEXIT_CRITICAL(&s_prefs_lock);
+    return held;
+}
+
 /* One "key":"value", pair. A value that cannot be escaped into the buffer
  * becomes "", which the page treats the same as nothing-stored. */
 #define CFG_ESC_SLICE 64
@@ -393,6 +432,9 @@ static esp_err_t send_config(httpd_req_t *req)
     (void)config_load(&s_stored); /* failure leaves empty fields: "nothing stored" */
 
     httpd_resp_sendstr_chunk(req, "{");
+    char name[PROV_AP_SSID_CAP];
+    device_name(name, sizeof(name));
+    send_cfg_field(req, "id", name);
     send_cfg_field(req, "fw", esp_app_get_description()->version); /* release+githash */
     send_cfg_field(req, "ssid", s_stored.wifi_ssid);
     send_cfg_field(req, "url", s_stored.stt_url);
@@ -412,6 +454,15 @@ static esp_err_t send_config(httpd_req_t *req)
     httpd_resp_sendstr_chunk(req, flags);
     send_phrases(req, ph);
     free(ph);
+    /* The preferences set on the device itself, which the page has no fields
+     * for: a settings file holds them (and a save from one brings them back,
+     * save_form). As stored: the screen saves a change a moment after it. */
+    ui_prefs_t prefs;
+    (void)config_load_ui_prefs(&prefs); /* failure leaves the defaults */
+    char pj[96];
+    snprintf(pj, sizeof(pj), ",\"prefs\":{\"bright\":%u,\"aon\":%u,\"dim\":%u,\"beep\":%u,\"ble\":%u}",
+             prefs.brightness, prefs.always_on, prefs.dim_s, prefs.beep_volume, prefs.bluetooth);
+    httpd_resp_sendstr_chunk(req, pj);
 #if CONFIG_VOCAKEY_ENABLE_BLE
     /* The page shows its Bluetooth section only when this is here. */
     char bt[BT_JSON_CAP];
@@ -841,6 +892,28 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
      * phrases, or one that could not load them: what is stored stays. */
     size_t ph_need = 0;
     const int nph = phrases_from_form(body, len, &sc->phrases, sc->raw, sizeof(sc->raw), &ph_need);
+    /* The preferences set on the device itself (ui_prefs_t). Only a save from
+     * an imported settings file sends them, and then all five; without them
+     * they stay as they are. Whole numbers in their ranges, the dimming 0
+     * (never) or from UI_PREFS_DIM_MIN_S: anything else is a malformed form,
+     * not something to clamp, since the page checked the file already. */
+    static const struct {
+        const char *name;
+        unsigned max;
+    } PREF_FIELDS[] = {
+        {"bright", UI_PREFS_BRIGHTNESS_MAX}, {"aon", 1}, {"dim", UI_PREFS_DIM_MAX_S}, {"beep", 100}, {"ble", 1},
+    };
+    unsigned pv[5] = {0};
+    _Static_assert(sizeof(PREF_FIELDS) / sizeof(PREF_FIELDS[0]) == 5, "one value per field");
+    int prefs_sent = 0;
+    bool prefs_bad = false;
+    for (int i = 0; i < 5; i++) {
+        const int n = form_get_uint(body, len, PREF_FIELDS[i].name, PREF_FIELDS[i].max, &pv[i]);
+        prefs_sent += n == 0;
+        prefs_bad |= n == FORMDEC_BAD;
+    }
+    prefs_bad |= prefs_sent != 0 && prefs_sent != 5;
+    prefs_bad |= prefs_sent == 5 && pv[2] != UI_PREFS_DIM_NEVER && pv[2] < UI_PREFS_DIM_MIN_S;
 
     /* Wipe the body: it held both passwords in plaintext. */
     memset(body, 0, MAX_BODY);
@@ -881,7 +954,7 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     } else if (nlang == FORMDEC_BAD) {
         refused = "The language code is too long.";
     } else if (nlayout == FORMDEC_BAD || nclear == FORMDEC_BAD || nclearpass == FORMDEC_BAD ||
-               nins == FORMDEC_BAD || nunask == FORMDEC_BAD) {
+               nins == FORMDEC_BAD || nunask == FORMDEC_BAD || prefs_bad) {
         refused = "The form arrived malformed.";
     } else if (nph == PHRASES_TOO_LONG) {
         /* The page refuses this itself, with the same bar; what gets here is
@@ -963,6 +1036,20 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     }
     memset(&cfg, 0, sizeof(cfg));
 
+    /* The device's own preferences are not stored here: the screens own them.
+     * They are held for the state machine, which applies this save once
+     * nothing is in flight and hands them over then (app_sm.c). */
+    if (prefs_sent == 5) {
+        const ui_prefs_t p = {
+            .brightness  = (uint8_t)pv[0],
+            .always_on   = (uint8_t)pv[1],
+            .dim_s       = (uint16_t)pv[2],
+            .beep_volume = (uint8_t)pv[3],
+            .bluetooth   = (uint8_t)pv[4],
+        };
+        hold_prefs(&p);
+    }
+
     if (s_lan) {
         if (wifi_changed) {
             send_result(req, PAGE_SAVED_LAN_NET);
@@ -999,6 +1086,7 @@ static esp_err_t post_erase(httpd_req_t *req)
         }
         config_erase();
         ble_kbd_forget_all();
+        hold_prefs(NULL); /* an imported file's, not applied yet: of the device as it was */
         pin_set_cached(""); /* the stored PIN went with the rest; the next look draws a new one */
         send_result(req, PAGE_ERASED_LAN);
         vTaskDelay(pdMS_TO_TICKS(500));
@@ -1009,6 +1097,7 @@ static esp_err_t post_erase(httpd_req_t *req)
 
     config_erase();
     ble_kbd_forget_all(); /* a board being handed on must not keep typing to your computer */
+    hold_prefs(NULL);
     pin_set_cached("");
     /* If setup was entered from a working device its screen offers Back; there
      * is no network to go back to any more. */

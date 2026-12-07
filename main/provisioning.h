@@ -6,8 +6,10 @@
  * on-screen keyboard on a 368x448 panel is not. */
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 
+#include "config_store.h"
 #include "esp_err.h"
 
 #define PROV_AP_SSID_CAP 24
@@ -48,3 +50,11 @@ void provisioning_pin(char *out, size_t cap);
 
 /* Replaces the PIN with a fresh one, stores it, and copies it out. */
 void provisioning_new_pin(char *out, size_t cap);
+
+/* The preferences set on the device itself (brightness, dimming, tones, the
+ * Bluetooth switch), when the last save brought them: only a save from an
+ * imported settings file does. The save stores the settings at once and
+ * leaves these to the state machine, which applies a save once nothing is in
+ * flight: it takes them here, once (true, and *out filled), and hands them to
+ * the screens (ui_set_prefs), which own them. An erase drops them. */
+bool provisioning_take_prefs(ui_prefs_t *out);

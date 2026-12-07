@@ -190,6 +190,9 @@ static volatile uint32_t jobs;
 static volatile int job_layout = -1, job_send_key = -1, job_orient = -1;  // a stored setting to change (−1 — none)
 static volatile int job_unasked = -1;  // "Update firmware without asking" switched on the device: 0 / 1 (−1 — no)
 static volatile int bt_request = -1;     // the Bluetooth switch thrown from the settings page: 0 / 1 (−1 — no)
+static ui_prefs_t prefs_request;         // ui_set_prefs: every preference at once, under prefs_req_mux
+static bool prefs_requested;
+static portMUX_TYPE prefs_req_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint32_t bt_show_until;  // ui_show_bluetooth: open its screen, until this halo_ms() | 1 (0 — no)
 static void job(uint32_t bits) {
   if (DEMO) return;  // demo mode: the worker does nothing for the screens
@@ -610,6 +613,23 @@ static void worker_task(void *) {
       prefs_changed();
       job(JOB_BLE_SWITCH | JOB_INFO);
     }
+    // Every preference at once, from a settings file imported on the settings page (the state machine hands them over
+    // once a save of it can apply): what a tap on each control would do, so the screen follows at its next frame, the
+    // tones take the volume, the switch is thrown if it moved, and the worker stores them all a moment later
+    portENTER_CRITICAL(&prefs_req_mux);
+    const bool asked = prefs_requested;
+    const ui_prefs_t ask = prefs_request;
+    prefs_requested = false;
+    portEXIT_CRITICAL(&prefs_req_mux);
+    if (asked && !DEMO) {
+      const bool bt_switched = (ask.bluetooth != 0) != (prefs.bluetooth != 0);
+      prefs = ask;
+      prefs_changed();
+      halo_frame_wake();
+      beeper_set_volume(prefs.beep_volume);
+      if (bt_switched) job(JOB_BLE_SWITCH | JOB_INFO);
+      ESP_LOGI(TAG, "preferences taken from a settings file");
+    }
     // An erase from the settings page wipes the preferences, the settings and the PIN along with the credentials.
     // What is held here is then of the device as it was: a preference changed a moment ago and not yet saved must not
     // be written over the defaults, nor a stored setting changed on the screen and not yet stored (the store itself
@@ -940,6 +960,13 @@ extern "C" void ui_show_bluetooth(void) {
 
 extern "C" void ui_set_bluetooth(bool on) {
   bt_request = on;
+}
+
+extern "C" void ui_set_prefs(const ui_prefs_t *p) {
+  portENTER_CRITICAL(&prefs_req_mux);
+  prefs_request = *p;
+  prefs_requested = true;
+  portEXIT_CRITICAL(&prefs_req_mux);
 }
 
 extern "C" void ui_phrases_changed(void) {

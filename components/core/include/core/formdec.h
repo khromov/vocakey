@@ -20,3 +20,9 @@ enum {
  * Returns the decoded length (>= 0, always NUL-terminated), FORMDEC_NOT_FOUND,
  * or FORMDEC_BAD. On any negative return, out[0] is set to '\0'. */
 int form_get(const char *body, size_t body_len, const char *name, char *out, size_t out_cap);
+
+/* A whole number: `name`'s value, decimal digits only (no sign, no space, no
+ * more than five of them), at most `max`. Returns 0 with the number in *out,
+ * FORMDEC_NOT_FOUND, or FORMDEC_BAD for anything else (empty, any other
+ * character, over max); *out is set only on 0. */
+int form_get_uint(const char *body, size_t body_len, const char *name, unsigned max, unsigned *out);

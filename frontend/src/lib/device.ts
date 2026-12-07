@@ -1,4 +1,5 @@
 import type { Device } from '../../scripts/device';
+import type { Prefs } from './settingsfile';
 
 declare const __DEVICE__: Device;
 
@@ -7,6 +8,8 @@ export const DEVICE: Device = __DEVICE__;
 
 /** What /config (on the hotspot) and /unlock (on the home network) answer: send_config() in main/provisioning.c. */
 export interface Stored {
+  /** the device's name, as its hotspot is called: "VocaKey-A1B2" */
+  id?: string;
   fw?: string;
   ssid?: string;
   url?: string;
@@ -23,6 +26,8 @@ export interface Stored {
   has_key?: number;
   lan?: number;
   phrases?: string[];
+  /** the preferences set on the device itself, which the page has no fields for: for the settings file */
+  prefs?: Prefs;
   bt?: Bt;
 }
 

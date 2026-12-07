@@ -7,14 +7,19 @@
   import Bluetooth from './components/Bluetooth.svelte';
   import Phrases from './components/Phrases.svelte';
   import PinGate from './components/PinGate.svelte';
+  import SettingsFile from './components/SettingsFile.svelte';
   import { DEVICE, type Stored } from './lib/device';
-  import { tlsHost } from './lib/endpoint';
-  import { ANY_COMPUTER, LAYOUT_GROUPS } from './lib/layouts';
+  import { host, tlsHost } from './lib/endpoint';
+  import { ANY_COMPUTER, LAYOUT_GROUPS, layoutValues } from './lib/layouts';
   import { used } from './lib/phrases';
   import { json, lan, NET, rq } from './lib/net';
   import { keepPin, savedPin } from './lib/pin';
+  import type { Imported, Prefs } from './lib/settingsfile';
 
   const LOCK = 'Too many wrong PINs. Open Settings, then Wi-Fi, on the device, then enter the PIN again.';
+  const WRONG = 'Wrong PIN. Open Settings, then Wi-Fi, on the device to see it.';
+  // What a settings file is checked against: the firmware's limits and layouts.
+  const LIMITS = { ...DEVICE, layouts: layoutValues() };
 
   // The PIN step (home network only). A remembered PIN is tried at once, and the step says so meanwhile.
   const saved = lan ? savedPin() : '';
@@ -54,6 +59,9 @@
   let showKey = $state(false);
   let hasKey = $state(false);
   let firmware = $state('');
+  // The device's own preferences from an imported settings file: sent with the next save (hidden fields), which the
+  // device then applies as if they had been set on it. None otherwise: a save leaves them as they are.
+  let importedPrefs = $state<Prefs | null>(null);
 
   // The networks the device found before its hotspot came up (hotspot only).
   let nearby = $state<{ s: string; p?: number }[]>([]);
@@ -162,6 +170,54 @@
     gate.clear();
     scrollTo(0, 0);
     gate.focus();
+  }
+
+  // The settings as the device has them now, for an export: /config on the hotspot, /unlock again with the PIN on the
+  // home network (a refused PIN goes back to the PIN step, as a save's does). The form is left as it is.
+  function load(done: (c: Stored | null, message: string) => void) {
+    const answer = (s: number, r: string) => {
+      const j = json<Stored & { error?: string }>(r);
+      if (s == 200 && j.ssid != null) return done(j, '');
+      if (s == 403 && lan) {
+        back(j.error == 'locked' ? LOCK : WRONG);
+        return done(null, '');
+      }
+      done(null, s && s != 200 ? r : NET);
+    };
+    if (lan) rq('POST', '/unlock', 'pin=' + pin, answer);
+    else rq('GET', '/config', null, answer);
+  }
+
+  // A settings file, read and checked (lib/settingsfile.ts), into the form: everything it holds, as if typed, so that
+  // a save makes the device what the file says. Emptied secrets are deleted by the save, as an emptied field's are. A
+  // choice this firmware lacks (null) stays as it is. Returns what is worth saying about the change: where the
+  // recordings and the key would go, and a switch that lets a computer flash the device.
+  function fillFromFile(f: Imported): string[] {
+    const notes: string[] = [];
+    if (stored?.id && f.device && f.device != stored.id)
+      notes.push(`The file is from ${f.device}; this device is ${stored.id}.`);
+    if (host(f.url) != host(url)) notes.push(`Recordings, and the API key, will go to ${host(f.url)}.`);
+    if (f.unasked && !unasked) notes.push('It switches on Update firmware without asking (Advanced options).');
+    ssid = f.ssid;
+    pass = f.pass;
+    url = f.url;
+    certHost = tlsHost(url);
+    insecure = f.insecure;
+    model = f.model;
+    lang = f.lang;
+    key = f.key;
+    if (f.layout != null) layout = f.layout;
+    if (f.sendkey != null) sendkey = f.sendkey;
+    if (f.orient != null) orient = f.orient;
+    unasked = f.unasked;
+    unaskedChanged = true;
+    phrases = phrases.map((_, i) => f.phrases[i] || '');
+    phraseCount = f.phrases.length;
+    phrasesLoaded = true;
+    importedPrefs = f.prefs;
+    if (insecure || unasked) advanced = true;
+    saveError = '';
+    return notes;
   }
 
   // Sends a form in the background, so a refusal shows next to its button with nothing typed lost; a success
@@ -548,6 +604,18 @@
           <option value="4">Automatic</option>
         </select><label for="orient">Rotation</label>
       </div>
+      <!-- The rest of the Display and Sound settings, and the Bluetooth switch: set on the device itself, so no fields
+           here. An imported settings file sends them with the save. -->
+      {#if importedPrefs}
+        <input type="hidden" name="bright" value={importedPrefs.bright} />
+        <input type="hidden" name="aon" value={importedPrefs.aon} />
+        <input type="hidden" name="dim" value={importedPrefs.dim} />
+        <input type="hidden" name="beep" value={importedPrefs.beep} />
+        <input type="hidden" name="ble" value={importedPrefs.ble} />
+      {/if}
+
+      <SettingsFile limits={LIMITS} {load} onimport={fillFromFile} />
+
       <p class="err" id="se" role="alert">{saveError}</p>
       <button class="b" id="sb" disabled={saving}
         >{saving ? 'Saving…' : lan ? 'Save' : 'Save and connect'}</button

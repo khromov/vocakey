@@ -33,6 +33,10 @@ That is not a bug. It is the consequence of a deliberate choice:
   leaves your hands. It clears the whole NVS namespace (credentials, endpoint,
   settings PIN, phrases, the device's own preferences) and forgets every
   paired Bluetooth computer.
+- **A settings file is the key too.** **Export settings** on the settings page
+  writes the Wi-Fi password and the API key into the file as plain text (see
+  [The settings file](#the-settings-file)). Keep it where you would keep the
+  key, and delete it when you no longer need it.
 - **Phrases are not secret either.** They are stored in plaintext beside the
   settings, the settings page hands them back to whoever may see the settings,
   and the device shows their start on screen. A phrase is typed and then sent,
@@ -62,7 +66,9 @@ password, endpoint, and API key cross that link.
 - Reopening setup prefills the form from the stored configuration (`GET
   /config`): SSID, endpoint, model, language, whether any certificate is
   accepted, keyboard layout, Send key, orientation, phrases, firmware version,
-  **the API key and the Wi-Fi password**, and the state of the Bluetooth
+  **the API key and the Wi-Fi password**, the device's name (`VocaKey-XXXX`)
+  and the preferences set on the device itself (brightness, dimming, the
+  tones' volume, the Bluetooth switch), and the state of the Bluetooth
   keyboard (switched on, a computer paired, connected). The page shows both
   secrets, so they can be checked and copied: the owner's choice. Whoever may
   open the page could in any case point the endpoint at a server of their own
@@ -79,7 +85,7 @@ on your network, whatever loaded the page), so the parsers are pure functions in
 
 | Code | Test | Guards against |
 |---|---|---|
-| `core/formdec.c` | `test_formdec.c` (66 checks) | buffer overflow; truncated `%` escapes reading past the body; `pass` matching `password` and swapping two credentials |
+| `core/formdec.c` | `test_formdec.c` (94 checks) | buffer overflow; truncated `%` escapes reading past the body; `pass` matching `password` and swapping two credentials; a number with a sign, a space or more digits than it may have (`form_get_uint`, the device's own preferences) |
 | `core/dnsreply.c` | `test_dnsreply.c` (8639 checks, incl. 4096 fuzz cases) | out-of-bounds writes; DNS compression-pointer loops; label lengths that run off the packet |
 
 `form_get()` **refuses to truncate**. An over-long value is rejected with a 400
@@ -125,6 +131,37 @@ need a six-digit PIN** that only the device shows, under Settings → Wi-Fi.
   (a new Wi-Fi password, a new API key) cross the network unencrypted. Change
   the key from the setup hotspot (Settings → Wi-Fi → **Setup hotspot**) if you
   do not trust the other devices on your network.
+
+## The settings file
+
+**Export settings** on the settings page saves what the device has stored to a
+JSON file: the Wi-Fi network and **its password**, the endpoint, model and
+**API key**, the layout, the Send key, the phrases, "Update firmware without
+asking", and the preferences set on the device itself. Everything in it is
+plain text. The page builds the file itself, from the same answer that fills
+the form (`/config` on the hotspot, `/unlock` with the PIN on your network), so
+whoever may export could already read every value on the page: the export
+gives no one anything new. What it changes is where the secrets end up: in a
+downloads folder, a backup, a synced drive. So the page asks first, in a
+dialog of its own that says the file holds the Wi-Fi password and the API key,
+and saves nothing until OK. The settings PIN is never in the file.
+
+**Import settings** reads a file into the form, and nothing more: the device
+changes only on **Save**, through the same `/save` as anything typed, with the
+same PIN check on your network and the same checks of every field. A file is
+untrusted input (anyone can write one), so the page refuses a file that is not
+one, is of a version it does not know, or has a value of the wrong type, too
+long for the device, or out of range. It shows every value as text, never as
+markup. The device's own preferences, which the page has no fields for, go
+with that save as five whole numbers; the device refuses the save if any is
+not a plain number in its range (`form_get_uint`, `core/formdec.c`), and
+applies them only once nothing is being dictated.
+
+A file can carry another endpoint (where your recordings, and the API key with
+each of them, would then go) and can switch on "Update firmware without
+asking". The page says so when an import changes either, before you save. Only
+import a file you made, or one whose source you trust as you would trust
+someone typing into the page.
 
 ## Bluetooth
 

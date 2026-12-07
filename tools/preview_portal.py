@@ -38,6 +38,12 @@ browser tab can do it):
 Bluetooth: the hotspot's device starts with nothing paired ("Ready to pair"),
 the home network's with a computer connected. /bt answers as post_bt() does.
 
+The settings file: /config and /unlock carry the device's name and the
+preferences set on it (the hotspot's device has the defaults, the home
+network's its own), which an export writes into the file. A save from an
+imported file brings those preferences back as five more fields; the device
+applies them once it is quiet, the mock at once.
+
 Checking a change by hand, on the home-network page: a wrong PIN says how
 many tries are left; the fifth locks it, and the right PIN is then refused too
 until /__device/wifi; a remembered PIN goes straight in; /__device/new-pin and
@@ -82,6 +88,14 @@ SET_UP = {"ssid": "HomeWiFi-5G", "pass": "correct horse", "key": "sk-mock-0000",
           "model": "gpt-transcribe", "lang": "", "layout": "se-mac",
           "sendkey": 1, "orient": 4, "insecure": 0, "unasked": 0,
           "phrases": ["On my way!", 'Quote " and back\\slash', "Sounds good, thanks!"]}
+# The preferences set on the device itself (ui_prefs_t), but for the Bluetooth switch, which is the mock's bt_on: the
+# defaults (UI_PREFS_DEFAULT_*), which an erase puts back, and the set-up device's.
+FRESH_PREFS = {"bright": 6, "aon": 1, "dim": 30, "beep": 65}
+SET_UP_PREFS = {"bright": 4, "aon": 0, "dim": 60, "beep": 40}
+# Each device's name, as its hotspot is called (make_identity in provisioning.c).
+DEVICE_ID = {"ap": "VocaKey-1A2B", "lan": "VocaKey-3C4D"}
+# What a save may carry of them, and the most each may be (post_save; form_get_uint in core/formdec.c).
+PREFS_MAX = {"bright": 8, "aon": 1, "dim": 300, "beep": 100, "ble": 1}
 
 
 # ---------------------------------------------------------------- the C file
@@ -147,7 +161,7 @@ FIELD_CAP = {"ssid": define(CAPS, "CONFIG_SSID_CAP"), "pass": define(CAPS, "CONF
              "model": define(CAPS, "CONFIG_STT_MODEL_CAP"),
              "lang": define(CAPS, "CONFIG_STT_LANGUAGE_CAP"),
              "layout": define(CAPS, "CONFIG_KBD_LAYOUT_CAP"), "clearkey": 8, "clearpass": 8, "insecure": 8, "unasked": 8,
-             "sendkey": 8, "orient": 8, "pin": 8,
+             "sendkey": 8, "orient": 8, "pin": 8, **{k: 8 for k in PREFS_MAX},
              **{f"ph{i}": PHRASES_BYTES_MAX + 1 for i in range(PHRASES_MAX)}}
 
 
@@ -206,6 +220,15 @@ def printable(s: str) -> bool:
     return all(0x21 <= ord(c) <= 0x7E for c in s)
 
 
+def form_uint(raw, top: int):
+    """form_get_uint(): None when absent, False when not at most five digits up to `top`, else the number."""
+    if raw is None or raw is False:
+        return raw
+    if not re.fullmatch(r"[0-9]{1,5}", raw) or int(raw) > top:
+        return False
+    return int(raw)
+
+
 def old_unasked(d, sent):
     """post_save(): "unasked" absent keeps what is stored (the page sends it only when changed there)."""
     return d.cfg.get("unasked", 0) if sent is None else int(sent == "1")
@@ -226,12 +249,21 @@ class Device:
 
     def reset(self):
         self.cfg = dict(SET_UP if self.mode == "lan" else FRESH)
+        self.prefs = dict(SET_UP_PREFS if self.mode == "lan" else FRESH_PREFS)
         self.pin = FIXED_PIN or new_pin()
         self.fails, self.locked = 0, False
         # ble_kbd.c in three facts: the switch, a computer is paired, it is connected; and
         # whether the pairing window is open (always, while nothing is paired).
         self.bt_on, self.bt_bonded, self.bt_linked = True, self.mode == "lan", self.mode == "lan"
         self.bt_window = False
+
+    def erase(self):
+        """post_erase(): config_erase() takes the settings and the preferences (the defaults come back, Bluetooth on),
+        ble_kbd_forget_all() every pairing."""
+        self.cfg = dict(FRESH)
+        self.prefs = dict(FRESH_PREFS)
+        self.bt_on = True
+        self.bt_bonded = self.bt_linked = self.bt_window = False
 
     def bt(self, on=None) -> dict:
         """bt_json(): st is ble_kbd_status(), name the device's (net_device_name(): made up here)."""
@@ -256,13 +288,14 @@ class Device:
 
     def config_json(self) -> bytes:
         c = self.cfg
-        return json.dumps({"fw": "preview", "ssid": c["ssid"], "url": c["url"], "model": c["model"],
+        return json.dumps({"id": DEVICE_ID[self.mode], "fw": "preview", "ssid": c["ssid"], "url": c["url"],
+                           "model": c["model"],
                            "lang": c["lang"], "layout": c["layout"], "sendkey": c["sendkey"],
                            "orient": c["orient"], "insecure": c["insecure"], "unasked": c["unasked"],
                            "has_pass": int(bool(c["pass"])),
                            "has_key": int(bool(c["key"])), "key": c["key"], "pass": c["pass"],
                            "lan": int(self.mode == "lan"),
-                           "phrases": c["phrases"], "bt": self.bt()},
+                           "phrases": c["phrases"], "prefs": dict(self.prefs, ble=int(self.bt_on)), "bt": self.bt()},
                           separators=(",", ":")).encode()
 
     def try_pin(self, given) -> tuple:
@@ -381,7 +414,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/bt":
                 return self.bluetooth(d, data)
             if d.mode == "ap" and path == "/erase":
-                d.cfg = dict(FRESH)
+                d.erase()
                 say("[ap] erased")
                 return self.html(result("PAGE_ERASED"))
             if data is None:
@@ -392,7 +425,7 @@ class Handler(BaseHTTPRequestHandler):
                     say(f"[lan] {path} refused: {verdict} PIN ({d.fails} wrong so far)")
                     return self.text(403, extract("MSG_PIN_LOCKED" if verdict == "locked" else "MSG_PIN_WRONG"))
             if path == "/erase":
-                d.cfg = dict(FRESH)
+                d.erase()
                 d.pin = ""
                 say("[lan] erased; the device would now open its setup hotspot")
                 return self.html(result("PAGE_ERASED_LAN"))
@@ -444,6 +477,12 @@ class Handler(BaseHTTPRequestHandler):
         for k, msg in too_long:
             if f[k] is False:
                 return self.text(400, msg)
+        # The device's own preferences: only from an imported settings file, and then all five.
+        prefs = {k: form_uint(f[k], top) for k, top in PREFS_MAX.items()}
+        sent = [v for v in prefs.values() if v is not None]
+        if (any(v is False for v in sent) or len(sent) not in (0, len(PREFS_MAX))
+                or (sent and 0 < prefs["dim"] < 15)):
+            return self.text(400, "The form arrived malformed.")
         phrases = [f[f"ph{i}"] for i in range(PHRASES_MAX)]  # core/phrases.c: phrases_from_form()
         tidied = [t for t in (tidy(v) for v in phrases if v) if t]
         need = sum(len(t.encode()) for t in tidied) + max(0, len(tidied) - 1)
@@ -488,6 +527,13 @@ class Handler(BaseHTTPRequestHandler):
             new["phrases"] = tidied
         changed = new["ssid"] != old["ssid"] or new["pass"] != old["pass"]
         d.cfg = new
+        if sent:
+            # The device holds them until it is quiet, then the screens take them as if set there (and store them):
+            # here, at once.
+            d.prefs = {k: prefs[k] for k in FRESH_PREFS}
+            if bool(prefs["ble"]) != d.bt_on:
+                d.bt_do("on" if prefs["ble"] else "off")
+            say(f"[{d.mode}] preferences from a settings file: {prefs}")
         shown = {k: ("•" * len(v) if k in ("pass", "key") and v else v) for k, v in new.items()}
         say(f"[{d.mode}] saved {shown}")
         if d.mode == "ap":

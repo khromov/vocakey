@@ -111,6 +111,22 @@ The page also has the device's **Bluetooth** screen: the switch, what the link
 is doing, **Pair a computer** and **Forget computer**. Those act at once, as
 they do on the device, rather than on Save.
 
+**Settings file.** Under **Settings file**, near the bottom of the page,
+**Export settings** saves everything the device has stored to a file named for
+it, `vocakey-XXXX-settings.json`: the Wi-Fi network and its password, the
+transcription service with its API key, the keyboard layout, the Send key, the
+phrases, Update firmware without asking, and what is set on the device itself
+(Display, Sound and the Bluetooth switch). It asks first, because the file
+holds the Wi-Fi password and the API key as plain text: keep it as you would
+keep the key. **Import settings** fills the page in from a file; nothing
+changes on the device until you tap **Save**, which applies it as any save
+does (after the dictation under way, if there is one). The file can come from
+another VocaKey, to set a new one up like an old one. The PIN is not in it,
+nor anything the device finds out for itself (the networks nearby, whether a
+computer is connected). A phone's sign-in sheet, where the setup page usually
+opens, may neither save nor open files: **No file? Show the text** shows the
+file's text to copy, and **Paste a file's text instead** takes it back.
+
 ## Using it
 
 - **Talk:** hold the big button on the screen (or the words above it, "Ready"
@@ -239,6 +255,7 @@ typed into the host.**
 | PWR hold to power off after 4 s, with a countdown on screen | ✅ the PMIC's setting and the countdown on hardware; the hold itself, with a finger on the button: hardware validation pending |
 | Settings page on the LAN, PIN first | ✅ on hardware, from Chromium and WebKit; on a phone: validation pending |
 | Bluetooth on the settings page | ✅ on hardware: the state and the switch, from Chromium and WebKit; Pair and Forget against a mock device only |
+| Settings file: export and import on the settings page | ✅ against a mock device, in Chromium; hardware validation pending |
 | The Bluetooth screen opening when there is no computer to type into | ✅ the screen opening, on hardware; a real press with no computer: validation pending |
 | Upright, upside down, and auto-flip (QMI8658) | ✅ implemented; hardware validation pending |
 | Selectable keyboard layouts — 14, see below | ✅ implemented; macOS tables checked against macOS's own layout data, hardware validation pending |
