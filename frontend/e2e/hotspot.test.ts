@@ -562,6 +562,25 @@ withFile('hotspot: the settings file', () => {
     });
   });
 
+  test('a file’s empty key and password delete the stored ones, even ones stored after the page loaded', async () => {
+    await load();
+    // Behind the page's back: what it heard from /config says nothing is stored
+    await saveDirect('ssid=Cabin&pass=old%20pw&url=https%3A%2F%2Fstt.example.com%2Fv1&model=m-1&key=sk-old&layout=de&ph0=&orient=0');
+    await chooseFile(
+      settingsFile((f) => {
+        f.transcription.apiKey = '';
+        f.wifi.password = '';
+      }),
+    );
+    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
+    await page.click('#sb');
+    const body = await posted('/save');
+    expect(body).toContain('clearkey=1');
+    expect(body).toContain('clearpass=1');
+    await untilText('h1', 'Saved');
+    expect(await stored(AP)).toMatchObject({ ssid: 'Cabin', pass: '', key: '', has_pass: 0, has_key: 0 });
+  });
+
   test('a save without a file leaves the preferences set on the device alone', async () => {
     await load();
     await page.type('#ssid', 'Net');

@@ -7,6 +7,7 @@
 // refused whole, with what failed. A choice this firmware does not have (a keyboard layout added later, say) is the
 // one exception: the rest is taken, and that setting stays as it is, with a note.
 import type { Stored } from './device';
+import { host } from './endpoint';
 import { tidy, used, utf8 } from './phrases';
 
 export const FORMAT = 'vocakey-settings';
@@ -133,6 +134,9 @@ export const TEXT_MAX = 256 * 1024;
 
 class Bad extends Error {}
 
+/** The dimming times the device's Display screen offers (DIM_S in main/ui/ui_settings.h, ui_prefs_dim_offered in
+ *  main/config_store.h): the screen can name no other. */
+export const DIM_CHOICES = [0, 15, 30, 60, 300];
 const ASCII = /^[!-~]*$/; // printable ASCII, no space: what the device takes for the key, the model and the language
 const URL_RULE = /^https?:\/\/[!-?A-~]+$/; // the device's own rule: http:// or https://, printable ASCII, no '@'
 
@@ -169,6 +173,12 @@ export function readFile(
 
     const url = str(tr, 'transcription.endpoint', m.url);
     if (!URL_RULE.test(url)) throw new Bad('transcription.endpoint must be an http:// or https:// address, with no spaces or @');
+    // And one the endpoint field takes (type=url, or Save could not go), with a server in it, for the note to name.
+    let parses = false;
+    try {
+      parses = !!new URL(url).hostname;
+    } catch {}
+    if (!parses || !host(url) || host(url).startsWith(':')) throw new Bad('transcription.endpoint must name a server, as in https://api.openai.com/v1/audio/transcriptions');
     const model = str(tr, 'transcription.model', m.model);
     if (!model || !ASCII.test(model)) throw new Bad('transcription.model must be a model name, with no spaces');
     const lang = str(tr, 'transcription.language', m.lang);
@@ -191,6 +201,7 @@ export function readFile(
     const phrases: string[] = [];
     j.phrases.forEach((v: unknown, i: number) => {
       if (typeof v != 'string') throw new Bad(`phrases[${i}] must be text`);
+      if (!sendable(v)) throw new Bad(`phrases[${i}] has a broken character in it`);
       if (utf8(v) > limits.phrasesBytes) throw new Bad(`phrases[${i}] is too long`);
       const t = tidy(v); // as the device would keep it: a line break a space, not dropped by the field
       if (t) phrases.push(t);
@@ -198,7 +209,8 @@ export function readFile(
     if (used(phrases) > limits.phrasesBytes) throw new Bad('the phrases are too long together');
 
     const dim = int(di, 'display.dimAfterSeconds', 0, 300);
-    if (dim > 0 && dim < 15) throw new Bad('display.dimAfterSeconds must be 0 (never) or 15 to 300');
+    if (!DIM_CHOICES.includes(dim))
+      throw new Bad(`display.dimAfterSeconds must be one of ${DIM_CHOICES.join(', ')} (0 is never)`);
 
     const file: Imported = {
       device: str(j, 'device', 32),
@@ -249,8 +261,22 @@ function str(o: Record<string, any>, path: string, max: number): string {
   if (typeof v != 'string') throw new Bad(`${path} must be text`);
   // The device keeps every one as a C string: a NUL would cut it short there (an SSID to nothing).
   if (v.includes('\0')) throw new Bad(`${path} has a NUL character in it`);
+  // A one-line field drops a line break as it takes the text: the network or password would change without a word
+  if (/[\r\n]/.test(v)) throw new Bad(`${path} has a line break in it`);
+  if (!sendable(v)) throw new Bad(`${path} has a broken character in it`);
   if (utf8(v) > max) throw new Bad(`${path} is too long`);
   return v;
+}
+
+/** Whether a save can send it: half of a UTF-16 pair on its own (JSON allows one) cannot be encoded, and the save
+ *  would fail at Save. */
+function sendable(v: string): boolean {
+  try {
+    encodeURIComponent(v);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function bool(o: Record<string, any>, path: string): boolean {

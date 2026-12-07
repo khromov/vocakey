@@ -198,7 +198,7 @@ def form_get(body: bytes, name: str):
             if re.search(rb"%(?![0-9A-Fa-f]{2})", v):
                 return False
             raw = unquote_to_bytes(v.replace(b"+", b" "))
-            if len(raw) + 1 > FIELD_CAP.get(name, 8):
+            if b"\x00" in raw or len(raw) + 1 > FIELD_CAP.get(name, 8):  # core/formdec.c refuses a NUL
                 return False
             return raw.decode("latin-1")
     return None
@@ -477,7 +477,7 @@ class Handler(BaseHTTPRequestHandler):
         prefs = {k: form_uint(f[k], top) for k, top in PREFS_MAX.items()}
         sent = [v for v in prefs.values() if v is not None]
         if (any(v is False for v in sent) or len(sent) not in (0, len(PREFS_MAX))
-                or (sent and 0 < prefs["dim"] < 15)):
+                or (sent and prefs["dim"] not in (0, 15, 30, 60, 300))):  # ui_prefs_dim_offered()
             return self.text(400, "The form arrived malformed.")
         phrases = [f[f"ph{i}"] for i in range(PHRASES_MAX)]  # core/phrases.c: phrases_from_form()
         tidied = [t for t in (tidy(v) for v in phrases if v) if t]

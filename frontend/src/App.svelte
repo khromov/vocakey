@@ -241,9 +241,10 @@
         let v = x.value;
         if (x.id == 'key') {
           v = v.replace(/^\s+|\s+$/g, '');
-          if (!v && stored?.has_key) body.push('clearkey=1');
+          // From a file, an empty key is the file's: deleted, whatever the page last heard was stored
+          if (!v && (stored?.has_key || importedPrefs)) body.push('clearkey=1');
         }
-        if (x.id == 'pass' && !v && stored?.has_pass && ssid == stored.ssid) body.push('clearpass=1');
+        if (x.id == 'pass' && !v && (importedPrefs || (stored?.has_pass && ssid == stored.ssid))) body.push('clearpass=1');
         if (x.id == 'una' && unaskedChanged) body.push('unasked=' + (x.checked ? '1' : '0'));
         if (x.name && !x.disabled && (x.type != 'checkbox' || x.checked))
           body.push(encodeURIComponent(x.name) + '=' + encodeURIComponent(v));

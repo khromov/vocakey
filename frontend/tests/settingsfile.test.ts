@@ -160,7 +160,8 @@ describe('the settings file, read back', () => {
       [(f) => (f.transcription.model = ''), 'transcription.model must be a model name, with no spaces'],
       [(f) => (f.transcription.model = 'a b'), 'transcription.model must be a model name, with no spaces'],
       [(f) => (f.transcription.language = 'e n'), 'transcription.language must be a code such as en, with no spaces'],
-      [(f) => (f.transcription.apiKey = 'sk-\nx'), 'transcription.apiKey must have no spaces'],
+      [(f) => (f.transcription.apiKey = 'sk- x'), 'transcription.apiKey must have no spaces'],
+      [(f) => (f.transcription.apiKey = 'sk-\nx'), 'transcription.apiKey has a line break in it'],
       [(f) => (f.transcription.apiKey = 'k'.repeat(256)), 'transcription.apiKey is too long'],
       [(f) => (f.transcription.acceptAnyCertificate = 1), 'transcription.acceptAnyCertificate must be true or false'],
       [(f) => (f.keyboard.layout = 7), 'keyboard.layout must be text'],
@@ -174,7 +175,8 @@ describe('the settings file, read back', () => {
       [(f) => (f.display.brightness = '4'), 'display.brightness must be a whole number from 0 to 8'],
       [(f) => (f.display.alwaysOn = 'yes'), 'display.alwaysOn must be true or false'],
       [(f) => (f.display.dimAfterSeconds = 301), 'display.dimAfterSeconds must be a whole number from 0 to 300'],
-      [(f) => (f.display.dimAfterSeconds = 10), 'display.dimAfterSeconds must be 0 (never) or 15 to 300'],
+      [(f) => (f.display.dimAfterSeconds = 10), 'display.dimAfterSeconds must be one of 0, 15, 30, 60, 300 (0 is never)'],
+      [(f) => (f.display.dimAfterSeconds = 299), 'display.dimAfterSeconds must be one of 0, 15, 30, 60, 300 (0 is never)'],
       [(f) => (f.sound.volume = -1), 'sound.volume must be a whole number from 0 to 100'],
       [(f) => (f.bluetooth.on = null), 'bluetooth.on must be true or false'],
       [(f) => (f.updates.withoutAsking = 'false'), 'updates.withoutAsking must be true or false'],
@@ -211,6 +213,35 @@ describe('the settings file, read back', () => {
     expect(error((f) => (f.wifi.network = '\u0000'))).toContain('wifi.network has a NUL character');
     expect(error((f) => (f.wifi.password = 'ab\u0000cd'))).toContain('wifi.password has a NUL character');
     expect(error((f) => (f.transcription.apiKey = 'sk\u0000'))).toContain('transcription.apiKey has a NUL');
+  });
+
+  test('a line break in a one-line value is refused: the field would drop it without a word', () => {
+    expect(error((f) => (f.wifi.network = 'My\nNet'))).toContain('wifi.network has a line break in it');
+    expect(error((f) => (f.wifi.network = '\n'))).toContain('wifi.network has a line break in it');
+    expect(error((f) => (f.wifi.password = 'my\r\npass'))).toContain('wifi.password has a line break in it');
+  });
+
+  test('half of a UTF-16 pair, which a save could not send, is refused', () => {
+    expect(error((f) => (f.wifi.network = 'Net\ud800'))).toContain('wifi.network has a broken character in it');
+    expect(error((f) => (f.wifi.password = '\udc00pw'))).toContain('wifi.password has a broken character in it');
+    expect(error((f) => (f.phrases = ['Hi\ud800there']))).toContain('phrases[0] has a broken character in it');
+    // A whole pair is a character like any other
+    const r = read((f) => (f.phrases = ['Thumbs up \ud83d\udc4d']));
+    expect('file' in r && r.file.phrases).toEqual(['Thumbs up \ud83d\udc4d']);
+  });
+
+  test('an endpoint must name a server the endpoint field takes', () => {
+    for (const url of ['https:///v1', 'https://:8000/v1', 'https://host:abc/v1'])
+      expect(error((f) => (f.transcription.endpoint = url))).toContain('transcription.endpoint must name a server');
+    const r = read((f) => (f.transcription.endpoint = 'http://10.0.0.2:8000/v1/audio/transcriptions'));
+    expect('file' in r).toBe(true);
+  });
+
+  test('the dimming times are the Display screen’s own', () => {
+    for (const s of [0, 15, 30, 60, 300]) {
+      const r = read((f) => (f.display.dimAfterSeconds = s));
+      expect('file' in r && r.file.prefs.dim).toBe(s);
+    }
   });
 
   test('a choice named like something every object has is still not a choice', () => {

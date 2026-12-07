@@ -93,7 +93,9 @@ static void power_finger_raw() {
 static void power_tick(float dt) {
   HaloFinger &f = halo_finger;
   const int64_t now = esp_timer_get_time();
-  const bool hw = __atomic_exchange_n(&model_hw_button, false, __ATOMIC_RELAXED);
+  // A button, or a settings file's preferences taken (ui.cpp): either wakes the screen, and starts its time again
+  const bool hw = __atomic_exchange_n(&model_hw_button, false, __ATOMIC_RELAXED) |
+                  __atomic_exchange_n(&model_prefs_taken, false, __ATOMIC_RELAXED);
   // A dictation in flight, or Send and Undo keying (an Undo queued behind another can run for longer than dim_s)
   const bool busy =
       M.state == ST_RECORDING || M.state == ST_UPLOADING || M.state == ST_TYPING || M.state == ST_SENDING;

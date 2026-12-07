@@ -895,9 +895,10 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     const int nph = phrases_from_form(body, len, &sc->phrases, sc->raw, sizeof(sc->raw), &ph_need);
     /* The preferences set on the device itself (ui_prefs_t). Only a save from
      * an imported settings file sends them, and then all five; without them
-     * they stay as they are. Whole numbers in their ranges, the dimming 0
-     * (never) or from UI_PREFS_DIM_MIN_S: anything else is a malformed form,
-     * not something to clamp, since the page checked the file already. */
+     * they stay as they are. Whole numbers in their ranges, the dimming one of
+     * the times the Display screen offers (ui_prefs_dim_offered): anything
+     * else is a malformed form, not something to clamp, since the page checked
+     * the file already. */
     static const struct {
         const char *name;
         unsigned max;
@@ -914,7 +915,7 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
         prefs_bad |= n == FORMDEC_BAD;
     }
     prefs_bad |= prefs_sent != 0 && prefs_sent != 5;
-    prefs_bad |= prefs_sent == 5 && pv[2] != UI_PREFS_DIM_NEVER && pv[2] < UI_PREFS_DIM_MIN_S;
+    prefs_bad |= prefs_sent == 5 && !ui_prefs_dim_offered(pv[2]);
 
     /* Wipe the body: it held both passwords in plaintext. */
     memset(body, 0, MAX_BODY);

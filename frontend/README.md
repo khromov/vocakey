@@ -91,7 +91,7 @@ form, which **Save** sends as usual. Version 1, indented JSON, every key always 
 ```
 
 `sendKey` is one of `enter`, `cmd-enter`, `ctrl-enter`, `shift-enter` (send_key_t's order); `rotation` one of
-`upright`, `upside-down`, `auto`; `dimAfterSeconds` 0 (never) or 15 to 300; `brightness` 0 to 8; `volume` 0 to 100.
+`upright`, `upside-down`, `auto`; `dimAfterSeconds` 0 (never), 15, 30, 60 or 300, the choices the device's Display screen has; `brightness` 0 to 8; `volume` 0 to 100.
 An empty endpoint or model on the device is written as the default it stands for.
 
 Reading one checks every value against the firmware's own limits (the same `DEVICE` the fields' `maxlength` comes

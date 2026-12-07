@@ -115,6 +115,7 @@ static Model M;      // the frame task's copy, taken at the start of update
 static portMUX_TYPE model_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile int model_level;         // the microphone, 0..100, fifty times a second: no lock, the last one wins
 static volatile bool model_hw_button;    // BOOT or PWR was pressed
+static volatile bool model_prefs_taken;  // the worker took a settings file's preferences: the screen wakes (ui_power.h)
 // The setup screen's QR code: a row of modules per word, bit x — module x. [0] — as made (under model_mux), [1] — the
 // frame task's copy
 #define QR_MAX 64
@@ -611,7 +612,11 @@ static void worker_task(void *) {
     const int bt = __atomic_exchange_n(&bt_request, -1, __ATOMIC_RELAXED);
     if (bt >= 0 && !DEMO && (prefs.bluetooth != 0) != (bt != 0)) {
       prefs.bluetooth = bt != 0;
-      prefs_changed();
+      // Stored at once, not a moment later as a tap on the screen is: the page may export right after, and reads the
+      // switch back from the store (a later save of the screen's own changes, if one is due, writes the same)
+      const ui_prefs_t p = prefs;
+      const esp_err_t err = config_save_ui_prefs(&p, erase_seen);
+      if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) ESP_LOGE(TAG, "could not store the preferences");
       job(JOB_BLE_SWITCH | JOB_INFO);
     }
     // Every preference at once, from a settings file imported on the settings page (the state machine hands them over
@@ -632,11 +637,15 @@ static void worker_task(void *) {
     } else if (asked && !DEMO) {
       if (ask_err != ESP_OK) ESP_LOGE(TAG, "could not store the preferences");
       const bool bt_switched = (ask.bluetooth != 0) != (prefs.bluetooth != 0);
+      // prefs_save_at stays as it is: a change made on the screen meanwhile, still to be saved, is saved after this
       prefs = ask;
-      prefs_save_at = 0;
+      // The screen wakes, as for a button: dimmed or dark, it was so under the old Always On and dimming, which the
+      // frame looks at only on the way there; lit, the time to dim starts again under the new ones
+      model_prefs_taken = true;
       halo_frame_wake();
       beeper_set_volume(prefs.beep_volume);
-      if (bt_switched) job(JOB_BLE_SWITCH | JOB_INFO);
+      // The rest of the save (rotation, layout, Send key, Updates) is in the store now too: the screens read it again
+      job((bt_switched ? JOB_BLE_SWITCH : 0) | JOB_INFO);
       ESP_LOGI(TAG, "preferences taken from a settings file");
     }
     // An erase from the settings page wipes the preferences, the settings and the PIN along with the credentials.

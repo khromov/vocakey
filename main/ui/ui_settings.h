@@ -108,7 +108,8 @@ static const Picker PICK_ORIENT = {
       if (!DEMO) job_orient = ORIENTS[k];
     },
 };
-// How long the screen stays lit with nobody touching it; 0 — it never dims
+// How long the screen stays lit with nobody touching it; 0 — it never dims. A settings file may hold only these
+// (config_store.h's ui_prefs_dim_offered, frontend/src/lib/settingsfile.ts's DIM_CHOICES)
 static const uint16_t DIM_S[5] = {15, 30, 60, 300, UI_PREFS_DIM_NEVER};
 static const char *const DIM_NAMES[5] = {"15 seconds", "30 seconds", "1 minute", "5 minutes", "Never"};
 static int dim_index() {
