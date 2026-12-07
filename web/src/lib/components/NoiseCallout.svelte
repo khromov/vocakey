@@ -1,224 +1,196 @@
 <!--
-	On-device noise reduction: a recording drawn as a recorder's mirrored bars, and a scan line ("DSP") sweeping across
-	it. Ahead of the line the recording carries the hum, the hiss and the chatter of the room: ragged bars, fuzz between
-	them, a floor of noise filling even the pauses. Behind it only the voice is left, and the pauses are silent. The
-	signal is synthetic and seeded, so the picture is the same on every visit, and a narrow screen shows the start of
-	the same recording a wide one does.
+	What the device does to a dictation before it is uploaded, drawn from the firmware's own code. Two lanes of peaks at
+	the same scale: the recording as the microphone heard it, and the clip that is sent. The second steps through the
+	four stages the device runs, in the device's order, and a rail between the lanes names each one as it goes:
 
-	The firmware does not do this yet (it applies a fixed microphone gain and nothing else), so the section says it is
-	coming; SHIPPED switches it over once it is there.
+	  Beeps out    core/tonegate.c: the clip starts once the press tone has died away and keeps nothing from the
+	               release tone; BOOT's click comes off the end (the last 60 ms before the release)
+	  Rumble out   core/cleanup.c: a 100 Hz high-pass, as the samples are recorded (here, the pops of a "p" and two b's)
+	  Levelled     one gain for the whole clip, bringing the speech to -24 dBFS: the shape stays, it is not a compressor
+	  Peaks held   a look-ahead limiter at -1 dBFS, where the gain would push a peak past it
 
-	The canvas animates only while it is on screen and the tab is visible. With reduced motion asked for it is a still:
-	the line halfway, clean to its left and noisy to its right. Without scripts the same still is inline SVG, rendered
-	at build time from the same signal.
+	Not there, so not drawn: noise suppression of any kind. The room's hiss rises with the gain like everything else; it is
+	far below a bar's width here, as it is in any waveform drawn to scale.
+
+	The dictation is synthetic (web/scripts/voice-clip.c), never a recording of anyone, and the stages are not drawn by
+	hand: the generator runs it through tonegate.c and cleanup.c and keeps each stage's peaks (voiceClip.ts). The one
+	state worked out here is the levelled clip before the limiter, which the device never holds (it applies the gain and
+	the limiter in one pass): the high-passed peaks times cleanup.c's own gain. Emerald marks what each stage changes, as
+	it changes it.
+
+	The canvases animate only while on screen and the tab is visible. With reduced motion asked for they are a still, the
+	clip as sent; without scripts the same still is inline SVG, rendered at build time from the same data.
 -->
 <script lang="ts" module>
+	import {
+		COLUMNS,
+		LENGTH,
+		CLIP,
+		OWN,
+		REPORT,
+		TARGET_DBFS,
+		CEILING_DBFS,
+		HIGHPASS_HZ,
+		RECORDED,
+		HIGH_PASSED,
+		SENT
+	} from '#lib/components/voiceClip.ts';
+
+	/** One stage's peaks, interleaved low and high per column, in full-scale units (voiceClip.ts says how they are packed) */
+	function unpack(b64: string): Float32Array {
+		const bytes = atob(b64);
+		const out = new Float32Array(bytes.length);
+		for (let i = 0; i < bytes.length; i++) {
+			const b = (bytes.charCodeAt(i) << 24) >> 24;
+			out[i] = Math.sign(b) * (b / 127) ** 2;
+		}
+		return out;
+	}
+	const PEAKS = [unpack(RECORDED), unpack(HIGH_PASSED), unpack(SENT)];
+	const GAIN = 10 ** (REPORT.gainDb / 20);
+	const CEILING = 10 ** (CEILING_DBFS / 20);
+	const largest = (a: Float32Array, k = 1) => a.reduce((m, v) => Math.max(m, Math.abs(v) * k), 0);
+	/** Full scale units from the sent lane's middle to its edge: room for the levelled peaks before the limiter */
+	const VIEW = largest(PEAKS[1], GAIN) * 1.05;
+	/** The recorded lane, at the same scale, is only as tall as the recording needs */
+	const RATIO = (largest(PEAKS[0]) * 1.08) / VIEW;
+
+	/** A minus sign, not a hyphen */
+	const signed = (v: number, digits = 0) => (v < 0 ? '−' : '+') + Math.abs(v).toFixed(digits);
+	const STEPS = [
+		{ name: 'Beeps out', detail: 'own tones and click' },
+		{ name: 'Rumble out', detail: `${HIGHPASS_HZ} Hz high-pass` },
+		{ name: 'Levelled', detail: `${signed(REPORT.gainDb, 1)} dB to ${signed(TARGET_DBFS)} dBFS` },
+		{ name: 'Peaks held', detail: `limiter at ${signed(CEILING_DBFS)} dBFS` }
+	];
+
+	/** Where the clip and the device's own sounds fall among `n` columns across the picture */
+	function spans(n: number) {
+		const own = new Uint8Array(n);
+		const kept = new Uint8Array(n);
+		for (let j = 0; j < n; j++) {
+			const from = (j / n) * LENGTH;
+			const to = ((j + 1) / n) * LENGTH;
+			const mid = (from + to) / 2;
+			kept[j] = mid >= CLIP[0] && mid < CLIP[1] ? 1 : 0;
+			own[j] = OWN.some(([a, b]) => from < b && to > a) ? 1 : 0;
+		}
+		return { own, kept };
+	}
+
 	/**
-	 * Whether the firmware does this yet. true removes the "Coming soon" tag and puts the copy in the present tense.
+	 * A stage's peaks merged down to `n` columns, into lo and hi. Each column takes the same number of the data's
+	 * columns, centred on it, so no column is wider than its neighbours.
 	 */
-	const SHIPPED = false;
-
-	const BODY = SHIPPED
-		? 'Noise reduction is built into the device itself. It clears out hum and background chatter before your words go anywhere.'
-		: 'Noise reduction is being built into the device itself. It will clear out hum and background chatter before your words go anywhere.';
-
-	type Signal = {
-		/** The voice alone, 0..1 per bar: what the cleanup leaves */
-		speech: Float32Array;
-		/** The steady part of the noise: mains hum and far-off voices */
-		floor: Float32Array;
-		/** Broadband hiss: how deep it reaches at each bar, and how fast and from where it shimmers */
-		hiss: Float32Array;
-		rate: Float32Array;
-		phase: Float32Array;
-	};
-
-	/** mulberry32: small and seeded, so the recording is the same in the build and in every browser */
-	function rng(seed: number): () => number {
-		return () => {
-			seed = (seed + 0x6d2b79f5) | 0;
-			let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-			t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-			return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-		};
-	}
-
-	/**
-	 * A recording `count` bars long. Every stream is drawn in bar order and cut off at the end, never stretched, so a
-	 * shorter recording is the start of a longer one.
-	 */
-	function makeSignal(count: number): Signal {
-		const speech = new Float32Array(count);
-		const floor = new Float32Array(count);
-		const hiss = new Float32Array(count);
-		const rate = new Float32Array(count);
-		const phase = new Float32Array(count);
-
-		// Speech: phrases of a few words, words of one to four syllables, each syllable a swell a few bars long
-		const words = rng(0x5eed);
-		let i = 5; // a moment of silence first
-		while (i < count) {
-			const inPhrase = 2 + Math.floor(words() * 4);
-			for (let w = 0; w < inPhrase && i < count; w++) {
-				const syllables = 1 + Math.floor(words() ** 1.6 * 4);
-				const loud = 0.55 + words() * 0.45;
-				for (let s = 0; s < syllables; s++) {
-					const len = 3 + Math.floor(words() * 5);
-					const peak = loud * (0.7 + words() * 0.3);
-					for (let k = 0; k < len && i + k < count; k++) {
-						const swell = Math.sin((Math.PI * (k + 0.5)) / len) ** 0.7;
-						speech[i + k] = Math.max(speech[i + k], peak * swell);
-					}
-					// The next syllable starts on this one's last bar: a dip between them, not a gap
-					i += len - 1;
-				}
-				i += 2 + Math.floor(words() * 3);
+	function merge(peaks: Float32Array, n: number, lo: Float32Array, hi: Float32Array, scale = 1) {
+		const take = Math.ceil(COLUMNS / n);
+		for (let j = 0; j < n; j++) {
+			const first = Math.min(COLUMNS - take, Math.max(0, Math.round(((j + 0.5) * COLUMNS) / n - take / 2)));
+			let l = 0;
+			let h = 0;
+			for (let c = first; c < first + take; c++) {
+				l = Math.min(l, peaks[2 * c]);
+				h = Math.max(h, peaks[2 * c + 1]);
 			}
-			i += 6 + Math.floor(words() * 8);
+			lo[j] = l * scale;
+			hi[j] = h * scale;
 		}
-
-		// Chatter: other voices across the room, low swells that take no notice of the speech
-		const room = rng(0xc4a7);
-		for (let c = Math.floor(room() * 6); c < count; ) {
-			const len = 4 + Math.floor(room() * 7);
-			const peak = 0.08 + room() * 0.18;
-			for (let k = 0; k < len && c + k < count; k++) {
-				floor[c + k] = Math.max(floor[c + k], peak * Math.sin((Math.PI * (k + 0.5)) / len));
-			}
-			c += len + Math.floor(room() * 9);
-		}
-
-		const grain = rng(0xb0b);
-		for (let j = 0; j < count; j++) {
-			// The grain of a voice: no two neighbouring bars quite alike
-			const g = grain();
-			if (speech[j] > 0) speech[j] *= 0.7 + g * 0.3;
-			// Hum under everything: steady, slowly beating
-			floor[j] = Math.hypot(floor[j], 0.085 + 0.03 * Math.sin(j * 0.21));
-			hiss[j] = 0.03 + grain() ** 2 * 0.2;
-			rate[j] = 1.4 + grain() * 3.4;
-			phase[j] = grain() * Math.PI * 2;
-		}
-		return { speech, floor, hiss, rate, phase };
 	}
 
-	/** Bar j's level as recorded, at time t (s): the voice and the steady noise add as power, the hiss shimmers on top */
-	function noisyAt(sig: Signal, j: number, t: number): number {
-		const s = sig.speech[j];
-		const f = sig.floor[j];
-		const shimmer = 0.55 + 0.45 * Math.sin(t * sig.rate[j] + sig.phase[j]);
-		return Math.min(1, Math.sqrt(s * s + f * f) + sig.hiss[j] * shimmer);
-	}
-
-	/** The fuzz in the gap after bar j: hiss, the room, and a little of the voice smeared into it */
-	function fuzzAt(sig: Signal, j: number, t: number): number {
-		const shimmer = 0.5 + 0.5 * Math.sin(t * sig.rate[j] * 1.37 + sig.phase[j] * 1.9);
-		return Math.min(1, 0.45 * sig.speech[j] + 0.8 * sig.floor[j] + 1.2 * sig.hiss[j] * shimmer);
-	}
-
-	// Canvas geometry, in css px: the DSP tag on top, the wave under it. The still SVG's CSS repeats these.
-	const TAG_H = 16;
-	const WAVE_TOP = 30;
-	const WAVE_BOTTOM = 4;
-	/** The tallest bar fills this much of the wave's height */
-	const HEADROOM = 0.94;
-
+	// Colours, as rgb() strings made once: older canvases do not read the space-separated kind
 	type Rgb = readonly [number, number, number];
-	const PAPER: Rgb = [243, 243, 239]; // --paper
 	const INK: Rgb = [13, 13, 12]; // --ink
 	const MINT: Rgb = [61, 220, 151]; // --device-mint
-	/** The noisy bars: --ink-3 at 60 % on the paper, solid so it can be mixed */
+	/** The recording: --ink-3 at 60 % on the paper, solid */
 	const HAZE: Rgb = [161, 161, 156];
-	// Comma syntax: older canvases do not read the space-separated kind
 	const rgb = (a: Rgb, b: Rgb, k: number) =>
 		`rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * k)).join(', ')})`;
-	const NOISY = rgb(HAZE, HAZE, 0);
-	const FUZZ = rgb(HAZE, PAPER, 0.4);
+	const RECORDING = rgb(HAZE, HAZE, 0);
 	const CLEAN = rgb(INK, INK, 0);
 	const EMERALD = rgb(MINT, MINT, 0);
-	/** Colour steps, made once so a frame never builds a string: the bars just behind the line, emerald cooling into
-	 *  ink; and every bar, ink into haze, as the noise comes back for the next pass */
-	const STEPS = 24;
-	const TRAIL = Array.from({ length: STEPS }, (_, k) => rgb(MINT, INK, (k / (STEPS - 1)) ** 0.8));
-	const RETURN = Array.from({ length: STEPS }, (_, k) => rgb(INK, HAZE, k / (STEPS - 1)));
+	/** Ink warming to emerald and back, while the gain is applied */
+	const TINTS = 24;
+	const TINT = Array.from({ length: TINTS }, (_, k) => rgb(INK, MINT, k / (TINTS - 1)));
 
 	/**
-	 * The still for pages without scripts: `count` bars 4 units apart in a box 1000 units high (the wave's box, not
-	 * the tag's), the left half clean and the right half noisy. One path per colour.
+	 * The still for pages without scripts: the recording and the clip as sent, `n` columns 4 units apart. The sent
+	 * lane's box is 1000 units from its middle to its edge, the recording's as many units as the scale gives it.
 	 */
-	function still(count: number) {
-		const sig = makeSignal(count);
-		let clean = '';
-		let noisy = '';
-		let fuzz = '';
-		// A zero-length line with round caps is a dot: the silence
-		const stroke = (x: number, a: number) => {
-			const reach = Math.max(0.5, Math.round(a * HEADROOM * 500));
-			return `M${x} ${500 - reach}v${reach * 2}`;
+	function still(n: number) {
+		const lo = new Float32Array(n);
+		const hi = new Float32Array(n);
+		const { own, kept } = spans(n);
+		const stroke = (x: number, l: number, h: number, unit: number) => {
+			// A real length even in a pause: a zero-length subpath draws nothing in Safari
+			const top = Math.round(-h * unit);
+			const bottom = Math.max(top + 1, Math.round(-l * unit));
+			return `M${x} ${top}V${bottom}`;
 		};
-		for (let j = 0; j < count; j++) {
-			if (j < count / 2) {
-				clean += stroke(j * 4 + 2, sig.speech[j]);
-			} else {
-				noisy += stroke(j * 4 + 2, noisyAt(sig, j, 0));
-				fuzz += stroke(j * 4 + 4, fuzzAt(sig, j, 0));
-			}
+		const unit = 1000 / VIEW;
+		let recorded = '';
+		let mine = '';
+		merge(PEAKS[0], n, lo, hi);
+		for (let j = 0; j < n; j++) {
+			if (own[j]) mine += stroke(j * 4 + 2, lo[j], hi[j], unit);
+			else recorded += stroke(j * 4 + 2, lo[j], hi[j], unit);
 		}
-		return { count, clean, noisy, fuzz };
+		let sent = '';
+		merge(PEAKS[2], n, lo, hi);
+		for (let j = 0; j < n; j++) if (kept[j]) sent += stroke(j * 4 + 2, lo[j], hi[j], unit);
+		return { n, recorded, mine, sent, top: Math.round(RATIO * 1000) };
 	}
 	const STILLS = [
 		{ ...still(300), which: 'wide' },
-		{ ...still(100), which: 'narrow' }
+		{ ...still(110), which: 'narrow' }
 	];
 </script>
 
 <script lang="ts">
 	import { onMount } from 'svelte';
 
-	let canvas: HTMLCanvasElement;
-	/** The canvas is drawing: until then (and without scripts) the still SVG shows instead */
+	let recCanvas: HTMLCanvasElement;
+	let sentCanvas: HTMLCanvasElement;
+	/** The canvases are drawing: until then (and without scripts) the still SVG shows instead */
 	let live = $state(false);
-	/** Each label is lit while its side of the line has something to show */
-	let cleanLit = $state(true);
-	let noisyLit = $state(true);
+	/** The rail: stages before `now` are done, `now` is under way; past the last, all are done */
+	let now = $state(STEPS.length);
 
 	onMount(() => {
-		const ctx = canvas.getContext('2d');
+		const rc = recCanvas.getContext('2d');
+		const sc = sentCanvas.getContext('2d');
 		// No 2D canvas: the still stays
-		if (!ctx) return;
+		if (!rc || !sc) return;
 		live = true;
 
 		const motion = matchMedia('(prefers-reduced-motion: reduce)');
 		let reduced = motion.matches;
 
-		// One pass, in seconds: the line fades in at the left edge, sweeps across, rests at the right edge while it
-		// fades, then the noise comes back over the whole recording for the next pass
-		const FADE_IN = 0.35;
-		const REST = 0.9;
-		const COME_BACK = 0.8;
-		/** The glow around the line: a long wake behind it, a short lead ahead (css px) */
-		const WAKE = 56;
-		const LEAD = 14;
-		const TAG_FONT = '500 9px "Geist Mono Variable", ui-monospace, monospace';
+		// One pass, in seconds: the recording rests, each stage marks what it changes, changes it and settles, the clip
+		// as sent rests, then fades back to the recording for the next pass
+		const REST = 1.3;
+		const MARK = 0.5;
+		const MORPH = 0.65;
+		const SETTLE = 0.55;
+		const STAGE = MARK + MORPH + SETTLE;
+		const DONE = 3;
+		const FADE = 0.45;
+		const PASS = REST + STEPS.length * STAGE + DONE + 2 * FADE;
 
 		// Layout, redone only on a resize
 		let w = 0;
-		let h = 0;
+		let hRec = 0;
+		let hSent = 0;
 		let dpr = 1;
 		let n = 0;
 		let barWidth = 2;
-		let hairWidth = 1;
-		/** From a bar's centre to the middle of the gap after it */
-		let gap = 2;
-		let mid = 0;
-		let half = 0;
-		let settle = 12;
-		let trail = 120;
-		let sweep = 4;
-		let sig = makeSignal(0);
+		/** css px per full-scale unit, the same in both lanes */
+		let scale = 1;
 		let xs = new Float32Array(0);
-		let tagW = 0;
-		const glow = document.createElement('canvas');
+		let own = new Uint8Array(0);
+		let kept = new Uint8Array(0);
+		/** Five states of the sent lane, low and high peaks per column: recorded, kept, high-passed, levelled, sent */
+		let lo: Float32Array[] = [];
+		let hi: Float32Array[] = [];
 
 		// Animation
 		let time = 0;
@@ -226,17 +198,24 @@
 		let raf = 0;
 		let onScreen = false;
 
-		function layout(width: number, height: number) {
-			w = width;
-			h = height;
+		function layout() {
+			const rb = recCanvas.getBoundingClientRect();
+			const sb = sentCanvas.getBoundingClientRect();
+			w = sb.width;
+			hRec = rb.height;
+			hSent = sb.height;
 			dpr = Math.min(3, devicePixelRatio || 1);
-			canvas.width = Math.round(w * dpr);
-			canvas.height = Math.round(h * dpr);
+			for (const [c, h] of [
+				[recCanvas, hRec],
+				[sentCanvas, hSent]
+			] as const) {
+				c.width = Math.round(w * dpr);
+				c.height = Math.round(h * dpr);
+			}
 
-			// Phones get finer bars, so a few words still fit
+			// Phones get finer bars, so the words still have a shape
 			const pitch = w < 560 ? 3 : 4;
 			n = Math.max(0, Math.floor(w / pitch));
-			if (sig.speech.length !== n) sig = makeSignal(n);
 			xs = new Float32Array(n);
 			// Each bar a whole number of device pixels wide, starting on a device pixel, so its edges stay sharp
 			const barPx = Math.max(1, Math.round((pitch / 2) * dpr));
@@ -246,173 +225,168 @@
 				xs[j] = (left + barPx / 2) / dpr;
 			}
 			barWidth = barPx / dpr;
-			hairWidth = Math.max(1, Math.round(dpr * 0.5)) / dpr;
-			gap = Math.round((pitch / 2) * dpr) / dpr;
-			mid = (WAVE_TOP + h - WAVE_BOTTOM) / 2;
-			half = ((h - WAVE_BOTTOM - WAVE_TOP) / 2) * HEADROOM;
-			settle = pitch * 3;
-			trail = Math.min(150, w * 0.14);
-			// About 300 px a second, but never hurried on a phone or slow on a wide screen
-			sweep = Math.min(5, Math.max(3.2, w / 300));
+			scale = (hSent / 2 - 1) / VIEW;
 
-			// The glow, drawn once per size and stamped each frame: a soft emerald band, longer behind the line than
-			// ahead of it, fading out under the tag
-			glow.width = Math.round((WAKE + LEAD) * dpr);
-			glow.height = canvas.height;
-			const g = glow.getContext('2d');
-			if (g) {
-				const across = g.createLinearGradient(0, 0, glow.width, 0);
-				const at = WAKE / (WAKE + LEAD);
-				across.addColorStop(0, 'rgba(61, 220, 151, 0)');
-				across.addColorStop(at * 0.55, 'rgba(61, 220, 151, 0.1)');
-				across.addColorStop(at, 'rgba(61, 220, 151, 0.34)');
-				across.addColorStop(1, 'rgba(61, 220, 151, 0)');
-				g.fillStyle = across;
-				g.fillRect(0, 0, glow.width, glow.height);
-				g.globalCompositeOperation = 'destination-in';
-				// Brightest across the middle of the wave, so the band has no hard top or bottom edge
-				const down = g.createLinearGradient(0, 0, 0, glow.height);
-				down.addColorStop(0, 'rgba(0, 0, 0, 0)');
-				down.addColorStop(Math.min(0.3, (WAVE_TOP * dpr) / glow.height), 'rgba(0, 0, 0, 0.55)');
-				down.addColorStop(0.4, 'rgba(0, 0, 0, 1)');
-				down.addColorStop(0.65, 'rgba(0, 0, 0, 1)');
-				down.addColorStop(1, 'rgba(0, 0, 0, 0.15)');
-				g.fillStyle = down;
-				g.fillRect(0, 0, glow.width, glow.height);
+			({ own, kept } = spans(n));
+			lo = Array.from({ length: 5 }, () => new Float32Array(n));
+			hi = Array.from({ length: 5 }, () => new Float32Array(n));
+			merge(PEAKS[0], n, lo[0], hi[0]);
+			merge(PEAKS[0], n, lo[1], hi[1]);
+			merge(PEAKS[1], n, lo[2], hi[2]);
+			merge(PEAKS[1], n, lo[3], hi[3], GAIN);
+			merge(PEAKS[2], n, lo[4], hi[4]);
+			// What the clip does not keep is not there at all from the first stage on
+			for (let s = 1; s < 5; s++) {
+				for (let j = 0; j < n; j++) if (!kept[j]) lo[s][j] = hi[s][j] = 0;
 			}
 
-			// Resizing the canvas reset its state
-			ctx!.setTransform(dpr, 0, 0, dpr, 0, 0);
-			ctx!.lineCap = 'round';
-			measureTag();
+			// Resizing a canvas resets its state
+			for (const c of [rc!, sc!]) {
+				c.setTransform(dpr, 0, 0, dpr, 0, 0);
+				c.lineCap = 'round';
+				c.lineWidth = barWidth;
+			}
+			drawRecorded();
 		}
 
-		function measureTag() {
-			ctx!.font = TAG_FONT;
-			ctx!.textAlign = 'center';
-			ctx!.textBaseline = 'middle';
-			tagW = Math.ceil(ctx!.measureText('DSP').width) + 12;
+		/** One bar on the current path, from peak h down to peak l, its round caps inside them; at nothing, a dot */
+		function bar(c: CanvasRenderingContext2D, mid: number, x: number, l: number, h: number) {
+			let top = mid - h * scale + barWidth / 2;
+			let bottom = mid - l * scale - barWidth / 2;
+			if (bottom - top < 0.5) {
+				const centre = (top + bottom) / 2;
+				top = centre - 0.25;
+				bottom = centre + 0.25;
+			}
+			c.moveTo(x, top);
+			c.lineTo(x, bottom);
 		}
 
-		/** One bar on the current path: a round-capped stroke with its caps inside its height; at zero, a dot */
-		function bar(x: number, a: number, width: number) {
-			const reach = Math.max(0.25, a * half - width / 2);
-			ctx!.moveTo(x, mid - reach);
-			ctx!.lineTo(x, mid + reach);
+		/** The recording, drawn once per size: the device's own sounds in emerald, everything else as heard */
+		function drawRecorded() {
+			const c = rc!;
+			const mid = hRec / 2;
+			c.clearRect(0, 0, w, hRec);
+			for (const mine of [0, 1]) {
+				c.strokeStyle = mine ? EMERALD : RECORDING;
+				c.beginPath();
+				for (let j = 0; j < n; j++) if (own[j] === mine) bar(c, mid, xs[j], lo[0][j], hi[0][j]);
+				c.stroke();
+			}
 		}
 
 		const smooth = (k: number) => k * k * (3 - 2 * k);
+		const mix = (a: number, b: number, k: number) => a + (b - a) * k;
+
+		/** The sent lane resting at state s, at opacity alpha */
+		function drawState(s: number, alpha: number, colour = CLEAN) {
+			const c = sc!;
+			const mid = hSent / 2;
+			c.globalAlpha = alpha;
+			c.strokeStyle = colour;
+			c.beginPath();
+			for (let j = 0; j < n; j++) if (s === 0 || kept[j]) bar(c, mid, xs[j], lo[s][j], hi[s][j]);
+			c.stroke();
+			c.globalAlpha = 1;
+		}
 
 		/**
-		 * One picture. scan: the line's x (css px); alpha: the line's opacity; back: how far the noise has come back
-		 * (0..1) over the bars the line has passed; t: the hiss's clock (s).
+		 * The sent lane during stage i, from state i to state i + 1. While it marks (m, 0..1), what the stage takes away
+		 * turns emerald; while it changes (u, 0..1), the bars move to the new state and the emerald goes. The levelling
+		 * takes nothing away: the whole clip warms to emerald and grows, and cools to ink.
 		 */
-		function draw(scan: number, alpha: number, back: number, t: number) {
-			const c = ctx!;
-			c.clearRect(0, 0, w, h);
-			if (alpha > 0) {
-				c.globalAlpha = alpha;
-				c.drawImage(glow, scan - WAKE, 0, WAKE + LEAD, h);
-				c.globalAlpha = 1;
-			}
-
-			// The fuzz in the gaps: ahead of the line, and behind it only as the noise comes back
-			c.lineWidth = hairWidth;
-			c.strokeStyle = FUZZ;
-			c.beginPath();
-			for (let j = 0; j < n; j++) if (xs[j] + gap >= scan) bar(xs[j] + gap, fuzzAt(sig, j, t), hairWidth);
-			c.stroke();
-			if (back > 0) {
-				c.globalAlpha = back;
+		function drawStage(i: number, m: number, u: number) {
+			const c = sc!;
+			const mid = hSent / 2;
+			const a = i;
+			const b = i + 1;
+			if (i === 2) {
+				const glow = u < 1 ? m * (1 - smooth(Math.max(0, u - 0.35) / 0.65)) : 0;
+				c.strokeStyle = TINT[Math.round(glow * (TINTS - 1))];
 				c.beginPath();
-				for (let j = 0; j < n; j++) if (xs[j] + gap < scan) bar(xs[j] + gap, fuzzAt(sig, j, t), hairWidth);
+				const k = smooth(u);
+				for (let j = 0; j < n; j++) {
+					if (kept[j]) bar(c, mid, xs[j], mix(lo[a][j], lo[b][j], k), mix(hi[a][j], hi[b][j], k));
+				}
 				c.stroke();
-				c.globalAlpha = 1;
+				return;
 			}
-
-			// The bars ahead of the line: as recorded
-			c.lineWidth = barWidth;
-			c.strokeStyle = NOISY;
-			c.beginPath();
-			for (let j = 0; j < n; j++) if (xs[j] >= scan) bar(xs[j], noisyAt(sig, j, t), barWidth);
-			c.stroke();
-
-			// Behind it, past the trail: the voice alone (or, as the noise comes back, part way to noisy again)
-			const reach = trail * alpha;
-			c.strokeStyle = back > 0 ? RETURN[Math.round(back * (STEPS - 1))] : CLEAN;
+			// What goes, in emerald, under the ink: where it was, shrinking to where it will be, and fading
+			const k = smooth(u);
+			c.globalAlpha = m * (1 - k);
+			c.strokeStyle = EMERALD;
 			c.beginPath();
 			for (let j = 0; j < n; j++) {
-				const d = scan - xs[j];
-				if (d <= 0 || (back === 0 && d < reach)) continue;
-				const clean = sig.speech[j];
-				bar(xs[j], back > 0 ? clean + (noisyAt(sig, j, t) - clean) * back : clean, barWidth);
+				if (a !== 0 && !kept[j]) continue;
+				const goes = !kept[j];
+				const centre = (lo[a][j] + hi[a][j]) / 2;
+				const l = goes ? centre : lo[b][j];
+				const h = goes ? centre : hi[b][j];
+				bar(c, mid, xs[j], mix(lo[a][j], l, k), mix(hi[a][j], h, k));
 			}
 			c.stroke();
-
-			// The trail: just behind the line the bars settle from noisy to clean, and cool from emerald to ink
-			if (back === 0) {
-				for (let j = 0; j < n; j++) {
-					const d = scan - xs[j];
-					if (d <= 0 || d >= reach) continue;
-					const noisy = noisyAt(sig, j, t);
-					const k = d < settle ? smooth(d / settle) : 1;
-					c.strokeStyle = TRAIL[Math.min(STEPS - 1, Math.floor((d / reach) * STEPS))];
-					c.beginPath();
-					bar(xs[j], noisy + (sig.speech[j] - noisy) * k, barWidth);
-					c.stroke();
+			c.globalAlpha = 1;
+			// What stays, in ink: first drawn back to what the two states share, then out to the new state
+			c.strokeStyle = CLEAN;
+			c.beginPath();
+			for (let j = 0; j < n; j++) {
+				if (!kept[j]) {
+					// Cut by the first stage: the ink draws in to nothing as the emerald comes up
+					if (a === 0 && u === 0 && m < 1) {
+						const centre = (lo[a][j] + hi[a][j]) / 2;
+						bar(c, mid, xs[j], mix(lo[a][j], centre, smooth(m)), mix(hi[a][j], centre, smooth(m)));
+					}
+					continue;
 				}
+				const shareLo = Math.max(lo[a][j], lo[b][j]);
+				const shareHi = Math.max(shareLo, Math.min(hi[a][j], hi[b][j]));
+				const l = u > 0 ? mix(shareLo, lo[b][j], k) : mix(lo[a][j], shareLo, smooth(m));
+				const h = u > 0 ? mix(shareHi, hi[b][j], k) : mix(hi[a][j], shareHi, smooth(m));
+				bar(c, mid, xs[j], l, h);
 			}
-
-			if (alpha > 0) {
-				c.globalAlpha = alpha;
-				// The line, from under the tag to the bottom, on whole device pixels
-				const x = Math.round(scan * dpr) / dpr;
-				c.fillStyle = EMERALD;
-				c.fillRect(x - 1, TAG_H, 2, h - TAG_H);
-				// The tag, kept inside the canvas at either edge
-				const left = Math.min(w - tagW, Math.max(0, x - tagW / 2));
-				c.beginPath();
-				if (c.roundRect) c.roundRect(left, 0, tagW, TAG_H, TAG_H / 2);
-				else c.rect(left, 0, tagW, TAG_H);
-				c.fill();
-				c.fillStyle = CLEAN;
-				c.fillText('DSP', left + tagW / 2, TAG_H / 2 + 0.5);
-				c.globalAlpha = 1;
-			}
+			c.stroke();
 		}
 
 		function paint() {
-			if (!w || !h) return;
+			if (!w || !hSent) return;
+			sc!.clearRect(0, 0, w, hSent);
 			if (reduced) {
-				draw(w / 2, 1, 0, 0);
-				cleanLit = noisyLit = true;
+				drawState(4, 1);
+				now = STEPS.length;
 				return;
 			}
-			const p = time % (FADE_IN + sweep + REST + COME_BACK);
-			let scan = w;
-			let alpha = 1;
-			let back = 0;
-			if (p < FADE_IN) {
-				scan = 0;
-				alpha = p / FADE_IN;
-			} else if (p < FADE_IN + sweep) {
-				scan = ((p - FADE_IN) / sweep) * w;
-			} else if (p < FADE_IN + sweep + REST) {
-				alpha = 1 - Math.min(1, (p - FADE_IN - sweep) / (REST * 0.6));
-			} else {
-				alpha = 0;
-				back = smooth((p - FADE_IN - sweep - REST) / COME_BACK);
+			let p = time % PASS;
+			if (p < FADE) {
+				drawState(0, smooth(p / FADE));
+				now = -1;
+				return;
 			}
-			draw(scan, alpha, back, time);
-			cleanLit = scan > w * 0.12 && back < 0.5;
-			noisyLit = scan < w * 0.88 || back >= 0.5;
+			p -= FADE;
+			if (p < REST) {
+				drawState(0, 1);
+				now = -1;
+				return;
+			}
+			p -= REST;
+			if (p < STEPS.length * STAGE) {
+				const i = Math.floor(p / STAGE);
+				const q = p - i * STAGE;
+				now = i;
+				if (q < MARK) drawStage(i, smooth(q / MARK), 0);
+				else if (q < MARK + MORPH) drawStage(i, 1, (q - MARK) / MORPH);
+				else drawState(i + 1, 1);
+				return;
+			}
+			p -= STEPS.length * STAGE;
+			now = STEPS.length;
+			drawState(4, p < DONE ? 1 : 1 - smooth((p - DONE) / FADE));
 		}
 
-		function frame(now: number) {
+		function frame(t: number) {
 			raf = requestAnimationFrame(frame);
-			// A stall is not time for the sweep to jump over (and a pause off screen never counts: run() restarts the clock)
-			if (last) time += Math.min(0.25, (now - last) / 1000);
-			last = now;
+			// A stall is not time to jump over (and a pause off screen never counts: run() restarts the clock)
+			if (last) time += Math.min(0.25, (t - last) / 1000);
+			last = t;
 			paint();
 		}
 
@@ -428,17 +402,18 @@
 			}
 		}
 
-		const ro = new ResizeObserver((entries) => {
-			const box = entries[entries.length - 1].contentRect;
-			layout(box.width, box.height);
+		const ro = new ResizeObserver(() => {
+			layout();
 			paint();
 		});
 		// The device-pixel box also reports a change of pixel ratio (a window dragged to another screen); not every
 		// browser has it
-		try {
-			ro.observe(canvas, { box: 'device-pixel-content-box' });
-		} catch {
-			ro.observe(canvas);
+		for (const c of [recCanvas, sentCanvas]) {
+			try {
+				ro.observe(c, { box: 'device-pixel-content-box' });
+			} catch {
+				ro.observe(c);
+			}
 		}
 
 		const io = new IntersectionObserver(
@@ -448,7 +423,7 @@
 			},
 			{ rootMargin: '60px 0px' }
 		);
-		io.observe(canvas);
+		io.observe(sentCanvas);
 
 		const onVisibility = () => run();
 		document.addEventListener('visibilitychange', onVisibility);
@@ -458,13 +433,6 @@
 			paint();
 		};
 		motion.addEventListener('change', onMotion);
-
-		// The tag's face may arrive after the first picture: measure it again then
-		document.fonts?.load(TAG_FONT).then(() => {
-			if (!w) return;
-			measureTag();
-			paint();
-		});
 
 		return () => {
 			ro.disconnect();
@@ -480,36 +448,49 @@
 
 <section id="noise" class="noise" aria-labelledby="noise-title">
 	<header class="words">
-		<div>
-			{#if !SHIPPED}
-				<p class="soon mono">Coming soon</p>
-			{/if}
-			<h3 id="noise-title" class="display">Just your <em>voice.</em></h3>
-		</div>
-		<p class="body">{BODY}</p>
+		<h3 id="noise-title" class="display">Your voice, <em>tidied up.</em></h3>
+		<p class="body">
+			The device cleans up every dictation before it goes to your speech service. Its own beeps and any low rumble
+			come out, and your words are brought up to a steady level.
+		</p>
 	</header>
 
 	<!-- A picture of what the words say, so a screen reader skips it -->
-	<div class="scope" aria-hidden="true">
-		<div class="screen">
-			<canvas bind:this={canvas}></canvas>
+	<div class="scope" aria-hidden="true" style:--ratio={RATIO} style:--ceiling={CEILING / VIEW}>
+		<p class="lane-label mono">Recorded <span>what the microphone hears</span></p>
+		<div class="lane recorded">
+			<canvas bind:this={recCanvas}></canvas>
 			{#if !live}
-				<div class="still">
-					{#each STILLS as s (s.which)}
-						<svg class={s.which} viewBox="0 0 {s.count * 4} 1000" preserveAspectRatio="none">
-							<path class="hair" d={s.fuzz} stroke={FUZZ} />
-							<path d={s.noisy} stroke={NOISY} />
-							<path d={s.clean} stroke={CLEAN} />
-						</svg>
-					{/each}
-					<span class="line"></span>
-					<span class="tag mono">DSP</span>
-				</div>
+				{#each STILLS as s (s.which)}
+					<svg class={s.which} viewBox="0 {-s.top} {s.n * 4} {2 * s.top}" preserveAspectRatio="none">
+						<path d={s.recorded} stroke={RECORDING} />
+						<path d={s.mine} stroke={EMERALD} />
+					</svg>
+				{/each}
 			{/if}
 		</div>
-		<div class="legend mono">
-			<span class:dim={!cleanLit}>Clean</span>
-			<span class:dim={!noisyLit}>Noisy</span>
+
+		<ol class="steps mono">
+			{#each STEPS as step, i (step.name)}
+				<li class:done={i < now} class:now={i === now}>
+					<span class="name">{step.name}</span>
+					<span class="detail">{step.detail}</span>
+				</li>
+			{/each}
+		</ol>
+
+		<p class="lane-label mono">Sent <span>what your speech service gets</span></p>
+		<div class="lane sent">
+			<span class="ceiling high"></span>
+			<span class="ceiling low"></span>
+			<canvas bind:this={sentCanvas}></canvas>
+			{#if !live}
+				{#each STILLS as s (s.which)}
+					<svg class={s.which} viewBox="0 -1000 {s.n * 4} 2000" preserveAspectRatio="none">
+						<path d={s.sent} stroke={CLEAN} />
+					</svg>
+				{/each}
+			{/if}
 		</div>
 	</div>
 </section>
@@ -524,17 +505,6 @@
 	.words {
 		display: grid;
 		gap: 14px;
-	}
-	.soon {
-		display: inline-flex;
-		align-items: center;
-		height: 24px;
-		margin-bottom: 18px;
-		padding: 0 10px;
-		border: 1px solid var(--device-mint);
-		border-radius: 999px;
-		color: var(--accent-ink);
-		line-height: 1;
 	}
 	h3 {
 		font-size: calc(var(--display-scale-small) * clamp(2rem, 4.4vw, 3.5rem));
@@ -554,87 +524,118 @@
 	}
 
 	.scope {
+		/* The sent lane's height; the recording's is the same scale, so only as tall as it needs */
+		--lane: clamp(140px, 16vw, 230px);
 		margin-top: clamp(40px, 7vh, 72px);
 	}
-	.screen {
-		position: relative;
-		height: clamp(160px, 18vw, 260px);
+	/* The lane's name, and on the right what it is */
+	.lane-label {
+		display: flex;
+		justify-content: space-between;
+		gap: 16px;
+		margin-bottom: 10px;
+		color: var(--ink);
 	}
-	canvas {
+	.lane-label span {
+		color: var(--ink-3);
+		text-align: right;
+	}
+	.lane {
+		position: relative;
+	}
+	.recorded {
+		height: calc(var(--lane) * var(--ratio));
+	}
+	.sent {
+		height: var(--lane);
+	}
+	canvas,
+	.lane svg {
 		position: absolute;
 		inset: 0;
 		width: 100%;
 		height: 100%;
 	}
 
-	/* The still, laid out like the canvas: the tag (16px) on top, the wave from 30px down to 4px from the bottom */
-	.still svg {
+	/* Where the limiter holds the peaks, above and below the middle */
+	.ceiling {
 		position: absolute;
-		top: 30px;
 		left: 0;
-		width: 100%;
-		height: calc(100% - 34px);
+		right: 0;
+		border-top: 1px dashed var(--rule);
+	}
+	.ceiling.high {
+		top: calc(50% * (1 - var(--ceiling)));
+	}
+	.ceiling.low {
+		bottom: calc(50% * (1 - var(--ceiling)));
+	}
+
+	/* The stages, between the two lanes */
+	.steps {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 16px;
+		margin: clamp(22px, 4vh, 36px) 0;
+		padding: 0;
+		list-style: none;
+	}
+	/* A hairline over each: ink once done, a heavier emerald while under way, the rule's grey before */
+	.steps li {
+		display: grid;
+		gap: 2px;
+		padding-top: 10px;
+		border-top: 1px solid var(--ink);
+		transition:
+			border-color 0.4s var(--ease-out),
+			box-shadow 0.4s var(--ease-out),
+			opacity 0.4s var(--ease-out);
+	}
+	.steps .name {
+		color: var(--ink);
+	}
+	.steps .detail {
+		color: var(--ink-3);
+	}
+	.steps .now {
+		border-top-color: var(--device-mint);
+		box-shadow: inset 0 1px 0 var(--device-mint);
+	}
+	.steps li:not(.done, .now) {
+		border-top-color: var(--rule);
+		opacity: 0.5;
+	}
+
+	/* The still, drawn like the canvases */
+	.lane svg {
 		fill: none;
 		stroke-linecap: round;
 		overflow: visible;
 	}
-	.still path {
+	.lane path {
 		stroke-width: 2px;
 		vector-effect: non-scaling-stroke;
 	}
-	.still .hair {
-		stroke-width: 1px;
-	}
-	.still .narrow {
+	.lane .narrow {
 		display: none;
 	}
-	.still .line {
-		position: absolute;
-		top: 16px;
-		bottom: 0;
-		left: 50%;
-		width: 2px;
-		translate: -50% 0;
-		background: var(--device-mint);
-		box-shadow: 0 0 22px 8px rgb(61 220 151 / 0.22);
-	}
-	.still .tag {
-		position: absolute;
-		top: 0;
-		left: 50%;
-		translate: -50% 0;
-		height: 16px;
-		padding: 0 6px;
-		border-radius: 8px;
-		background: var(--device-mint);
-		color: var(--ink);
-		font-size: 9px;
-		font-weight: 500;
-		line-height: 16px;
-	}
 	@media (max-width: 759px) {
-		.still .wide {
+		.lane .wide {
 			display: none;
 		}
-		.still .narrow {
+		.lane .narrow {
 			display: block;
 		}
-		.still path {
+		.lane path {
 			stroke-width: 1.5px;
 		}
 	}
 
-	.legend {
-		display: flex;
-		justify-content: space-between;
-		margin-top: 14px;
-		color: var(--ink-3);
-	}
-	.legend span {
-		transition: opacity 0.5s var(--ease-out);
-	}
-	.legend .dim {
-		opacity: 0.35;
+	@media (max-width: 559px) {
+		.steps {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 14px 12px;
+		}
 	}
 
 	@media (min-width: 760px) {
@@ -650,7 +651,7 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.legend span {
+		.steps li {
 			transition: none;
 		}
 	}

@@ -1,11 +1,11 @@
 <!--
-	After the install steps: what else is good about it, in this order: noise reduction (coming soon); the 60 fps screen,
+	After the install steps: what else is good about it, in this order: how the device tidies each dictation; the 60 fps screen,
 	large, the real firmware recorded frame by frame (tools/video/scenes/site-smooth.scene, rendered to
 	static/media/smooth.mp4) playing in a flat drawing of the device; the speech services it works with; the grip; more
 	devices (coming soon); the sponsor ask; and two short points.
 
 	Each callout after the first brings its own space above it and its ink rule, so moving one cannot lose a gap. The
-	first (noise reduction) has none: the install section's bottom padding is its space.
+	first (the audio clean-up) has none: the install section's bottom padding is its space.
 
 	Like the install steps and the footer, it sits in a centred column at most --section-max wide.
 
