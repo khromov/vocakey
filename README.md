@@ -116,8 +116,8 @@ they do on the device, rather than on Save.
   and speak. Release to transcribe and type. While you hold it, the button becomes
   a red wave that moves with your voice, and the ring around it fills over the
   two minutes a recording may last, turning amber for the last 15 seconds.
-  BOOT works without looking: the tones confirm the press, the release, and
-  any error.
+  On the main screen BOOT works without looking: the tones confirm the press,
+  the release, and any error. (In a menu it does not dictate: see below.)
 - **Send / Undo:** once a dictation has been typed, the Undo and Send buttons
   either side of the big button light up. Send strikes Enter (or the chord
   chosen in settings); Undo backspaces the dictation just typed. On the
@@ -142,16 +142,16 @@ they do on the device, rather than on Save.
   is typed as its bare letter, as in a dictation.
 - **Buttons in the menus:** while Settings, a screen it opens, Phrases, the
   setup screen or the firmware-update question is open, the two hardware
-  buttons are the menu's: neither dictates, sends nor undoes there. The
-  **bottom** one goes back one screen (from the first, to the main screen),
-  answers the update question with Not now, and is the setup screen's Back
-  when it has one. The **top** one works a screen's control only where it has
-  exactly one: the switch in Settings → Updates, and Restart on the update
-  question (as the tap does, once the question has been up a moment). In the
-  lists, on the screens with several controls and on the sliders it does
-  nothing. Upright, BOOT is on top and PWR under it; with the screen turned
-  upside down (by Rotation, or Automatic) PWR is on top. A press on a dimmed
-  or dark screen only lights it.
+  buttons are the menu's: neither dictates, sends nor undoes there, and they
+  play no tone. The **bottom** one goes back one screen (from the first, to
+  the main screen), answers the update question with Not now, and is the
+  setup screen's Back when it has one. The **top** one does nothing in a
+  menu; once you go back to the main screen it dictates at once, even before
+  the animation has finished. Upright, BOOT is on top and PWR under it; with
+  the screen turned upside down (by Rotation, or Automatic) PWR is on top. A
+  press on a dimmed or dark screen only lights it. Restart on the update
+  question and the "Without asking" switch take a tap: a button pressed
+  without looking must never let a computer flash the device.
 - **Power off:** hold **PWR** for four seconds. After the first second the
   screen shows a ring closing as the time runs out; let go before it closes and
   the board stays on. A short press of PWR switches it back on.
@@ -226,7 +226,7 @@ typed into the host.**
 | Bluetooth LE keyboard (NimBLE) | ✅ on hardware |
 | BOOT hold-to-talk | ✅ on hardware |
 | BOOT tap Send, PWR tap Undo | ✅ implemented; hardware validation pending |
-| BOOT and PWR in the menus: back, the Updates switch, the update question | ✅ implemented; hardware validation pending |
+| BOOT and PWR in the menus: the bottom one goes back (Not now, setup Back) | ✅ implemented; hardware validation pending |
 | Phrases: up to ten, typed and sent with one tap | ✅ implemented; hardware validation pending |
 | PWR hold to power off after 4 s, with a countdown on screen | ✅ the PMIC's setting and the countdown on hardware; the hold itself, with a finger on the button: hardware validation pending |
 | Settings page on the LAN, PIN first | ✅ on hardware, from Chromium and WebKit; on a phone: validation pending |
@@ -293,6 +293,7 @@ the build stops and names the patch. The patches:
 | `0009-no-serial-wait` | Starts without waiting 300 ms for a USB serial terminal, and makes the second drawing core's semaphores only when it draws |
 | `0010-idle-frame-rate` | Lets a still screen be updated on only every n-th refresh (`halo_frame_every`), woken for the next refresh by anything that changes (`halo_frame_wake`, touch reports, the battery); the TE interrupt wakes the frame task only at the refresh it waits for |
 | `0011-panel-sleep-wake` | With the panel asleep (`halo_display_on(false)`), runs the frames by the clock instead of waiting for a TE that never comes, so a wake goes straight to Sleep Out; keeps Display Off until the whole new picture is in the panel's memory, so the stale one from before the sleep is never shown |
+| `0013-nav-closing` | Says when the one screen over the main one is closing for good (`halo_nav_closing`): a back let go, or the back command. A top-button press then dictates at once instead of waiting out the animation |
 
 ### Build
 
@@ -333,8 +334,7 @@ tools/flash.sh
 > **This board has no RESET button** — `CHIP_PU` is driven by the AXP2101. And
 > once the firmware runs, it owns the USB port as a keyboard. So
 > `tools/flash.sh` *asks* it to restart into the bootloader: the device shows
-> the question, and **you tap Restart on its screen** (or press the top
-> hardware button). Once it is up, nothing
+> the question, and **you tap Restart on its screen**. Once it is up, nothing
 > else on the computer can make it restart, unless you switch on **Update
 > firmware without asking** (Settings → Updates, or the settings page). In the
 > second or two after it is switched on, the chip's own USB port can: see
@@ -422,7 +422,7 @@ components/core/   pure C, no esp_* headers, host-testable
   textnorm.c       UTF-8, de-accenting, whitespace (a stray '\n' would press Enter)
   formdec.c        setup-portal form parsing; untrusted input
   phrases.c        the settings page's phrase fields: tidied, gaps closed
-  menukey.c        BOOT and PWR in a menu: which is on top, what a press does
+  menukey.c        BOOT and PWR in a menu: which is on top, whose press it is, what it does
   dnsreply.c       captive-portal DNS; untrusted input, fuzzed
   wav.c  multipart.c  jsonesc.c
 

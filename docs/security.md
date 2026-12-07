@@ -177,13 +177,13 @@ passphrase on its screen, in words and in the QR code.
 The console takes one line of input on the shipping build, and nothing else:
 `vocakey update`, the request to restart into the ROM bootloader so that a
 computer can flash the device (`tools/flash.sh`). The device does not act on it.
-It asks on its screen, and only a tap on **Restart**, or a press of the
-hardware button on top (BOOT upright, PWR upside down), restarts it; **Not
-now** (or the bottom button), or half a minute without an answer, and nothing
-happens. The computer can press neither button: both are wired to the board,
-BOOT to a pin and PWR to the power chip. Restart takes no
-tap and no press until the question has been on the screen for 0.7 s, so a
-press already on its way to something else is not a yes. A computer that could
+It asks on its screen, and only a tap on **Restart** restarts it; **Not now**
+(or the bottom hardware button), or half a minute without an answer, and
+nothing happens. Restart is a tap and never a hardware button: upright, the
+top button is BOOT, the Send and dictation key that is pressed without
+looking, and the computer chooses when the question is up (it reads the log,
+and may ask again and again). For the same reason the "Without asking"
+switch on the device takes a tap, not a button. A computer that could
 restart its keyboard into the bootloader by itself could flash it with firmware
 of its own: one that types commands into the next computer it is plugged into,
 or reads the stored key and Wi-Fi password. So a person at the device decides,
@@ -229,7 +229,7 @@ both the Wi-Fi password and the key in plaintext.
 | On your Wi-Fi network | Sees a page asking for the PIN, and nothing else. Without the PIN from the device's screen, cannot read the settings (network name, endpoint, model, layout), change anything, or touch Bluetooth, and gets five guesses per visit to the device. With the PIN, can read the API key (as they could capture it anyway, by pointing the endpoint at their own server) and the Wi-Fi password. Can see what a save sends, PIN included, since the page is plain HTTP. |
 | Near the device during setup | Must break WPA2 with a random per-boot passphrase they cannot see. |
 | In Bluetooth range of a device with nothing paired (new, or just erased) and Bluetooth on | **Can pair, and then receives every dictation** instead of your computer, until you forget the pairing. Cannot once a computer is paired, except in the three minutes after power-on or after **Pair a computer**. See Bluetooth above. |
-| The computer the device is plugged into (or software on it) | Can read the log. Can ask the device to restart into its bootloader, to be flashed: once the device is up, it restarts only if someone at the device taps **Restart** or presses the top hardware button. **In the second or two after the device is switched on, can reset it into its bootloader without asking** (the chip's own USB port, above). **With "Update firmware without asking" on, can flash it at any time.** Flashed, it can make it type anything into the next computer, or read the stored key and Wi-Fi password. Cannot drive the screen or read it. |
+| The computer the device is plugged into (or software on it) | Can read the log. Can ask the device to restart into its bootloader, to be flashed: once the device is up, it restarts only if someone at the device taps **Restart**. **In the second or two after the device is switched on, can reset it into its bootloader without asking** (the chip's own USB port, above). **With "Update firmware without asking" on, can flash it at any time.** Flashed, it can make it type anything into the next computer, or read the stored key and Wi-Fi password. Cannot drive the screen or read it. |
 | Holding the device for 60 seconds with a USB cable | **Has your API key and endpoint.** |
 | Holding the device, flash encryption enabled | Does not have the key. Not implemented; see above. |
 

@@ -145,12 +145,11 @@ static void button_task(void *arg)
         agree = 0;
         pressed = level_pressed;
 
-        if (pressed && ui_menu_open()) {
-            /* A menu is open: the press is its, not a dictation nor a Send
-             * (ui.h), and its release is nobody's. On the press, as a
-             * dictation would start: what it does shows at the next frame. */
+        if (pressed && ui_menu_take(true)) {
+            /* A menu's press (ui.h), handed over: not a dictation nor a Send,
+             * and its release is nobody's. Taken at the press, as a dictation
+             * would start: what it does shows at the next frame. */
             ESP_LOGI(TAG, "BOOT in a menu");
-            ui_menu_press(true);
             ui_note_hw_button();
         } else if (pressed) {
             ui_full_speed(); /* first, before the tone: see ui.h */
@@ -194,6 +193,6 @@ esp_err_t hw_button_start(void)
     ESP_RETURN_ON_FALSE(
         task_create_psram_stack(button_task, "button", 3584, NULL, 4, NULL, 1) == pdPASS,
         ESP_FAIL, TAG, "task");
-    ESP_LOGI(TAG, "BOOT: hold to talk, tap to Send what was typed; PWR: Undo; in a menu, top: its one control, bottom: back");
+    ESP_LOGI(TAG, "BOOT: hold to talk, tap to Send what was typed; PWR: Undo; in a menu, the bottom one: back");
     return ESP_OK;
 }

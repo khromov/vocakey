@@ -1,0 +1,29 @@
+diff --git a/libraries/Halo/src/Halo.h b/libraries/Halo/src/Halo.h
+index 00a5323..f7a7465 100644
+--- a/libraries/Halo/src/Halo.h
++++ b/libraries/Halo/src/Halo.h
+@@ -595,6 +595,9 @@ void halo_nav_back_zone(float x);  // back swipe — if started left of x (defau
+ void halo_nav_update(float dt);    // in update after halo_finger_update
+ void halo_nav_draw();              // in draw
+ bool halo_nav_at_home();  // the main one is in place (with a face — also while settling, released): a screen can open
++// The one screen over the main one is closing and will not come back: the back gesture was let go past its point (or
++// flung), or the back command. The main one is in place when the transition ends; until then halo_nav_at_home is false
++bool halo_nav_closing();
+ 
+ // ---------- Animation time (virtual when paused and stepping) ----------
+ // Runs with the frames: in update it is the moment the screen will show the frame being prepared (the start of its
+diff --git a/libraries/Halo/src/halo_nav.cpp b/libraries/Halo/src/halo_nav.cpp
+index 7b1df42..44993a6 100644
+--- a/libraries/Halo/src/halo_nav.cpp
++++ b/libraries/Halo/src/halo_nav.cpp
+@@ -147,6 +147,10 @@ bool halo_nav_at_home() {  // the main one is in place or already heading there
+   return view == V_HOME && (!has_face || (!sheet_drag && sheet.target == 1 && sheet.x > 0.5f));
+ }
+ 
++bool halo_nav_closing() {  // V_BACK from the first level, released, on its way to closing (target 1)
++  return view == V_BACK && depth == 1 && !back_drag && back_p.target > 0.5f;
++}
++
+ void halo_nav_face(const HaloScreen &f, float zone) {
+   face = f, has_face = true, face_zone = zone;
+   halo_spring_set(sheet, 0);

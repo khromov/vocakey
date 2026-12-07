@@ -24,14 +24,28 @@ TEST_MAIN("menukey", {
     CHECK_EQ_INT(menukey_role(true, true), MENUKEY_BOTTOM);
     CHECK_EQ_INT(menukey_role(false, true), MENUKEY_TOP);
 
-    /* --- a screen over the main one: top for its one control, bottom back --- */
+    /* --- whose press it is --- */
+    /* A menu on the screen: both are its */
+    CHECK(menukey_is_menus(MENUKEY_TOP, true, false));
+    CHECK(menukey_is_menus(MENUKEY_BOTTOM, true, false));
+    CHECK(menukey_is_menus(MENUKEY_TOP, true, true));
+    CHECK(menukey_is_menus(MENUKEY_BOTTOM, true, true));
+    /* Closing to the main screen: the top one dictates already, the bottom one is still the menu's (a second back is
+     * not an Undo, nor upside down a Send) */
+    CHECK(!menukey_is_menus(MENUKEY_TOP, false, true));
+    CHECK(menukey_is_menus(MENUKEY_BOTTOM, false, true));
+    /* The main screen */
+    CHECK(!menukey_is_menus(MENUKEY_TOP, false, false));
+    CHECK(!menukey_is_menus(MENUKEY_BOTTOM, false, false));
+
+    /* --- a screen over the main one: bottom back, top nothing --- */
     {
         menukey_ctx_t c = ctx(MENUKEY_LAYER_SCREEN);
-        CHECK_EQ_INT(top(&c), MENUKEY_PRIMARY);
+        CHECK_EQ_INT(top(&c), MENUKEY_NOTHING);
         CHECK_EQ_INT(bottom(&c), MENUKEY_BACK);
         /* The question's and the setup screen's flags are not this layer's */
-        c.update_asking = c.update_armed = c.setup_back = true;
-        CHECK_EQ_INT(top(&c), MENUKEY_PRIMARY);
+        c.update_asking = c.setup_back = true;
+        CHECK_EQ_INT(top(&c), MENUKEY_NOTHING);
         CHECK_EQ_INT(bottom(&c), MENUKEY_BACK);
     }
 
@@ -41,19 +55,16 @@ TEST_MAIN("menukey", {
         CHECK_EQ_INT(top(&c), MENUKEY_NOTHING);
         CHECK_EQ_INT(bottom(&c), MENUKEY_NOTHING);
         c = ctx(MENUKEY_LAYER_COUNTDOWN);
-        c.update_asking = c.update_armed = c.setup_back = true;
+        c.update_asking = c.setup_back = true;
         CHECK_EQ_INT(top(&c), MENUKEY_NOTHING);
         CHECK_EQ_INT(bottom(&c), MENUKEY_NOTHING);
     }
 
-    /* --- the question: Restart once armed, Not now at once; nothing once answered --- */
+    /* --- the question: Not now; never Restart, which stays a tap --- */
     {
         menukey_ctx_t c = ctx(MENUKEY_LAYER_UPDATE);
         c.update_asking = true;
-        CHECK_EQ_INT(top(&c), MENUKEY_NOTHING); /* not armed yet: a press already on its way is not a yes */
-        CHECK_EQ_INT(bottom(&c), MENUKEY_NOT_NOW);
-        c.update_armed = true;
-        CHECK_EQ_INT(top(&c), MENUKEY_RESTART);
+        CHECK_EQ_INT(top(&c), MENUKEY_NOTHING);
         CHECK_EQ_INT(bottom(&c), MENUKEY_NOT_NOW);
         c.update_asking = false; /* restarting, or fading out after an answer */
         CHECK_EQ_INT(top(&c), MENUKEY_NOTHING);
@@ -78,14 +89,23 @@ TEST_MAIN("menukey", {
         for (int l = MENUKEY_LAYER_COUNTDOWN; l <= MENUKEY_LAYER_MAIN; l++) {
             menukey_ctx_t c = ctx((menukey_layer_t)l);
             c.lit = false;
-            c.update_asking = c.update_armed = c.setup_back = true;
+            c.update_asking = c.setup_back = true;
             CHECK_EQ_INT(top(&c), MENUKEY_NOTHING);
             CHECK_EQ_INT(bottom(&c), MENUKEY_NOTHING);
         }
     }
 
+    /* --- the top button does nothing anywhere, whatever the flags --- */
+    for (int l = MENUKEY_LAYER_COUNTDOWN; l <= MENUKEY_LAYER_MAIN; l++)
+        for (int f = 0; f < 4; f++) {
+            menukey_ctx_t c = ctx((menukey_layer_t)l);
+            c.update_asking = f & 1, c.setup_back = f & 2;
+            CHECK_EQ_INT(top(&c), MENUKEY_NOTHING);
+        }
+
     /* --- the names, for the log --- */
     CHECK_EQ_STR(menukey_action_name(MENUKEY_BACK), "back");
+    CHECK_EQ_STR(menukey_action_name(MENUKEY_NOT_NOW), "Not now");
     CHECK_EQ_STR(menukey_action_name(MENUKEY_NOTHING), "nothing");
     CHECK_EQ_STR(menukey_action_name((menukey_action_t)99), "nothing");
 })
