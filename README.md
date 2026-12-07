@@ -140,6 +140,18 @@ they do on the device, rather than on Save.
   computer's layout cannot type (an emoji, Cyrillic on a Latin layout) is not
   typed at all, since it would be sent incomplete; an accent the layout lacks
   is typed as its bare letter, as in a dictation.
+- **Buttons in the menus:** while Settings, a screen it opens, Phrases, the
+  setup screen or the firmware-update question is open, the two hardware
+  buttons are the menu's: neither dictates, sends nor undoes there. The
+  **bottom** one goes back one screen (from the first, to the main screen),
+  answers the update question with Not now, and is the setup screen's Back
+  when it has one. The **top** one works a screen's control only where it has
+  exactly one: the switch in Settings → Updates, and Restart on the update
+  question (as the tap does, once the question has been up a moment). In the
+  lists, on the screens with several controls and on the sliders it does
+  nothing. Upright, BOOT is on top and PWR under it; with the screen turned
+  upside down (by Rotation, or Automatic) PWR is on top. A press on a dimmed
+  or dark screen only lights it.
 - **Power off:** hold **PWR** for four seconds. After the first second the
   screen shows a ring closing as the time runs out; let go before it closes and
   the board stays on. A short press of PWR switches it back on.
@@ -214,6 +226,7 @@ typed into the host.**
 | Bluetooth LE keyboard (NimBLE) | ✅ on hardware |
 | BOOT hold-to-talk | ✅ on hardware |
 | BOOT tap Send, PWR tap Undo | ✅ implemented; hardware validation pending |
+| BOOT and PWR in the menus: back, the Updates switch, the update question | ✅ implemented; hardware validation pending |
 | Phrases: up to ten, typed and sent with one tap | ✅ implemented; hardware validation pending |
 | PWR hold to power off after 4 s, with a countdown on screen | ✅ the PMIC's setting and the countdown on hardware; the hold itself, with a finger on the button: hardware validation pending |
 | Settings page on the LAN, PIN first | ✅ on hardware, from Chromium and WebKit; on a phone: validation pending |
@@ -320,7 +333,8 @@ tools/flash.sh
 > **This board has no RESET button** — `CHIP_PU` is driven by the AXP2101. And
 > once the firmware runs, it owns the USB port as a keyboard. So
 > `tools/flash.sh` *asks* it to restart into the bootloader: the device shows
-> the question, and **you tap Restart on its screen**. Once it is up, nothing
+> the question, and **you tap Restart on its screen** (or press the top
+> hardware button). Once it is up, nothing
 > else on the computer can make it restart, unless you switch on **Update
 > firmware without asking** (Settings → Updates, or the settings page). In the
 > second or two after it is switched on, the chip's own USB port can: see
@@ -408,6 +422,7 @@ components/core/   pure C, no esp_* headers, host-testable
   textnorm.c       UTF-8, de-accenting, whitespace (a stray '\n' would press Enter)
   formdec.c        setup-portal form parsing; untrusted input
   phrases.c        the settings page's phrase fields: tidied, gaps closed
+  menukey.c        BOOT and PWR in a menu: which is on top, what a press does
   dnsreply.c       captive-portal DNS; untrusted input, fuzzed
   wav.c  multipart.c  jsonesc.c
 
@@ -425,7 +440,8 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   ui/assets/       halo.conf: the fonts and icons; ui/src/halo_assets.* is
                    generated from it by tools/ui_assets.sh
   linker.lf        puts the statics of the screens and four other files in PSRAM
-  hw_button.c      BOOT: hold to talk, tap to Send; PWR (read by Halo): tap to Undo
+  hw_button.c      BOOT: hold to talk, tap to Send; PWR (read by Halo): tap to Undo;
+                   in a menu, the menu's (core/menukey.c)
   orient.c         upright, upside down, or picked by the QMI8658 accelerometer
   config_store.c   settings and phrases in NVS, plaintext (see docs/security.md)
   provisioning.c   the settings page: SoftAP + captive portal, and on the LAN

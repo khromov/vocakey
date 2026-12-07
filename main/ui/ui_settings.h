@@ -10,7 +10,9 @@
 //   About             the firmware, the battery, the network
 //
 // Whatever needs typing — the Wi-Fi password, the API key, the endpoint — stays on the settings page in a browser.
-// Every screen opens with Halo's Android 16 transition and closes with a swipe from the left edge.
+// Every screen opens with Halo's Android 16 transition and closes with a swipe from the left edge, or the bottom
+// hardware button. The top one works a screen's control only where it has exactly one (core/menukey.h): Updates' switch
+// (menu_primary). In the lists, on the screens with several controls and on the sliders it does nothing.
 // Included from ui.cpp.
 #include <new>
 
@@ -425,7 +427,8 @@ static void updates_enter() {
 }
 static void updates_update(float dt) {
   up_dt = dt;
-  if (option_update(up_switch, dt)) {
+  // The switch is this screen's one control: the top button throws it too (core/menukey.h)
+  if (option_update(up_switch, dt) || menu_primary(dt)) {
     I.update_unasked = !I.update_unasked;
     if (!DEMO) job_unasked = I.update_unasked ? 1 : 0;
   }

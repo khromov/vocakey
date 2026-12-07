@@ -23,6 +23,9 @@
 //   ui show bluetooth  open the Bluetooth screen, as a press does that finds no computer to type into
 //   ui ask update      the question a computer's request to flash raises (ui_update.h), as from the keyboard's
 //                      console in a shipping build. Restart restarts into the bootloader (not in demo mode)
+//   ui key boot|pwr    a press of BOOT or PWR as the button task hands it to an open menu (core/menukey.h): which of
+//                      the two is the top one follows the rotation. With no menu open it is not simulated (the real
+//                      press would talk, or Undo). Halo's own `pwr` is the real PWR tap, the menu's when one is open
 //   ui model state NAME | clip MS   not an override: what the state machine (ui_set_state) and the capture task
 //                      (ui_set_clip) tell the screen, said by hand, to see what the screen makes of their order.
 //                      Nothing records or types; the state machine itself is not told, and its next transition
@@ -453,8 +456,8 @@ static void dbg_text(volatile bool &has, char *dst, size_t cap, const char *s) {
 }
 
 static void dbg_status() {
-  LOG("ui: demo=%d want=%d grab=%d home=%d frames=%lu clock_us=%lu\n", demo, dbg.want_demo, gr.armed,
-      halo_nav_at_home(), (unsigned long)dbg.frames, (unsigned long)halo_us());
+  LOG("ui: demo=%d want=%d grab=%d home=%d menu=%d flip=%d frames=%lu clock_us=%lu\n", demo, dbg.want_demo, gr.armed,
+      halo_nav_at_home(), ui_menu_open(), halo_flipped(), (unsigned long)dbg.frames, (unsigned long)halo_us());
   LOG("ui: state=%d setup=%d pending=%d wifi=%d ble=%d bonded=%d host=%d usb=%d level=%d voice=%lu clip=%d batt=%d\n",
       dbg.state, dbg.setup, dbg.pending, dbg.wifi, dbg.ble, dbg.bonded, dbg.host, dbg.usb, dbg.level,
       (unsigned long)dbg.voice, dbg.clip, dbg.batt);
@@ -568,6 +571,11 @@ static void dbg_command(const char *a) {
     ui_show_bluetooth();
   } else if (!strcmp(key, "ask") && !strcmp(rest, "update")) {
     ui_ask_update();
+  } else if (!strcmp(key, "key")) {
+    const bool boot = !strcmp(rest, "boot");
+    if (!boot && strcmp(rest, "pwr")) LOG("ui key boot|pwr\n");
+    else if (!ui_menu_open()) LOG("ui key: no menu open: %s would %s; not simulated\n", boot ? "BOOT" : "PWR", boot ? "talk" : "undo");
+    else ui_menu_press(boot), ui_note_hw_button();
   } else if (!strcmp(key, "model")) {
     char what[8] = "", val[16] = "";
     int st = -2;
@@ -580,7 +588,7 @@ static void dbg_command(const char *a) {
     else LOG("ui model state NAME | clip MS\n");
   } else {
     LOG("ui [state|setup|pending|wifi|ble|bonded|host|usb|level|voice|clip|batt|error|status|ssid|ip|pin|dim|off|"
-        "demo|set|hotspot|phrases|grab|pmic|show|model] ... (main/ui/ui_debug.h)\n");
+        "demo|set|hotspot|phrases|grab|pmic|show|ask|key|model] ... (main/ui/ui_debug.h)\n");
   }
   halo_frame_wake();  // an override shows at the next refresh, on a still screen too (ui_power.h)
 }

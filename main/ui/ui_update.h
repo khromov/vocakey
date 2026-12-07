@@ -10,6 +10,9 @@
 // Set to update without asking (Settings, Updates; or the settings page, off by default), the device does not ask:
 // it shows the restart and goes.
 //
+// The hardware buttons answer it as well (core/menukey.h): the top one is Restart, armed as the button is, the bottom
+// one Not now. A press is someone at the device, as a tap is: the computer can press neither.
+//
 // A layer of its own, over whatever is up, like the setup screen and the power-off countdown; what was open stays as
 // it was underneath. It lights a dark screen and keeps it lit while it is up. In demo mode it shows, and Restart does
 // nothing (the worker takes no jobs there).
@@ -61,19 +64,33 @@ static void upd_tick(float dt) {
   upd_up = upd_until || upd_show.x > 0.01f;
 }
 
+// The question is up and not yet answered
+static bool upd_asking() {
+  return upd_until && !upd_restarting;
+}
+// ...and has been on the screen long enough for Restart to take a tap, or the top button (core/menukey.h)
+static bool upd_armed() {
+  return upd_asking() && upd_armed_at && (int32_t)(halo_ms() - upd_armed_at) >= 0;
+}
+// Restart, tapped or the top button: the worker restarts the device into the bootloader
+static void upd_restart() {
+  upd_restarting = true;
+  upd_until = (halo_ms() + UPD_RESTART_MS) | 1;
+  job(JOB_BOOTLOADER);
+}
+// Not now, tapped or the bottom button
+static void upd_not_now() {
+  upd_until = 0, upd_quiet_until = (halo_ms() + UPD_QUIET_MS) | 1;
+}
+
 static void upd_update(float dt) {
   const HaloView v;
   const float a = halo_clamp01(upd_show.x);
-  const bool asking = upd_until && !upd_restarting;
+  const bool asking = upd_asking();
   // From the first frame the question is drawn, not from when it was asked: the power-off countdown can cover it
   if (asking && !upd_armed_at) upd_armed_at = (halo_ms() + UPD_ARM_MS) | 1;
-  const bool armed = asking && (int32_t)(halo_ms() - upd_armed_at) >= 0;
-  if (button_update(upd_yes, dt, armed)) {
-    upd_restarting = true;
-    upd_until = (halo_ms() + UPD_RESTART_MS) | 1;
-    job(JOB_BOOTLOADER);
-  }
-  if (button_update(upd_no, dt, asking)) upd_until = 0, upd_quiet_until = (halo_ms() + UPD_QUIET_MS) | 1;
+  if (button_update(upd_yes, dt, upd_armed())) upd_restart();
+  if (button_update(upd_no, dt, upd_asking())) upd_not_now();
   label(upd_title, v, t_title, MID_TITLE, "Update", 56, TEXT, a);
   if (upd_restarting) {
     label(upd_line1, v, t24, MID24, "Restarting into", 168, TEXT, a);

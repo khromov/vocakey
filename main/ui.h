@@ -45,6 +45,19 @@ void ui_set_clip(uint32_t ms, int peak);
  * once (its tone, its event). */
 void ui_note_hw_button(void);
 
+/* A menu is open: a screen over the main one (Settings and what it opens,
+ * Phrases), the setup screen, or the question a computer's request to flash
+ * raises. A press of BOOT or PWR is then the menu's, not a dictation, a Send
+ * or an Undo (core/menukey.h says what it does there). As of the frame task's
+ * last frame; false while there is no screen. Safe from any task. */
+bool ui_menu_open(void);
+
+/* A press of BOOT (boot = true) or PWR, for the open menu: the frame task acts
+ * on it at its next frame, if a menu is still open then. Which of the two is
+ * on top is taken as the picture is turned now. The button task calls it for
+ * BOOT; a PWR tap goes through ui_pwr_event, which calls it. */
+void ui_menu_press(bool boot);
+
 /* The CPU back at 240 MHz now. While the screen is dimmed or dark it runs at
  * 80 (ui/ui_power.h), and the frame task puts it back when the screen lights,
  * a frame later; BOOT and PWR call this first, so that their tone, the
@@ -96,8 +109,9 @@ void ui_phrases_changed(void);
 /* The computer asked over the keyboard's console to restart into the
  * bootloader, to flash it (core/updreq.h, tools/flash.sh). The screen asks the
  * person at the device, over whatever is open, and lights if it was dark;
- * only their tap restarts it (hid_kbd_restart_to_bootloader). Unanswered, the
- * question goes away after half a minute. */
+ * only their tap on Restart, or a press of the top button, restarts it
+ * (hid_kbd_restart_to_bootloader). Unanswered, the question goes away after
+ * half a minute. */
 void ui_ask_update(void);
 
 /* Covers everything with the setup screen: how to reach the portal. */
@@ -112,9 +126,15 @@ void ui_show_main(void);
  * at four seconds, which is the PMIC's own doing (pmic.h has both times), and
  * from the long press until the key is let go the screen counts down to it
  * (ui/ui_off.h): this call is also what feeds that countdown, so it must keep
- * being made. One caller only: the button task. */
+ * being made. One caller only: the button task.
+ *
+ * A short press with a menu open (ui_menu_open) is the menu's: it is handed to
+ * it here (ui_menu_press), once, and reported as UI_PWR_MENU instead of
+ * UI_PWR_CLICK, so that it can never also be an Undo. In demo mode too, where
+ * the click itself is dropped: a menu's press leaves nothing on the board. */
 #define UI_PWR_CLICK (1u << 0)
 #define UI_PWR_LONG  (1u << 1)
+#define UI_PWR_MENU  (1u << 4)
 /* Held so close to the power-off that the board is about to go: time to leave
  * the network (net_wifi_leave()), once per hold. Then, once that hold has
  * ended with the board still on (let go at the last moment, or the chip did

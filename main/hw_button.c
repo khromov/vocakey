@@ -71,6 +71,10 @@ static void pwr_poll(void)
     if (ev & UI_PWR_STAY) {
         net_wifi_stay();
     }
+    if (ev & UI_PWR_MENU) { /* a menu is open: the tap was its, and is already handed over (ui.h) */
+        ESP_LOGI(TAG, "PWR in a menu");
+        ui_note_hw_button();
+    }
     if (!(ev & UI_PWR_CLICK)) {
         return;
     }
@@ -141,7 +145,14 @@ static void button_task(void *arg)
         agree = 0;
         pressed = level_pressed;
 
-        if (pressed) {
+        if (pressed && ui_menu_open()) {
+            /* A menu is open: the press is its, not a dictation nor a Send
+             * (ui.h), and its release is nobody's. On the press, as a
+             * dictation would start: what it does shows at the next frame. */
+            ESP_LOGI(TAG, "BOOT in a menu");
+            ui_menu_press(true);
+            ui_note_hw_button();
+        } else if (pressed) {
             ui_full_speed(); /* first, before the tone: see ui.h */
             may_send = can_act();
             held     = false;
@@ -183,6 +194,6 @@ esp_err_t hw_button_start(void)
     ESP_RETURN_ON_FALSE(
         task_create_psram_stack(button_task, "button", 3584, NULL, 4, NULL, 1) == pdPASS,
         ESP_FAIL, TAG, "task");
-    ESP_LOGI(TAG, "BOOT: hold to talk, tap to Send what was typed; PWR: Undo");
+    ESP_LOGI(TAG, "BOOT: hold to talk, tap to Send what was typed; PWR: Undo; in a menu, top: its one control, bottom: back");
     return ESP_OK;
 }
