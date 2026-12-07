@@ -185,9 +185,9 @@ root. A patch that stops applying fails the build and names itself.
   (Svelte's `{...}`); never `{@html}`.
 - The settings file (`frontend/src/lib/settingsfile.ts`, format in `frontend/README.md`) is JSON the page writes and
   reads; the device never parses it. An import fills the form, and Save sends it as any save, with the device's own
-  preferences (`bright`, `aon`, `dim`, `beep`, `ble`) and, if the file has them, the Bluetooth pairings (`btid`,
-  `bondN`: `core/bonds.c`, untrusted input) that the state machine applies at its next quiet point. `POST /bonds`
-  exports the pairings; `main/ble_bonds.c` reads and writes NimBLE's store on the host task only.
+  preferences (`bright`, `aon`, `dim`, `beep`, `ble`), which the state machine applies at its next quiet point. The
+  Bluetooth pairings are never in it, by the owner's decision: the device has no way to export or import them, and
+  after an erase the computer pairs again.
 - The device's name, `VocaKey-A1B2` (`core/devname.c`, `net_device_name()`), is the setup hotspot's SSID and the
   Bluetooth keyboard's name; take it from there, never from the MAC directly.
 

@@ -1,28 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { device, firmwareLayouts } from '../scripts/device';
 import type { Stored } from '../src/lib/device';
-import {
-  fileName,
-  fileText,
-  FORMAT,
-  pairingRule,
-  readFile,
-  readPairings,
-  toFile,
-  type Limits,
-  type SettingsFile,
-} from '../src/lib/settingsfile';
-
-// A pairing's line as the device writes it (test/host/test_bonds.c has the same one, MAC_TEXT).
-const PAIRING =
-  'b1.pc4dee2123456.' +
-  '13-10-0000-0000000000000000-101112131415161718191a1b1c1d1e1f-a0a1a2a3a4a5a6a7a8a9aaabacadaeaf-' +
-  '00000000000000000000000000000000-00000000.' +
-  '13-10-0000-0000000000000000-101112131415161718191a1b1c1d1e1f-f0efeeedecebeae9e8e7e6e5e4e3e2e1-' +
-  '00000000000000000000000000000000-00000000.' +
-  '0003-0002-0_002a-0001-1_0101-0003-0.' +
-  '01';
-const ID = 'public 24:0A:C4:00:1A:2B';
+import { fileName, fileText, FORMAT, readFile, toFile, type Limits, type SettingsFile } from '../src/lib/settingsfile';
 
 const d = device();
 const LIMITS: Limits = { ...d, layouts: firmwareLayouts() };
@@ -141,7 +120,6 @@ describe('the settings file, read back', () => {
         orient: '4',
         phrases: ['On my way!', 'Thanks'],
         prefs: { bright: 4, aon: 0, dim: 60, beep: 40, ble: 1 },
-        bonds: null,
       },
       notes: [],
     });
@@ -275,67 +253,19 @@ describe('the settings file, read back', () => {
   test('keys it does not know are ignored', () => {
     expect('file' in read((f) => (f.extra = { anything: true }))).toBe(true);
   });
-});
 
-describe('the Bluetooth pairings in a file', () => {
-  test('a line as the device writes it, and nothing else', () => {
-    const rule = pairingRule(LIMITS);
-    expect(rule.test(PAIRING)).toBe(true);
-    // No subscriptions, no client features: fine.
-    expect(rule.test(PAIRING.replace('0003-0002-0_002a-0001-1_0101-0003-0.01', '.'))).toBe(true);
-    // Eight subscriptions at most.
-    const eight = Array.from({ length: 8 }, (_, i) => `000${i + 1}-0001-0`).join('_');
-    expect(rule.test(PAIRING.replace('0003-0002-0_002a-0001-1_0101-0003-0', eight))).toBe(true);
-    expect(rule.test(PAIRING.replace('0003-0002-0_002a-0001-1_0101-0003-0', eight + '_0009-0001-0'))).toBe(false);
-    for (const bad of [
-      PAIRING.toUpperCase(),
-      PAIRING.replace('b1.', 'b2.'),
-      PAIRING + '0',
-      PAIRING.slice(0, -1),
-      ' ' + PAIRING,
-      PAIRING.replace('.pc4', '.xc4'),
-      PAIRING.replace('-1_0101', '-2_0101'),
-      PAIRING + '\n',
-    ])
-      expect(rule.test(bad)).toBe(false);
-  });
-
-  test('written into the file only when asked for', () => {
-    expect(exported().bluetooth).toEqual({ on: true });
-    const f = toFile(STORED, LIMITS, NOW, { identity: ID, pairings: [PAIRING] });
-    expect(typeof f != 'string' && f.bluetooth).toEqual({ on: true, identity: ID, pairings: [PAIRING] });
-  });
-
-  test('read back, with the address they were made with', () => {
-    const r = read((f) => (f.bluetooth = { on: true, identity: ID, pairings: [PAIRING] }));
-    expect('file' in r && r.file.bonds).toEqual({ identity: ID, pairings: [PAIRING] });
-    expect('file' in read() && (read() as any).file.bonds).toBeNull();
-  });
-
-  test('every part checked', () => {
-    const cases: [any, string][] = [
-      [{ on: true, identity: ID }, 'bluetooth.pairings must be a list'],
-      [{ on: true, pairings: [PAIRING] }, 'bluetooth.identity must be text'],
-      [{ on: true, identity: 'public 24:0a:c4:00:1a:2b', pairings: [] }, 'bluetooth.identity must be an address such as public C4:DE:E2:12:34:56'],
-      [{ on: true, identity: ID + ' ', pairings: [] }, 'bluetooth.identity is too long'],
-      [{ on: true, identity: ID, pairings: [PAIRING, PAIRING, PAIRING, PAIRING] }, 'bluetooth.pairings has more than 3'],
-      [{ on: true, identity: ID, pairings: [PAIRING.toUpperCase()] }, 'bluetooth.pairings[0] is not a pairing'],
-      [{ on: true, identity: ID, pairings: [PAIRING, 5] }, 'bluetooth.pairings[1] is not a pairing'],
-    ];
-    for (const [bt, what] of cases) expect(error((f) => (f.bluetooth = bt))).toBe(`This file cannot be imported: ${what}.`);
-  });
-
-  test('what /bonds answers, checked', () => {
-    expect(readPairings({ id: ID, pairings: [PAIRING] }, LIMITS)).toEqual({ identity: ID, pairings: [PAIRING], left: 0 });
-    expect(readPairings({ id: ID, pairings: [] }, LIMITS)).toEqual({ identity: ID, pairings: [], left: 0 });
-    // How many the device has that a file cannot hold: a count, or nothing.
-    expect(readPairings({ id: ID, pairings: [], left: 1 }, LIMITS)?.left).toBe(1);
-    for (const left of [-1, 1.5, '2', null]) expect(readPairings({ id: ID, pairings: [], left }, LIMITS)?.left).toBe(0);
-    // Never into a file: it says what this export could not take, not what the file holds.
-    const f = toFile(STORED, LIMITS, NOW, { identity: ID, pairings: [PAIRING], left: 2 });
-    if (typeof f == 'string') throw new Error(f);
-    expect(f.bluetooth).toEqual({ on: true, identity: ID, pairings: [PAIRING] });
-    for (const bad of [null, {}, { id: ID }, { id: 'x', pairings: [] }, { id: ID, pairings: ['x'] }, { id: ID, pairings: {} }])
-      expect(readPairings(bad, LIMITS)).toBeNull();
+  test('a file from an earlier build, with Bluetooth pairings in it, is read as if they were not there', () => {
+    // Such a build could write the device's Bluetooth address and its pairings' keys into the file. They are ignored,
+    // as any key this page does not know, never checked, kept or sent: the rest is imported as from any other file.
+    const without = read((f) => (f.bluetooth = { on: false }));
+    expect('file' in without).toBe(true);
+    const old = {
+      on: false,
+      identity: 'public 24:0A:C4:00:1A:2B',
+      pairings: ['b1.pc4dee2123456.13-10-0000-0000000000000000-101112131415161718191a1b1c1d1e1f'],
+    };
+    expect(read((f) => (f.bluetooth = old))).toEqual(without);
+    // Even ones that earlier build would have refused: nothing reads them now.
+    expect(read((f) => (f.bluetooth = { on: false, identity: 7, pairings: 'not a list' }))).toEqual(without);
   });
 });

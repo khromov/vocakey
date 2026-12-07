@@ -7,7 +7,6 @@
 #include <string.h>
 
 #include "core/hid_codes.h"
-#include "ble_bonds.h"
 #include "esp_check.h"
 #include "esp_hidd.h"
 #include "esp_log.h"
@@ -702,27 +701,6 @@ void ble_kbd_open_pairing(void)
     adv_unlock();
 }
 
-/* ble_bonds.c has written pairings into the store. Writing a computer's IRK
- * into the resolving list stopped any advertising (NimBLE preempts it, and the
- * ADV_COMPLETE that says so is not acted on above), and the bond count is not
- * what it was: advertise again, as the count now says, and fast, since a
- * computer that was paired before may be looking. Not straight away: the
- * restart gap applies, as after any stop (ADV_RESTART_GAP_US). */
-void ble_kbd_bonds_changed(void)
-{
-    if (!s_started) {
-        return;
-    }
-    adv_lock();
-    const int64_t now = esp_timer_get_time();
-    if (!ble_gap_adv_active()) {
-        s_adv_stopped_us = now;
-    }
-    s_fast_until_us = now + ADV_FAST_US;
-    advertise_locked();
-    adv_unlock();
-}
-
 /* Callable from any task. NimBLE's terminate and store calls each take the
  * host lock themselves; s_adv_lock, held throughout, keeps a disconnect or the
  * window timer from re-advertising halfway through the erase. */
@@ -744,10 +722,6 @@ void ble_kbd_forget_all(void)
         }
         return;
     }
-    /* No export or restore of the pairings (ble_bonds.c) between the store's
-     * deletes. Taken before the advertising lock: such a job runs on the host
-     * task, which may need that lock before the job can finish. */
-    const bool held = ble_bonds_clear_begin();
     adv_lock();
     const uint16_t conn = s_conn;
     if (conn != BLE_HS_CONN_HANDLE_NONE) {
@@ -765,7 +739,6 @@ void ble_kbd_forget_all(void)
     s_fast_until_us = esp_timer_get_time() + ADV_FAST_US;
     advertise_locked();
     adv_unlock();
-    ble_bonds_clear_end(held);
 }
 
 #else /* !CONFIG_VOCAKEY_ENABLE_BLE */
@@ -780,7 +753,6 @@ ble_kbd_status_t ble_kbd_status(void) { return BLE_KBD_OFF; }
 bool ble_kbd_bonded(void) { return false; }
 bool ble_kbd_send_report(uint8_t mod, uint8_t key) { (void)mod; (void)key; return false; }
 void ble_kbd_open_pairing(void) {}
-void ble_kbd_bonds_changed(void) {}
 void ble_kbd_forget_all(void) {}
 
 #endif

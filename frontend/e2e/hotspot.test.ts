@@ -3,15 +3,12 @@ import { describe, expect, test } from 'bun:test';
 import {
   AP,
   attr,
-  BT_ID_AP,
-  BT_ID_LAN,
   catchDownloads,
   choose,
   chooseFile,
   device,
   downloaded,
   focused,
-  MAC_PAIRING,
   open,
   page,
   posted,
@@ -425,6 +422,8 @@ describe('hotspot', () => {
 // Not on the old page (E2E_ROOT), which had no settings file.
 const withFile = describe.skipIf(!!process.env.E2E_ROOT);
 
+const SAVED_FILE = 'Saved as vocakey-1A2B-settings.json. Keep it private: it holds your Wi-Fi password and API key.';
+
 const SET_UP_BODY =
   'ssid=Net&pass=pw%201&url=https%3A%2F%2Fstt.example.com%2Fv1&model=m-1&lang=sv&key=sk-1&insecure=1&unasked=1' +
   '&layout=de&sendkey=3&ph0=Hi%20there&ph1=Bye&orient=4';
@@ -462,7 +461,7 @@ withFile('hotspot: the settings file', () => {
     await catchDownloads();
     await page.click('#xe');
     await page.click('#xo');
-    await untilText('#xd', 'Saved as vocakey-1A2B-settings.json. Keep it private: it holds your Wi-Fi password and API key.');
+    await untilText('#xd', SAVED_FILE);
     const files = await downloaded();
     expect(files.map((f) => f.name)).toEqual(['vocakey-1A2B-settings.json']);
     const f = JSON.parse(files[0].text);
@@ -593,6 +592,31 @@ withFile('hotspot: the settings file', () => {
     expect(await value('#ssid')).toBe('Cabin');
   });
 
+  test('a file from an earlier build, with Bluetooth pairings in it: the rest is imported, and they are never sent', async () => {
+    await load();
+    await chooseFile(
+      settingsFile(
+        (f) =>
+          (f.bluetooth = {
+            on: true,
+            identity: 'public 24:0A:C4:00:1A:2B',
+            pairings: ['b1.pc4dee2123456.13-10-0000-0000000000000000-101112131415161718191a1b1c1d1e1f'],
+          }),
+      ),
+    );
+    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
+    expect(await page.$$eval('#xm p', (p) => p.map((x) => x.textContent))).toEqual([
+      'Filled in from VocaKey-9F00. Check the settings, then tap Save.',
+      'The file is from VocaKey-9F00; this device is VocaKey-1A2B.',
+      'Recordings, and the API key, will go to stt.example.com.',
+      'It switches on Accept any certificate (Advanced options).',
+    ]);
+    expect(await text('#xr')).toBe('');
+    await page.click('#sb');
+    expect(await posted('/save')).toEndWith('&orient=1&bright=2&aon=0&dim=0&beep=0&ble=1');
+    await untilText('h1', 'Saved');
+  });
+
   test('a choice this firmware lacks keeps the current one, and says so', async () => {
     await saveDirect(SET_UP_BODY);
     await load();
@@ -680,7 +704,7 @@ withFile('hotspot: the settings file', () => {
     await catchDownloads();
     await page.click('#xe');
     await page.click('#xo');
-    await untilText('#xd', 'Saved as vocakey-1A2B-settings.json. Keep it private: it holds your Wi-Fi password and API key.');
+    await untilText('#xd', SAVED_FILE);
     const [file] = await downloaded();
     // Meanwhile the device changes, and the page is opened again.
     await saveDirect('ssid=Other&url=http%3A%2F%2F10.0.0.2%2Fv1&model=x&layout=us&ph0=&orient=0');
@@ -691,125 +715,15 @@ withFile('hotspot: the settings file', () => {
     await untilText('h1', 'Saved');
     expect(await stored(AP)).toEqual(before);
   });
-});
 
-withFile('hotspot: the Bluetooth pairings in a settings file', () => {
-  const SAVED = 'Saved as vocakey-1A2B-settings.json. Keep it private: it holds ';
-
-  async function exportWith(pairing: boolean) {
-    await catchDownloads();
-    await page.click('#xe');
-    if (pairing) await page.click('#xpb');
-    await page.click('#xo');
-    await until('the export', `document.querySelector('#xd').innerText.startsWith('Saved as')`);
-    const files = await downloaded();
-    return JSON.parse(files[files.length - 1].text);
-  }
-
-  test('left out unless ticked, each time, and the warning says what they give', async () => {
-    await saveDirect(SET_UP_BODY);
-    await load();
-    await page.click('#xe');
-    expect(await text('#xpl')).toBe('Include the Bluetooth pairing');
-    expect(await prop<boolean>('#xpb', 'checked')).toBe(false);
-    expect(await text('#xph')).toBe(
-      'With it, anyone with the file can also pose as this keyboard to the computer paired with it, and type into that computer. It restores the pairing only onto this same device.',
-    );
-    expect(await attr('#xph', 'class')).toBe('h');
-    await page.click('#xpb');
-    expect(await attr('#xph', 'class')).toBe('h warn');
-    await page.click('#xc');
-    await page.click('#xe');
-    expect(await prop<boolean>('#xpb', 'checked')).toBe(false);
-    await page.click('#xc');
-    const f = await exportWith(false);
-    expect(f.bluetooth).toEqual({ on: true });
-    expect(posts.filter((p) => p.path == '/bonds')).toEqual([]);
-  });
-
-  test('ticked, with nothing paired: the address, and no pairing', async () => {
-    await saveDirect(SET_UP_BODY);
-    await load();
-    const f = await exportWith(true);
-    expect(f.bluetooth).toEqual({ on: true, identity: BT_ID_AP, pairings: [] });
-    expect(await posted('/bonds')).toBe('');
-    expect(await text('#xd')).toBe(SAVED + 'your Wi-Fi password and API key (no computer is paired, so no pairing).');
-  });
-
-  test('ticked, with a computer paired: its pairing', async () => {
-    await saveDirect(SET_UP_BODY);
-    await device(AP, '/__device/bt-paired');
-    await load();
-    const f = await exportWith(true);
-    expect(f.bluetooth).toEqual({ on: true, identity: BT_ID_AP, pairings: [MAC_PAIRING] });
-    expect(await text('#xd')).toBe(SAVED + 'your Wi-Fi password, API key and Bluetooth pairing.');
-  });
-
-  test('a file’s pairings made with this device go with Save, and the device restores them', async () => {
-    await load();
-    expect((await stored(AP)).bt.bonded).toBe(0);
-    await chooseFile(settingsFile((f) => (f.bluetooth = { on: true, identity: BT_ID_AP, pairings: [MAC_PAIRING] })));
-    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
-    expect(await page.$$eval('#xm p', (p) => p.map((x) => x.textContent))).toContain(
-      'Save restores the Bluetooth pairing in the file, unless this device is paired with that computer already.',
-    );
-    await page.click('#sb');
-    expect(await posted('/save')).toEndWith(
-      `&orient=1&bright=2&aon=0&dim=0&beep=0&ble=1&btid=public%2024%3A0A%3AC4%3A00%3A1A%3A2B&bond0=${MAC_PAIRING}`,
-    );
-    await untilText('h1', 'Saved');
-    // Paired again, the window shut: the restored computer may reconnect, and no other may pair.
-    expect((await stored(AP)).bt).toEqual({ on: 1, bonded: 1, st: 0, name: 'VocaKey-1A2B' });
-  });
-
-  test('pairings made with another device are left out, and the rest is imported', async () => {
-    await load();
-    await chooseFile(settingsFile((f) => (f.bluetooth = { on: true, identity: BT_ID_LAN, pairings: [MAC_PAIRING] })));
-    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
-    expect(await page.$$eval('#xm p', (p) => p.map((x) => x.textContent))).toContain(
-      `The Bluetooth pairings in the file were made with another device (${BT_ID_LAN}; this one is ${BT_ID_AP}), and a computer would not take them from this one: they are left out.`,
-    );
-    expect(await value('#ssid')).toBe('Cabin');
-    await page.click('#sb');
-    expect(await posted('/save')).not.toContain('btid');
-    await untilText('h1', 'Saved');
-    expect((await stored(AP)).bt.bonded).toBe(0);
-  });
-
-  test('with Bluetooth not running, the pairings are left out, and the page says how to bring them in', async () => {
-    await load();
-    await device(AP, '/__device/bt-stack-off');
-    await chooseFile(settingsFile((f) => (f.bluetooth = { on: true, identity: BT_ID_AP, pairings: [MAC_PAIRING] })));
-    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
-    expect(await page.$$eval('#xm p', (p) => p.map((x) => x.textContent))).toContain(
-      'Bluetooth is off on this device, so the Bluetooth pairings in the file are left out. Switch it on, then import the file again.',
-    );
-    // Switched on, the same file again: now they go.
-    await fetch(`${AP}/bt`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'do=on' });
-    await chooseFile(settingsFile((f) => (f.bluetooth = { on: true, identity: BT_ID_AP, pairings: [MAC_PAIRING] })));
-    await until('the restore note', `[...document.querySelectorAll('#xm p')].some((p) => p.textContent.startsWith('Save restores'))`);
-  });
-
-  test('an export with the pairing, without that Bluetooth running, says why it stopped', async () => {
-    await saveDirect(SET_UP_BODY);
-    await load();
-    await device(AP, '/__device/bt-stack-off');
-    await catchDownloads();
-    await page.click('#xe');
-    await page.click('#xpb');
-    await page.click('#xo');
-    await untilText('#xr', 'Bluetooth is off on the device. Switch it on to export the pairings.');
-    expect(await downloaded()).toEqual([]);
-  });
-
-  test('Enter on the pairing box exports, as OK does, and never saves the form the dialog sits in', async () => {
+  test('Enter in the dialog exports, as OK does, and never saves the form the dialog sits in', async () => {
     await saveDirect(SET_UP_BODY);
     await load();
     await catchDownloads();
     await page.click('#xe');
-    await page.click('#xpb');
+    expect(await focused()).toBe('xo');
     await page.keyboard.press('Enter');
-    await until('the export', `document.querySelector('#xd').innerText.startsWith('Saved as')`);
+    await untilText('#xd', SAVED_FILE);
     expect((await downloaded()).length).toBe(1);
     expect(posts.filter((p) => p.path == '/save')).toEqual([]);
     expect(await visible('#xx')).toBe(false);
@@ -818,24 +732,21 @@ withFile('hotspot: the Bluetooth pairings in a settings file', () => {
   test('an export that fails takes the last one’s text away', async () => {
     await saveDirect(SET_UP_BODY);
     await load();
-    await exportWith(false);
+    await catchDownloads();
+    await page.click('#xe');
+    await page.click('#xo');
+    await untilText('#xd', SAVED_FILE);
     await page.click('#xw');
     await page.click('#xy');
     expect(await text('#xk')).toBe('Copied.');
-    await device(AP, '/__device/bt-stack-off');
+    // Erased meanwhile (straight to it, not through the page): nothing to export now.
+    const r = await fetch(`${AP}/erase`, { method: 'POST' });
+    if (!r.ok) throw new Error(`erase: ${r.status}`);
     await page.click('#xe');
-    await page.click('#xpb');
     await page.click('#xo');
-    await untilText('#xr', 'Bluetooth is off on the device. Switch it on to export the pairings.');
+    await untilText('#xr', 'Nothing to export yet: save the settings first.');
+    expect(await text('#xd')).toBe('');
     expect(await page.$('#xw')).toBe(null);
     expect(await visible('#xj')).toBe(false);
-  });
-
-  test('a line that is not a pairing refuses the file', async () => {
-    await load();
-    await chooseFile(
-      settingsFile((f) => (f.bluetooth = { on: true, identity: BT_ID_AP, pairings: [MAC_PAIRING.toUpperCase()] })),
-    );
-    await untilText('#xr', 'This file cannot be imported: bluetooth.pairings[0] is not a pairing.');
   });
 });

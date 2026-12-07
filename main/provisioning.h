@@ -58,12 +58,3 @@ void provisioning_new_pin(char *out, size_t cap);
  * flight: it takes them here, once (true, and *out filled), and hands them to
  * the screens (ui_set_prefs), which own them. An erase drops them. */
 bool provisioning_take_prefs(ui_prefs_t *out, uint32_t *erase_count);
-
-/* The Bluetooth pairings the last save brought from a settings file, if any:
- * written into the Bluetooth stack's store now (ble_bonds_restore). For the
- * state machine, where it applies a save, as the preferences above. Returns
- * what came of it, for the screen, or NULL if there is nothing to say; *failed
- * says whether that is an error line rather than a status. Blocks for as long
- * as the store takes (a few NVS writes). An erase drops them, and so does a
- * Forget or an erase after the save (ble_bonds_cleared). */
-const char *provisioning_restore_bonds(bool *failed);

@@ -2,14 +2,12 @@
 import { describe, expect, test } from 'bun:test';
 import {
   attr,
-  BT_ID_LAN,
   catchDownloads,
   chooseFile,
   device,
   downloaded,
   focused,
   LAN,
-  MAC_PAIRING,
   open,
   page,
   PIN,
@@ -425,58 +423,5 @@ describe.skipIf(!!process.env.E2E_ROOT)('home network: the settings file', () =>
     await untilText('h1', 'Saved');
     const c = await stored(LAN);
     expect(c).toMatchObject({ has_key: 0, has_pass: 0, unasked: 1, prefs: { bright: 2, aon: 0, dim: 0, beep: 0, ble: 0 } });
-  });
-
-  test('a file with a pairing, imported after the PIN was replaced, leaves the form as it was', async () => {
-    await unlock();
-    await catchDownloads();
-    await page.click('#xe');
-    await page.click('#xpb');
-    await page.click('#xo');
-    await until('the export', `document.querySelector('#xd').innerText.startsWith('Saved as')`);
-    const [file] = await downloaded();
-    const f = JSON.parse(file.text);
-    f.wifi.network = 'FromTheFile';
-    await device(LAN, '/__device/new-pin?pin=654321');
-    await chooseFile(JSON.stringify(f));
-    await untilVisible('#gate');
-    await untilText('#gm', 'Wrong PIN. Open Settings, then Wi-Fi, on the device to see it.');
-    await page.type('#pi', '654321');
-    await untilVisible('#sf');
-    expect(await value('#ssid')).toBe('HomeWiFi-5G');
-    expect(await page.$$eval('#xm p', (p) => p.length)).toBe(0);
-  });
-
-  test('the pairing, exported with the PIN, and restored after it was forgotten', async () => {
-    await unlock();
-    posts.length = 0;
-    await catchDownloads();
-    await page.click('#xe');
-    await page.click('#xpb');
-    await page.click('#xo');
-    await untilText('#xd', 'Saved as vocakey-3C4D-settings.json. Keep it private: it holds your Wi-Fi password, API key and Bluetooth pairing.');
-    expect(posts).toEqual([
-      { path: '/unlock', body: `pin=${PIN}` },
-      { path: '/bonds', body: `pin=${PIN}` },
-    ]);
-    const [file] = await downloaded();
-    expect(JSON.parse(file.text).bluetooth).toEqual({ on: true, identity: BT_ID_LAN, pairings: [MAC_PAIRING] });
-    // The computer is forgotten (as an erase would), then the file brings it back.
-    await page.click('#bf');
-    await page.click('#bf');
-    await untilText('#bs', 'Ready to pair. Find VocaKey-3C4D in your computer’s Bluetooth settings.');
-    await chooseFile(file.text);
-    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
-    expect(await page.$$eval('#xm p', (p) => p.map((x) => x.textContent))).toEqual([
-      'Filled in from VocaKey-3C4D. Check the settings, then tap Save.',
-      'Save restores the Bluetooth pairing in the file, unless this device is paired with that computer already.',
-      'If the computer then shows the keyboard as paired but does not connect, switch its Bluetooth off and on.',
-    ]);
-    await page.click('#sb');
-    expect(await posted('/save')).toEndWith(
-      `&orient=4&bright=4&aon=0&dim=60&beep=40&ble=1&btid=public%2024%3A0A%3AC4%3A00%3A3C%3A4D&bond0=${MAC_PAIRING}&pin=${PIN}`,
-    );
-    await untilText('h1', 'Saved');
-    expect((await stored(LAN)).bt.bonded).toBe(1);
   });
 });

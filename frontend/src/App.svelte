@@ -14,7 +14,7 @@
   import { used } from './lib/phrases';
   import { json, lan, NET, rq } from './lib/net';
   import { keepPin, savedPin } from './lib/pin';
-  import { readPairings, type Imported, type Pairings, type Prefs } from './lib/settingsfile';
+  import type { Imported, Prefs } from './lib/settingsfile';
 
   const LOCK = 'Too many wrong PINs. Open Settings, then Wi-Fi, on the device, then enter the PIN again.';
   const WRONG = 'Wrong PIN. Open Settings, then Wi-Fi, on the device to see it.';
@@ -62,8 +62,6 @@
   // The device's own preferences from an imported settings file: sent with the next save (hidden fields), which the
   // device then applies as if they had been set on it. None otherwise: a save leaves them as they are.
   let importedPrefs = $state<Prefs | null>(null);
-  // And its Bluetooth pairings, when they were made with this device: sent with the save too, the device restores them.
-  let importedBonds = $state<Pairings | null>(null);
 
   // The networks the device found before its hotspot came up (hotspot only).
   let nearby = $state<{ s: string; p?: number }[]>([]);
@@ -190,83 +188,23 @@
     else rq('GET', '/config', null, answer);
   }
 
-  // The Bluetooth pairings, for an export that includes them (POST /bonds, with the PIN on the home network).
-  function loadBonds(done: (b: Pairings | null, message: string) => void) {
-    rq('POST', '/bonds', lan ? 'pin=' + pin : null, (s, r) => {
-      if (s == 200) {
-        const b = readPairings(json(r), LIMITS);
-        return done(b, b ? '' : 'The device’s answer was incomplete. Try again.');
-      }
-      if (s == 403 && lan) {
-        back(r);
-        return done(null, '');
-      }
-      done(null, s ? r : NET);
-    });
-  }
-
-  // A file with pairings is checked against the device as it is now: whether its Bluetooth is running, and its
-  // address, which may have come up since the page loaded. Not if the PIN is refused meanwhile: the page is back at
-  // the PIN step then, and the form stays as it was (the file can be imported again after). And only the last file
-  // chosen fills the form: one whose answer comes after a later choice's is dropped.
-  let importing = 0;
-  function importFile(f: Imported, done: (notes: string[]) => void) {
-    const mine = ++importing;
-    if (!f.bonds?.pairings.length) return done(fillFromFile(f, stored));
-    load((c, message) => {
-      if (mine != importing || (!c && !message)) return;
-      done(fillFromFile(f, c));
-    });
-  }
-
   // A settings file, read and checked (lib/settingsfile.ts), into the form: everything it holds, as if typed, so that
   // a save makes the device what the file says. Emptied secrets are deleted by the save, as an emptied field's are. A
-  // choice this firmware lacks (null) stays as it is. Its pairings go with the save only if they were made with this
-  // device (`now`: the device's answer, if it gave one): a computer knows its keyboard by the device's address. Returns
-  // what is worth saying about the change: where the recordings and the key would go, a switch that lets a computer
-  // flash the device, and what becomes of the pairings.
-  function fillFromFile(f: Imported, now: Stored | null): string[] {
+  // choice this firmware lacks (null) stays as it is. Returns what is worth saying about the change: where the
+  // recordings and the key would go, and how safely, and a switch that lets a computer flash the device.
+  function fillFromFile(f: Imported): string[] {
     const notes: string[] = [];
     if (stored?.id && f.device && f.device != stored.id)
       notes.push(`The file is from ${f.device}; this device is ${stored.id}.`);
     // Against what the device has stored, not the form: a file imported over another, or over an edit, still says
     // what Save would change on the device.
-    const was = now || stored;
-    const wasUrl = was?.url || DEVICE.url;
+    const wasUrl = stored?.url || DEVICE.url;
     if (host(f.url) != host(wasUrl)) notes.push(`Recordings, and the API key, will go to ${host(f.url)}.`);
     if (/^http:/i.test(f.url) && !/^http:/i.test(wasUrl))
       notes.push('The recordings and the API key will travel unencrypted (http://, not https://).');
-    if (f.insecure && !(was?.insecure && f.url == wasUrl))
+    if (f.insecure && !(stored?.insecure && f.url == wasUrl))
       notes.push('It switches on Accept any certificate (Advanced options).');
-    if (f.unasked && !was?.unasked) notes.push('It switches on Update firmware without asking (Advanced options).');
-    importedBonds = null;
-    const n = f.bonds?.pairings.length || 0;
-    if (f.bonds && n) {
-      const left = 'so the Bluetooth pairings in the file are left out';
-      if (!now) notes.push(`The device did not answer, ${left}. Import the file again.`);
-      else if (!now.btid)
-        notes.push(
-          now.bt
-            ? `Bluetooth is off on this device, ${left}. Switch it on, then import the file again.`
-            : `This firmware has no Bluetooth keyboard, ${left}.`,
-        );
-      else if (f.bonds.identity != now.btid)
-        notes.push(
-          `The Bluetooth pairings in the file were made with another device (${f.bonds.identity}; this one is ` +
-            `${now.btid}), and a computer would not take them from this one: they are left out.`,
-        );
-      else {
-        importedBonds = f.bonds;
-        notes.push(
-          n > 1
-            ? `Save restores the ${n} Bluetooth pairings in the file, but for a computer this device is paired with already.`
-            : 'Save restores the Bluetooth pairing in the file, unless this device is paired with that computer already.',
-          // Measured with a Mac: one that tried to reconnect while the device had no pairing gives up until its
-          // Bluetooth is switched off and on, and then reconnects on the restored keys (README, Settings file).
-          'If the computer then shows the keyboard as paired but does not connect, switch its Bluetooth off and on.',
-        );
-      }
-    }
+    if (f.unasked && !stored?.unasked) notes.push('It switches on Update firmware without asking (Advanced options).');
     ssid = f.ssid;
     pass = f.pass;
     url = f.url;
@@ -682,12 +620,8 @@
         <input type="hidden" name="beep" value={importedPrefs.beep} />
         <input type="hidden" name="ble" value={importedPrefs.ble} />
       {/if}
-      {#if importedBonds}
-        <input type="hidden" name="btid" value={importedBonds.identity} />
-        {#each importedBonds.pairings as p, i}<input type="hidden" name="bond{i}" value={p} />{/each}
-      {/if}
 
-      <SettingsFile limits={LIMITS} bluetooth={() => !!stored?.bt} {load} {loadBonds} onimport={importFile} />
+      <SettingsFile limits={LIMITS} {load} onimport={fillFromFile} />
 
       <p class="err" id="se" role="alert">{saveError}</p>
       <button class="b" id="sb" disabled={saving}

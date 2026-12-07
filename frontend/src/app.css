@@ -482,10 +482,6 @@ textarea:focus {
 .mo b {
   color: #ffb95c;
 }
-/* The note under the dialog's switch: .mo p takes the margin .h has elsewhere, and the text ran into the pill. */
-.mo .o + .h {
-  margin-top: 10px;
-}
 .mo .b {
   margin-top: 16px;
 }

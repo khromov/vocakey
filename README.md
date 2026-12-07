@@ -122,27 +122,13 @@ keep the key. **Import settings** fills the page in from a file; nothing
 changes on the device until you tap **Save**, which applies it as any save
 does (after the dictation under way, if there is one). The file can come from
 another VocaKey, to set a new one up like an old one. The PIN is not in it,
-nor anything the device finds out for itself (the networks nearby, whether a
-computer is connected). A phone's sign-in sheet, where the setup page usually
-opens, may neither save nor open files: **No file? Show the text** shows the
-file's text to copy, and **Paste a file's text instead** takes it back.
-
-Tick **Include the Bluetooth pairing** in the export's dialog and the file also
-holds the keys the paired computer and the device exchanged. After an erase,
-importing that file on the same device gives the computer its keyboard back
-without pairing again: on Save the device restores the pairing, and the
-computer reconnects. Only onto the device it was made with (the file records
-its Bluetooth address, and the device checks it), never over a pairing it has,
-and never in place of one. The box is off each time: whoever has such a file
-can pose as the keyboard to that computer and type into it, until the computer
-forgets the keyboard ([security notes](docs/security.md#bluetooth-pairings-in-the-file)).
-
-A Mac that tried to reconnect while the device had no pairing (between the
-erase and the import's Save) stops trying by itself, and shows the keyboard as
-paired but not connected. Switch the Mac's Bluetooth off and on again and it
-reconnects on the restored keys, without pairing again. Switching the
-computer's Bluetooth off before the erase, and on again after the Save, avoids
-that.
+nor the Bluetooth pairing, nor anything the device finds out for itself (the
+networks nearby, whether a computer is connected). So after an erase, an
+import brings every setting back but not the pairing: remove the device from
+the computer's Bluetooth settings, then pair it again as the first time. A
+phone's sign-in sheet, where the setup page usually opens, may neither save
+nor open files: **No file? Show the text** shows the file's text to copy, and
+**Paste a file's text instead** takes it back.
 
 ## Using it
 
@@ -273,7 +259,6 @@ typed into the host.**
 | Settings page on the LAN, PIN first | ✅ on hardware, from Chromium and WebKit; on a phone: validation pending |
 | Bluetooth on the settings page | ✅ on hardware: the state and the switch, from Chromium and WebKit; Forget from Chromium; Pair against a mock device only |
 | Settings file: export and import on the settings page | ✅ on hardware, on the home network, from Chromium: export, an import that changed the device's own preferences, and an import back that left every setting as it was; the hotspot and a phone's sign-in sheet: validation pending |
-| Bluetooth pairings in the settings file, restored after an erase | ✅ on hardware, with a Mac: Forget computer, then the file's import restored the pairing, which a restart kept, and the Mac reconnected on it without pairing again (once its Bluetooth was switched off and on); the restore after a full erase, over the hotspot: validation pending |
 | The Bluetooth screen opening when there is no computer to type into | ✅ the screen opening, on hardware; a real press with no computer: validation pending |
 | Upright, upside down, and auto-flip (QMI8658) | ✅ implemented; hardware validation pending |
 | Selectable keyboard layouts — 14, see below | ✅ implemented; macOS tables checked against macOS's own layout data, hardware validation pending |
@@ -465,7 +450,6 @@ components/core/   pure C, no esp_* headers, host-testable
   textnorm.c       UTF-8, de-accenting, whitespace (a stray '\n' would press Enter)
   formdec.c        setup-portal form parsing; untrusted input
   phrases.c        the settings page's phrase fields: tidied, gaps closed
-  bonds.c          a Bluetooth pairing as a line of text, for the settings file; untrusted input
   menukey.c        BOOT and PWR in a menu: which is on top, whose press it is, what it does
   devname.c        the device's name, VocaKey-A1B2: the hotspot's and the Bluetooth keyboard's
   dnsreply.c       captive-portal DNS; untrusted input, fuzzed
@@ -484,7 +468,7 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
                    ui_widgets.h, ui_debug.h (bring-up builds only)
   ui/assets/       halo.conf: the fonts and icons; ui/src/halo_assets.* is
                    generated from it by tools/ui_assets.sh
-  linker.lf        puts the statics of the screens and five other files in PSRAM
+  linker.lf        puts the statics of the screens and four other files in PSRAM
   hw_button.c      BOOT: hold to talk, tap to Send; PWR (read by Halo): tap to Undo;
                    in a menu, the menu's (core/menukey.c)
   orient.c         upright, upside down, or picked by the QMI8658 accelerometer
@@ -497,7 +481,6 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   hid_kbd.c        composite CDC + HID, so installing HID does not blind the console
   ble_kbd.c        Bluetooth LE keyboard (NimBLE), with a gated pairing window;
                    named after the device (net_wifi.c's net_device_name())
-  ble_bonds.c      its pairings out of NimBLE's store and back in, on the host task (the settings file)
   beeper.c         press/release tones; the board has no haptics
   diagnostics.c    heartbeat: names whichever task has wedged
   psram_task.h     a task with its stack in PSRAM, for tasks that never touch flash
