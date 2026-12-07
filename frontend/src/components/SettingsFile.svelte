@@ -36,6 +36,8 @@
   let exportButton: HTMLButtonElement;
   // svelte-ignore non_reactive_update
   let okButton: HTMLButtonElement;
+  // svelte-ignore non_reactive_update
+  let cancelButton: HTMLButtonElement;
   let picker: HTMLInputElement;
   let textBox: HTMLTextAreaElement;
   let pasteBox: HTMLTextAreaElement;
@@ -153,7 +155,13 @@
   }
 
   function keys(e: KeyboardEvent) {
-    if (asking && e.key == 'Escape') cancel();
+    if (!asking) return;
+    if (e.key == 'Escape') cancel();
+    else if (e.key == 'Tab') {
+      // Modal: the focus goes between OK and Cancel, never to Save or Erase behind them (Space would press them)
+      e.preventDefault();
+      (document.activeElement == okButton ? cancelButton : okButton).focus();
+    }
   }
 </script>
 
@@ -220,7 +228,7 @@
         <p>Anyone with the file can join your network and use the key. Keep it somewhere private.</p>
       </div>
       <button type="button" class="b" id="xo" bind:this={okButton} onclick={go}>OK</button>
-      <button type="button" class="b q" id="xc" onclick={cancel}>Cancel</button>
+      <button type="button" class="b q" id="xc" bind:this={cancelButton} onclick={cancel}>Cancel</button>
     </div>
   </div>
 {/if}

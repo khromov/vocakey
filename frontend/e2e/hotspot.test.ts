@@ -497,6 +497,25 @@ withFile('hotspot: the settings file', () => {
     expect(await value('#lang')).toBe('fr');
   });
 
+  test('Tab goes between OK and Cancel only: Space never reaches Save or Erase behind the dialog', async () => {
+    await saveDirect(SET_UP_BODY);
+    await load();
+    posts.length = 0;
+    await page.click('#xe');
+    expect(await focused()).toBe('xo');
+    await page.keyboard.press('Tab');
+    expect(await focused()).toBe('xc');
+    await page.keyboard.press('Tab');
+    expect(await focused()).toBe('xo');
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('Tab');
+    await page.keyboard.up('Shift');
+    expect(await focused()).toBe('xc');
+    await page.keyboard.press('Space'); // Cancel
+    expect(await visible('#xx')).toBe(false);
+    expect(posts.filter((p) => p.path == '/save' || p.path == '/erase')).toEqual([]);
+  });
+
   test('a device that was never set up has nothing to export', async () => {
     await load();
     await page.click('#xe');
@@ -516,6 +535,8 @@ withFile('hotspot: the settings file', () => {
       'The file is from VocaKey-9F00; this device is VocaKey-1A2B.',
       'Recordings, and the API key, will go to stt.example.com.',
       'It switches on Accept any certificate (Advanced options).',
+      'It switches Bluetooth off: typing will go over USB.',
+      'It changes the device’s brightness, dimming or tones.',
     ]);
     expect(await value('#ssid')).toBe('Cabin');
     expect(await value('#pass')).toBe('pine cones');
@@ -629,6 +650,7 @@ withFile('hotspot: the settings file', () => {
       'The file is from VocaKey-9F00; this device is VocaKey-1A2B.',
       'Recordings, and the API key, will go to stt.example.com.',
       'It switches on Accept any certificate (Advanced options).',
+      'It changes the device’s brightness, dimming or tones.',
     ]);
     expect(await text('#xr')).toBe('');
     await page.click('#sb');
@@ -685,7 +707,14 @@ withFile('hotspot: the settings file', () => {
     await load();
     const notes = () => page.$$eval('#xm p', (p) => p.map((x) => x.textContent));
     const FILLED = 'Filled in from VocaKey-1A2B. Check the settings, then tap Save.';
+    // The device's own preferences as they are (the mock's defaults), so that only what this test is about is said
+    const same = (f: any) => {
+      f.display = { rotation: 'upside-down', brightness: 6, alwaysOn: true, dimAfterSeconds: 30 };
+      f.sound = { volume: 65 };
+      f.bluetooth = { on: true };
+    };
     const plain = settingsFile((f) => {
+      same(f);
       f.device = 'VocaKey-1A2B';
       f.transcription.endpoint = 'http://stt.example.com/v1';
       f.transcription.acceptAnyCertificate = false;
@@ -694,6 +723,7 @@ withFile('hotspot: the settings file', () => {
     await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
     expect(await notes()).toEqual([FILLED, 'The recordings and the API key will travel unencrypted (http://, not https://).']);
     const anyCert = settingsFile((f) => {
+      same(f);
       f.device = 'VocaKey-1A2B';
       f.transcription.endpoint = 'https://stt.example.com/v1';
       f.transcription.acceptAnyCertificate = true;
@@ -707,7 +737,9 @@ withFile('hotspot: the settings file', () => {
     await until('the notes', `document.querySelectorAll('#xm p').length == 3`);
     expect(await notes()).toEqual([FILLED, ...SWITCHES]);
     // Again, from another device's file: the form says so already, the device still does not.
-    await chooseFile(settingsFile((f) => (f.transcription.endpoint = 'https://stt.example.com/v1', f.updates.withoutAsking = true)));
+    await chooseFile(
+      settingsFile((f) => (same(f), (f.transcription.endpoint = 'https://stt.example.com/v1'), (f.updates.withoutAsking = true))),
+    );
     await until('the notes', `document.querySelectorAll('#xm p').length == 4`);
     expect(await notes()).toEqual([
       'Filled in from VocaKey-9F00. Check the settings, then tap Save.',

@@ -637,7 +637,9 @@ static void worker_task(void *) {
     } else if (asked && !DEMO) {
       if (ask_err != ESP_OK) ESP_LOGE(TAG, "could not store the preferences");
       const bool bt_switched = (ask.bluetooth != 0) != (prefs.bluetooth != 0);
-      // prefs_save_at stays as it is: a change made on the screen meanwhile, still to be saved, is saved after this
+      // The file's values win over a change made on the screen and not saved yet: this replaces it. prefs_save_at stays
+      // as it is, so that a change the frame task makes after this line is still saved; a save already due writes the
+      // file's values again
       prefs = ask;
       // The screen wakes, as for a button: dimmed or dark, it was so under the old Always On and dimming, which the
       // frame looks at only on the way there; lit, the time to dim starts again under the new ones
@@ -645,7 +647,9 @@ static void worker_task(void *) {
       halo_frame_wake();
       beeper_set_volume(prefs.beep_volume);
       // The rest of the save (rotation, layout, Send key, Updates) is in the store now too: the screens read it again
-      job((bt_switched ? JOB_BLE_SWITCH : 0) | JOB_INFO);
+      uint32_t bits = JOB_INFO;
+      if (bt_switched) bits |= JOB_BLE_SWITCH;
+      job(bits);
       ESP_LOGI(TAG, "preferences taken from a settings file");
     }
     // An erase from the settings page wipes the preferences, the settings and the PIN along with the credentials.

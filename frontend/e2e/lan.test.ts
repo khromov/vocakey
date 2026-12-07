@@ -384,6 +384,8 @@ describe.skipIf(!!process.env.E2E_ROOT)('home network: the settings file', () =>
       'The file is from VocaKey-9F00; this device is VocaKey-3C4D.',
       'Recordings, and the API key, will go to stt.example.com.',
       'It switches on Accept any certificate (Advanced options).',
+      'It switches Bluetooth off: typing will go over USB.',
+      'It changes the device’s brightness, dimming or tones.',
     ]);
     await page.click('#sb');
     expect(await posted('/save')).toBe(
@@ -413,6 +415,8 @@ describe.skipIf(!!process.env.E2E_ROOT)('home network: the settings file', () =>
       'The file is from VocaKey-9F00; this device is VocaKey-3C4D.',
       'It switches on Accept any certificate (Advanced options).',
       'It switches on Update firmware without asking (Advanced options).',
+      'It switches Bluetooth off: typing will go over USB.',
+      'It changes the device’s brightness, dimming or tones.',
     ]);
     expect(await prop<boolean>('#una', 'checked')).toBe(true);
     expect(await attr('#uah', 'class')).toBe('h warn');

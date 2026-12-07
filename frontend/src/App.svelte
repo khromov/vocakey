@@ -205,6 +205,12 @@
     if (f.insecure && !(stored?.insecure && f.url == wasUrl))
       notes.push('It switches on Accept any certificate (Advanced options).');
     if (f.unasked && !stored?.unasked) notes.push('It switches on Update firmware without asking (Advanced options).');
+    // The device's own preferences have no fields here to check: say what they change
+    const was = stored?.prefs;
+    if (was && !!f.prefs.ble != !!was.ble)
+      notes.push(f.prefs.ble ? 'It switches Bluetooth on.' : 'It switches Bluetooth off: typing will go over USB.');
+    if (was && (['bright', 'aon', 'dim', 'beep'] as const).some((k) => f.prefs[k] != was[k]))
+      notes.push('It changes the device’s brightness, dimming or tones.');
     ssid = f.ssid;
     pass = f.pass;
     url = f.url;
