@@ -27,6 +27,7 @@ test/host/test_typesnap
 test/host/test_phrases
 test/host/test_updreq
 test/host/test_menukey
+test/host/test_devname
 test/host/test_cleanup_equiv
 test/host/test_cleanup_equiv_o2
 test/host/gen_fixtures

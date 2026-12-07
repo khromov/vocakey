@@ -12,6 +12,7 @@
 #include "esp_log.h"
 #include "nvs.h"
 #include "esp_timer.h"
+#include "net_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -24,10 +25,16 @@
 
 static const char *TAG = "ble";
 
-/* advertise_locked() sends it whole in the 31-byte advertisement, beside the
- * flags, the appearance and the HID UUID: that leaves room for 18 bytes. */
-#define DEVICE_NAME "VocaKey Keyboard"
-_Static_assert(sizeof(DEVICE_NAME) - 1 <= 18, "DEVICE_NAME does not fit the advertisement");
+/* The keyboard's name in the computer's Bluetooth list: the device's name,
+ * "VocaKey-A1B2", the same as its setup hotspot's (net_device_name()). Set in
+ * ble_kbd_start(), before anything reads it. advertise_locked() sends it whole
+ * in the 31-byte advertisement, beside the flags, the appearance and the HID
+ * UUID: that leaves room for 18 bytes. A computer that paired while the name
+ * was another keeps the name it learned then until it pairs again; the bond
+ * itself is unaffected, since the address did not change. */
+#define ADV_NAME_MAX 18
+_Static_assert(DEVNAME_LEN <= ADV_NAME_MAX, "the device's name does not fit the advertisement");
+static char s_name[DEVNAME_CAP];
 #define APPEARANCE_KEYBOARD 0x03C1
 #define UUID16_HID 0x1812
 #define REPORT_ID_KBD 1
@@ -149,7 +156,7 @@ static esp_hid_device_config_t s_hid_cfg = {
     .vendor_id         = 0x303A, /* Espressif, as on USB */
     .product_id        = 0x4004,
     .version           = 0x0100,
-    .device_name       = DEVICE_NAME,
+    .device_name       = s_name, /* esp_hidd keeps a copy (strdup) and does nothing else with it */
     .manufacturer_name = "VocaKey",
     .serial_number     = "000001",
     .report_maps       = s_maps,
@@ -293,8 +300,8 @@ static void advertise_locked(void)
     f.flags = (open ? BLE_HS_ADV_F_DISC_GEN : 0) | BLE_HS_ADV_F_BREDR_UNSUP;
     f.appearance = APPEARANCE_KEYBOARD;
     f.appearance_is_present = 1;
-    f.name = (uint8_t *)DEVICE_NAME;
-    f.name_len = strlen(DEVICE_NAME);
+    f.name = (uint8_t *)s_name;
+    f.name_len = strlen(s_name);
     f.name_is_complete = 1;
     ble_uuid16_t hid = BLE_UUID16_INIT(UUID16_HID);
     f.uuids16 = &hid;
@@ -552,7 +559,14 @@ esp_err_t ble_kbd_start(void)
     s_report_pool = om->om_omp->omp_pool;
     os_mbuf_free_chain(om);
 
-    ble_svc_gap_device_name_set(DEVICE_NAME);
+    /* The GAP service's Device Name, which a host reads when it connects: the
+     * name in the advertisement. NimBLE keeps a name set before its GAP
+     * service is registered (in esp_hidd_dev_init() below); its own default,
+     * CONFIG_BT_NIMBLE_SVC_GAP_DEVICE_NAME, is only for a name never set. */
+    net_device_name(s_name, sizeof(s_name));
+    if (ble_svc_gap_device_name_set(s_name) != 0) {
+        ESP_LOGE(TAG, "device name %s not set", s_name);
+    }
     ble_svc_gap_device_appearance_set(APPEARANCE_KEYBOARD);
 
     /* Just Works, bonded, LE Secure Connections. The board has a screen but

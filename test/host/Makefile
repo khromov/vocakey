@@ -3,8 +3,8 @@ CORE    := ../../components/core
 CFLAGS  := -std=c11 -Wall -Wextra -Werror -O1 -g -I$(CORE)/include -I.
 SRC     := $(CORE)/wav.c $(CORE)/textnorm.c $(CORE)/keymap.c \
            $(wildcard $(CORE)/keymap_*.c) \
-           $(CORE)/multipart.c $(CORE)/sm.c $(CORE)/formdec.c $(CORE)/dnsreply.c $(CORE)/jsonesc.c $(CORE)/typeplan.c $(CORE)/pace.c $(CORE)/undo.c $(CORE)/tonegate.c $(CORE)/cleanup.c $(CORE)/sttresp.c $(CORE)/phrases.c $(CORE)/updreq.c $(CORE)/menukey.c
-TESTS   := test_wav test_textnorm test_keymap test_multipart test_sm test_formdec test_dnsreply test_jsonesc test_typeplan test_pace test_undo test_tonegate test_cleanup test_sttresp test_typesnap test_phrases test_updreq test_menukey
+           $(CORE)/multipart.c $(CORE)/sm.c $(CORE)/formdec.c $(CORE)/dnsreply.c $(CORE)/jsonesc.c $(CORE)/typeplan.c $(CORE)/pace.c $(CORE)/undo.c $(CORE)/tonegate.c $(CORE)/cleanup.c $(CORE)/sttresp.c $(CORE)/phrases.c $(CORE)/updreq.c $(CORE)/menukey.c $(CORE)/devname.c
+TESTS   := test_wav test_textnorm test_keymap test_multipart test_sm test_formdec test_dnsreply test_jsonesc test_typeplan test_pace test_undo test_tonegate test_cleanup test_sttresp test_typesnap test_phrases test_updreq test_menukey test_devname
 # The level stage against cleanup_ref.c, a frozen copy of itself (PERF_REPORT.md L6), built from those two files
 # alone, twice: with the flags above, and as the device builds cleanup.c (-O2, a*b+c contracted into fused
 # multiply-adds). Their own rule below (split cleanup.c into more files and they go there too); `make test` runs

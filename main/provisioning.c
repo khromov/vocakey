@@ -16,7 +16,6 @@
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
-#include "esp_mac.h"
 #include "esp_random.h"
 #include <stdbool.h>
 #include "esp_wifi.h"
@@ -1144,9 +1143,9 @@ static void dns_task(void *arg)
 
 static void make_identity(prov_info_t *info)
 {
-    uint8_t mac[6] = {0};
-    esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
-    snprintf(info->ssid, sizeof(info->ssid), "VocaKey-%02X%02X", mac[4], mac[5]);
+    /* The device's name, which the Bluetooth keyboard has too. */
+    _Static_assert(sizeof(info->ssid) >= DEVNAME_CAP, "the hotspot's SSID buffer is too small for the name");
+    net_device_name(info->ssid, sizeof(info->ssid));
 
     /* A fresh password every boot, from the hardware RNG. It is displayed on
      * the screen, so there is no reason for it to be guessable or reused. */
