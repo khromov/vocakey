@@ -1,11 +1,11 @@
 <!--
-	After the install steps: what else is good about it, in this order: how the device tidies each dictation; the 60 fps screen,
-	large, the real firmware recorded frame by frame (tools/video/scenes/site-smooth.scene, rendered to
-	static/media/smooth.mp4) playing in a flat drawing of the device; the speech services it works with; the grip; more
-	devices (coming soon); the sponsor ask; and two short points.
+	After the install steps: what else is good about it, in this order: ClearVoice, a dictation before and after the device
+	cleans it up; the 60 fps screen, large, the real firmware recorded frame by frame (tools/video/scenes/site-smooth.scene,
+	rendered to static/media/smooth.mp4) playing in a flat drawing of the device; the speech services it works with; the
+	grip; more devices (coming soon); the sponsor ask; and two short points.
 
 	Each callout after the first brings its own space above it and its ink rule, so moving one cannot lose a gap. The
-	first (the audio clean-up) has none: the install section's bottom padding is its space.
+	first (ClearVoice) has none: the install section's bottom padding is its space.
 
 	Like the install steps and the footer, it sits in a centred column at most --section-max wide.
 
@@ -65,12 +65,7 @@
 
 <svelte:head>
 	<!-- Without scripts the browser gives the video its own controls, and this toggle would do nothing -->
-	<noscript><style>
-	/* A link to any callout (#noise, #speech, #accessorize, #devices, #sponsor) lands below the fixed header */
-	.callouts > :global(section) {
-		scroll-margin-top: var(--header-h);
-	}
-.callouts .device .toggle { display: none; }</style></noscript>
+	<noscript><style>.callouts .device .toggle { display: none; }</style></noscript>
 </svelte:head>
 
 <section id="more" class="callouts" aria-labelledby="callouts-title">
@@ -145,6 +140,10 @@
 </section>
 
 <style>
+	/* A link to any callout (#noise, #speech, #accessorize, #devices, #sponsor) lands below the fixed header */
+	.callouts > :global(section) {
+		scroll-margin-top: var(--header-h);
+	}
 	.callouts {
 		position: relative;
 		z-index: 1;
