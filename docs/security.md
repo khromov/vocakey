@@ -155,6 +155,11 @@ switch to find first. What it asks of you:
   Nothing can pair with it then.
 - **If you use Bluetooth, pair your own computer straight away** after setup
   or an erase. Once it is paired the window shuts.
+- **Pair the device you mean to.** The computer lists it as `VocaKey-XXXX`,
+  the name its Bluetooth screen shows under the title (its setup hotspot's
+  too): with two in range, the name tells them apart. It comes from the Wi-Fi
+  MAC address, and says no more than the fixed Bluetooth address the board
+  already advertises from.
 - **Check what is paired if typing goes missing.** The Bluetooth screen says
   "Connected" or "Not connected" when a computer is paired, and the main
   screen says where typing goes ("USB keyboard" / "Bluetooth keyboard"). A

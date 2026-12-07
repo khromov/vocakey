@@ -167,7 +167,7 @@ States and the world (each is a `ui` override; they can also be used at any time
 | `clip auto\|MS\|from MS` | the recording's length (timer and ring); auto counts from when the state turned to listening; `from MS` counts the same way but starts at MS, as if the recording were already that far along |
 | `ssid TEXT`, `ip TEXT`, `pin TEXT` | what the Wi-Fi pages show |
 | `setup on\|back\|off` | the setup screen (back: with its Back button) |
-| `hotspot SSID PASSWORD` | the setup screen's network and QR code (world line or any time) |
+| `hotspot SSID PASSWORD` | the setup screen's network and QR code, and the name the Bluetooth page shows (on the device they are one name; VocaKey-5E1A, made up, until a scene gives one) (world line or any time) |
 | `set KEY N` | a setting as the screens show it: layout 0–13, sendkey 0–3, rotation 0–2, bright 0–8, alwayson 0/1, dim (s, 0 never), volume 0–100, bluetooth 0/1 |
 | `ui …` | a `ui` override directly (state, setup, pending, wifi, ble, bonded, host, usb, level, voice, clip, batt, error, status, ssid, ip, pin, set, hotspot, phrases) |
 
@@ -204,7 +204,7 @@ Places on the other screens (at rest):
 |---|---|
 | Settings list, scrolled to the top | Wi-Fi card y 188 · Bluetooth card y 300 (x anywhere 30–338); the rest after scrolling |
 | Wi-Fi page | New PIN 184,316 · Setup hotspot 184,390 |
-| Bluetooth page | the switch 184,106 · Pair a computer 184,316 · Forget computer 184,390 (tap twice within 3 s) |
+| Bluetooth page | the switch 184,134 · Pair a computer 184,316 · Forget computer 184,390 (tap twice within 3 s) |
 | Display page | brightness − 60,142 / + 308,142 · Always On 184,228 · Dim after 184,300 · Rotation 184,372 |
 | Sound page | volume − 60,212 / + 308,212 |
 | Setup screen | Back 62,44 |

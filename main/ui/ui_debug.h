@@ -40,14 +40,16 @@
 // plays exactly as for real, and a setting changed on the screen visibly changes — in a copy, put back when demo mode
 // ends. The overrides above supply the states. What the screen shows stops following the hardware (the model and the
 // worker's findings are held as they were, the overrides on top), the microphone is silent unless `ui level` or
-// `ui voice` says otherwise, the recording's length counts itself, the PIN is blank unless `ui pin` sets one, and the
-// screen never dims. A real BOOT press on the main screen still starts a real dictation: nobody touches the board
-// during a take.
+// `ui voice` says otherwise, the recording's length counts itself, the PIN is blank unless `ui pin` sets one, the
+// device's name on the Bluetooth screen is a made-up one (`ui hotspot`), and the screen never dims. A real BOOT press
+// on the main screen still starts a real dictation: nobody touches the board during a take.
 //   ui demo 1|0        on / off (off by default, and after every reset)
 //   ui set KEY N       demo mode only — a setting as the screens show it: layout (0..13), sendkey (0..3), rotation
 //                      (0 upright, 1 upside down, 2 automatic), bright (0..8), alwayson (0|1), dim (seconds, 0 never),
 //                      volume (0..100), bluetooth (0|1)
-//   ui hotspot SSID PASS   demo mode only — the setup screen's network and its QR code (show it with ui setup 3)
+//   ui hotspot SSID PASS   demo mode only — the setup screen's network and its QR code (show it with ui setup 3), and
+//                      the name the Bluetooth screen shows, which on the device is the same: VocaKey-5E1A (made up)
+//                      until this gives another
 //   ui phrases N|all   demo mode only — the Phrases list: the first N of its made-up phrases (0 — none, the empty
 //                      list; all, as demo mode starts and after ui off). The stored ones never show in demo mode
 //
@@ -130,6 +132,7 @@ static struct {
   bool was_rec = false;
   uint32_t rec_us = 0;              // when the state turned to listening (halo_us)
   uint32_t voice_seed = 0, hotspot_seen = 0;
+  char name[PROV_AP_SSID_CAP] = "VocaKey-5E1A";  // demo mode's device name: made up, or the last `ui hotspot`'s SSID
   Voice v = {};
   Model m0 = {};                    // demo mode: the device as it was when demo mode began, which the overrides
   Info i0 = {};                     // stand on
@@ -177,9 +180,14 @@ static int voice_level(Voice &v) {  // once a frame
   return (int)lroundf(sqrtf(fminf(v.meter, 1)) * 100);
 }
 
-// ---------- What the screens take from outside and send out (ui.cpp's MIC_LEVEL, BATTERY, SM_POST, TONE) ----------
+// ---------- What the screens take from outside and send out (ui.cpp's MIC_LEVEL, BATTERY, DEV_NAME, SM_POST, TONE) ---
 static int dbg_level() {
   return dbg.level_now;
+}
+// The device's name. Never the board's own in demo mode: there, the setup hotspot's network as `ui hotspot` last made
+// it up (on the device the two are one name), and VocaKey-5E1A until it has
+static const char *dbg_name() {
+  return demo ? dbg.name : dev_name;
 }
 static HaloBattery dbg_battery() {
   const int b = dbg.batt;
@@ -646,6 +654,7 @@ static void dbg_apply() {
     M.prov = model.prov, M.setup_gen = model.setup_gen;
     memcpy(qr_rows[1], qr_rows[0], sizeof(qr_rows[0])), qr_n[1] = qr_n[0];
     portEXIT_CRITICAL(&model_mux);
+    strlcpy(dbg.name, M.prov.ssid, sizeof(dbg.name));  // the Bluetooth screen's name, as on the device
   }
 
   // Demo mode holds the device as it was when it began, with the overrides on top. Put back every frame, so that an

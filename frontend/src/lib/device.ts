@@ -27,9 +27,11 @@ export interface Stored {
 }
 
 /** bt_json(): `on` the switch, `bonded` a computer is paired, `st` 0 nothing, 1 a new computer may pair now,
- *  2 a paired one is connected. */
+ *  2 a paired one is connected; `name` what the computer's Bluetooth list calls the keyboard ("VocaKey-A1B2", the
+ *  setup hotspot's name too). */
 export interface Bt {
   on?: number;
   bonded?: number;
   st?: number;
+  name?: string;
 }

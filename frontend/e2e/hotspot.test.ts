@@ -372,7 +372,7 @@ describe('hotspot', () => {
   test('Bluetooth: pairing, the poll, forgetting, the switch', async () => {
     await load();
     await untilVisible('#bt');
-    expect(await text('#bs')).toBe('Ready to pair. Find VocaKey Keyboard in your computer’s Bluetooth settings.');
+    expect(await text('#bs')).toBe('Ready to pair. Find VocaKey-5E1A in your computer’s Bluetooth settings.');
     expect(await prop<boolean>('#bo', 'checked')).toBe(true);
     expect(await prop<boolean>('#bp', 'disabled')).toBe(true);
     expect(await text('#bp')).toBe('Pairing is open');
@@ -392,7 +392,7 @@ describe('hotspot', () => {
     expect(await text('#bf')).toBe('Tap again to forget');
     expect(await attr('#bf', 'class')).toBe('b q warn');
     await page.click('#bf');
-    await untilText('#bs', 'Ready to pair. Find VocaKey Keyboard in your computer’s Bluetooth settings.');
+    await untilText('#bs', 'Ready to pair. Find VocaKey-5E1A in your computer’s Bluetooth settings.');
     expect(await text('#bf')).toBe('Forget computer');
     expect(posts.some((p) => p.path == '/bt' && p.body == 'do=forget')).toBe(true);
     await page.click('#bo');
@@ -400,6 +400,6 @@ describe('hotspot', () => {
     expect(await prop<boolean>('#bo', 'checked')).toBe(false);
     expect(await prop<boolean>('#bp', 'disabled')).toBe(true);
     await page.click('#bo');
-    await untilText('#bs', 'Ready to pair. Find VocaKey Keyboard in your computer’s Bluetooth settings.');
+    await untilText('#bs', 'Ready to pair. Find VocaKey-5E1A in your computer’s Bluetooth settings.');
   });
 });

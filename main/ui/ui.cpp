@@ -141,6 +141,11 @@ static bool info_same(const Info &a, const Info &b) {  // every field of Info
          a.ble_bonded == b.ble_bonded && a.layout == b.layout && a.send_key == b.send_key && a.orient == b.orient &&
          a.update_unasked == b.update_unasked;
 }
+// The device's name, "VocaKey-A1B2" (net_device_name): what the computer's Bluetooth list calls the keyboard, and the
+// setup hotspot's network. Read once, in ui_init, before the worker and the frame task exist, and never written again:
+// the frame task reads it with no lock (through DEV_NAME(), which demo mode answers with a made-up one)
+static char dev_name[DEVNAME_CAP];
+
 // The worker's findings changed: the frame task takes them, at the next refresh even while the screen is still
 static void info_changed() {
   info_gen = info_gen + 1;
@@ -228,18 +233,21 @@ enum : uint8_t { MK_SHOWN = 1, MK_CLOSING = 2 };
 static volatile uint8_t mk_state;
 static volatile uint32_t mk_at;     // when the frame said so (esp_timer, ms; 32 bits, read whole by the button task)
 
-// What the screens take from outside and send out of the UI: the microphone's level, the battery, an event for the
-// state machine, a tone. A bring-up build passes them through ui_debug.h, whose overrides and demo mode stand in
+// What the screens take from outside and send out of the UI: the microphone's level, the battery, the device's name,
+// an event for the state machine, a tone. A bring-up build passes them through ui_debug.h, whose overrides and demo
+// mode stand in
 #if UI_DEBUG
 #include "ui_debug.h"
 #define MIC_LEVEL() dbg_level()
 #define BATTERY() dbg_battery()
+#define DEV_NAME() dbg_name()
 #define SM_POST(e) dbg_post(e)
 #define PHRASE_POST(k) dbg_phrase(k, P.gen)
 #define TONE(t) dbg_tone(t)
 #else
 #define MIC_LEVEL() model_level
 #define BATTERY() halo_battery()
+#define DEV_NAME() dev_name
 #define SM_POST(e) app_sm_post(e)
 #define PHRASE_POST(k) app_sm_phrase(k, P.gen)
 #define TONE(t) beeper_play(t)
@@ -759,6 +767,7 @@ extern "C" esp_err_t ui_init(void) {
   // Halo's screenshot and trace dumps are binary: the console must not turn their 0x0A bytes into CR LF
   usb_serial_jtag_vfs_set_tx_line_endings(ESP_LINE_ENDINGS_LF);
 #endif
+  net_device_name(dev_name, sizeof(dev_name));  // here, on app_main's task: the frame task only reads it
   started = xSemaphoreCreateBinary();
   if (!started) return ESP_ERR_NO_MEM;
   // Core 1: Halo's interrupts (the panel's TE line, its DMA, the touch chip) land on the core that starts it, and

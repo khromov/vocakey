@@ -224,7 +224,7 @@ describe('home network', () => {
     await open(LAN);
     await untilText('#bs', 'The paired computer is away, or has Bluetooth off.');
     await page.click('#bp');
-    await untilText('#bs', 'Pairing is open: another computer can pair now.');
+    await untilText('#bs', 'Pairing is open: another computer can pair now. Find VocaKey-5E1A in its Bluetooth settings.');
     expect(await text('#bp')).toBe('Pairing is open');
     expect(await prop<boolean>('#bp', 'disabled')).toBe(true);
     // Not connected, the page asks every three seconds, with the PIN; replaced on the device, the PIN is refused.

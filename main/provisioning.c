@@ -315,17 +315,21 @@ static void send_cfg_field(httpd_req_t *req, const char *key, const char *val)
 
 #if CONFIG_VOCAKEY_ENABLE_BLE
 /* The Bluetooth keyboard as the device's own Bluetooth screen sees it, for the
- * page's copy of that screen: {"on":1,"bonded":0,"st":1}. `on` is the switch;
- * `bonded`, a computer is paired; `st` is ble_kbd_status_t -- 0 nothing, 1 a
- * new computer may pair now, 2 a paired one is connected. `on` 0 or 1 says the
- * switch has just been thrown that way: the link follows a moment later, and
- * the answer should not say otherwise meanwhile. */
-#define BT_JSON_CAP 48
+ * page's copy of that screen: {"on":1,"bonded":0,"st":1,"name":"VocaKey-A1B2"}.
+ * `on` is the switch; `bonded`, a computer is paired; `st` is ble_kbd_status_t
+ * -- 0 nothing, 1 a new computer may pair now, 2 a paired one is connected;
+ * `name`, what the computer's Bluetooth list calls the keyboard (letters,
+ * digits and a hyphen: nothing to escape). `on` 0 or 1 says the switch has
+ * just been thrown that way: the link follows a moment later, and the answer
+ * should not say otherwise meanwhile. */
+#define BT_JSON_CAP 64
 static void bt_json(char *out, size_t cap, int on)
 {
-    snprintf(out, cap, "{\"on\":%d,\"bonded\":%d,\"st\":%d}",
+    char name[DEVNAME_CAP];
+    net_device_name(name, sizeof(name));
+    snprintf(out, cap, "{\"on\":%d,\"bonded\":%d,\"st\":%d,\"name\":\"%s\"}",
              on >= 0 ? on : ble_kbd_enabled() ? 1 : 0, ble_kbd_bonded() ? 1 : 0,
-             (int)ble_kbd_status());
+             (int)ble_kbd_status(), name);
 }
 #endif
 

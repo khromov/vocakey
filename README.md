@@ -82,13 +82,15 @@ it raises its own Wi-Fi network and shows a QR code.
 
 1. Scan the QR code, or join `VocaKey-XXXX` with the eight-digit password on
    screen. That password is regenerated from the hardware RNG every boot.
+   `VocaKey-XXXX` is the device's name, four hex digits from its MAC address,
+   the same every boot; the Bluetooth keyboard has the same name.
 2. A setup page opens by itself. Pick your Wi-Fi from the nearby networks (or
    type its name), paste an API key if your service needs one, and choose the
    keyboard layout your computer is set to. The endpoint, model and language
    are under **Transcription**, set to OpenAI's by default. If the computer will be
    reached over Bluetooth rather than a USB cable, the page's **Bluetooth**
-   section says the device is ready to pair: pair "VocaKey Keyboard" from the
-   computer now, or later.
+   section says the device is ready to pair: pair it from the computer now, or
+   later. It is listed under the hotspot's name, `VocaKey-XXXX`.
 3. The device saves the settings and joins your network. It does not reboot:
    on this board a software reset powers it off.
 
@@ -160,11 +162,16 @@ they do on the device, rather than on Save.
   on, with a computer paired, it types over Bluetooth and nowhere else, whether
   or not a USB cable is in (so it works the same on a computer's port, a
   charger, a power bank or its battery). Switched off, or on with nothing
-  paired yet, it types over USB. Pair
-  "VocaKey Keyboard" from the computer's Bluetooth settings. A new computer can
-  pair only while nothing is paired yet, in the first three minutes after
-  power-on, or for three minutes after **Pair a computer** on the device or on
-  its settings page.
+  paired yet, it types over USB. Pair it from the computer's Bluetooth
+  settings, where it is listed as `VocaKey-XXXX`: the name the Bluetooth
+  screen shows under its title ("Shown as"), the same as the setup hotspot's.
+  A new computer can pair only while nothing is paired yet, in the first three
+  minutes after power-on, or for three minutes after **Pair a computer** on the
+  device or on its settings page.
+  Earlier firmware called the keyboard "VocaKey Keyboard". A computer that
+  paired with it under that name may go on showing the old name until you
+  remove the device there and pair it again; it still connects and types
+  meanwhile, since the pairing itself is kept.
   There is one connection at a time, so a second computer can pair only while
   the first is not connected (that button is unavailable while it is). The
   Bluetooth icon next to USB is blue while pairing is open and green while a
@@ -424,6 +431,7 @@ components/core/   pure C, no esp_* headers, host-testable
   formdec.c        setup-portal form parsing; untrusted input
   phrases.c        the settings page's phrase fields: tidied, gaps closed
   menukey.c        BOOT and PWR in a menu: which is on top, whose press it is, what it does
+  devname.c        the device's name, VocaKey-A1B2: the hotspot's and the Bluetooth keyboard's
   dnsreply.c       captive-portal DNS; untrusted input, fuzzed
   wav.c  multipart.c  jsonesc.c
 
@@ -451,7 +459,8 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   stt_client.c     streams multipart straight out of PSRAM; never copies the WAV;
                    resumes the last upload's TLS session
   hid_kbd.c        composite CDC + HID, so installing HID does not blind the console
-  ble_kbd.c        Bluetooth LE keyboard (NimBLE), with a gated pairing window
+  ble_kbd.c        Bluetooth LE keyboard (NimBLE), with a gated pairing window;
+                   named after the device (net_wifi.c's net_device_name())
   beeper.c         press/release tones; the board has no haptics
   diagnostics.c    heartbeat: names whichever task has wedged
   psram_task.h     a task with its stack in PSRAM, for tasks that never touch flash

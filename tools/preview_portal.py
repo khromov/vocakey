@@ -71,6 +71,10 @@ MOCK_SCAN = [
     {"s": "openguest", "p": 0},
 ]
 
+# The device's name (core/devname.h), which a real device makes from its MAC address: the same made-up one the
+# screen recordings use (tools/video).
+MOCK_NAME = "VocaKey-5E1A"
+
 FRESH = {"ssid": "", "pass": "", "key": "", "url": "", "model": "", "lang": "",
          "layout": "", "sendkey": 0, "orient": 0, "insecure": 0, "unasked": 0, "phrases": []}
 SET_UP = {"ssid": "HomeWiFi-5G", "pass": "correct horse", "key": "sk-mock-0000",
@@ -230,10 +234,11 @@ class Device:
         self.bt_window = False
 
     def bt(self, on=None) -> dict:
-        """bt_json(): st is ble_kbd_status()."""
+        """bt_json(): st is ble_kbd_status(), name the device's (net_device_name(): made up here)."""
         pairable = not self.bt_bonded or self.bt_window
         st = 0 if not self.bt_on else 2 if self.bt_linked else 1 if pairable else 0
-        return {"on": int(self.bt_on if on is None else on), "bonded": int(self.bt_bonded), "st": st}
+        return {"on": int(self.bt_on if on is None else on), "bonded": int(self.bt_bonded), "st": st,
+                "name": MOCK_NAME}
 
     def bt_do(self, what: str):
         """post_bt(): the answer, or None for an unknown `do`."""
