@@ -85,9 +85,9 @@ on your network, whatever loaded the page), so the parsers are pure functions in
 
 | Code | Test | Guards against |
 |---|---|---|
-| `core/formdec.c` | `test_formdec.c` (94 checks) | buffer overflow; truncated `%` escapes reading past the body; `pass` matching `password` and swapping two credentials; a number with a sign, a space or more digits than it may have (`form_get_uint`, the device's own preferences) |
+| `core/formdec.c` | `test_formdec.c` (97 checks) | buffer overflow; truncated `%` escapes reading past the body; a NUL (`%00`) cutting a stored value short; `pass` matching `password` and swapping two credentials; a number with a sign, a space or more digits than it may have (`form_get_uint`, the device's own preferences) |
 | `core/dnsreply.c` | `test_dnsreply.c` (8639 checks, incl. 4096 fuzz cases) | out-of-bounds writes; DNS compression-pointer loops; label lengths that run off the packet |
-| `core/bonds.c` | `test_bonds.c` (13,062 checks, and 300,000 random lines) | a settings file's Bluetooth pairings: a line cut short or too long, any byte changed, a key where its flag says there is none, an address that is no identity, a subscription to handle 0 or twice |
+| `core/bonds.c` | `test_bonds.c` (13,065 checks, and 300,000 random lines) | a settings file's Bluetooth pairings: a line cut short or too long, any byte changed, a key where its flag says there is none, an address that is no identity, a subscription to handle 0 or twice |
 
 `form_get()` **refuses to truncate**. An over-long value is rejected with a 400
 rather than silently clipped into a credential that then fails to authenticate
@@ -131,7 +131,13 @@ need a six-digit PIN** that only the device shows, under Settings → Wi-Fi.
 - The page is plain HTTP. On the LAN, the PIN and anything typed into the form
   (a new Wi-Fi password, a new API key) cross the network unencrypted. Change
   the key from the setup hotspot (Settings → Wi-Fi → **Setup hotspot**) if you
-  do not trust the other devices on your network.
+  do not trust the other devices on your network. So do the device's answers,
+  the settings file's included: an export with **Include the Bluetooth
+  pairing** receives the pairing keys over the LAN in the clear (`/bonds`), and
+  an import sends them back in the save. Whoever can read that traffic then
+  holds what the file holds, and can pose as the keyboard to the paired
+  computer. Export and import the pairings from the setup hotspot if you do
+  not trust the other devices on your network.
 
 ## The settings file
 

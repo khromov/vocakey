@@ -191,6 +191,7 @@ static volatile int job_layout = -1, job_send_key = -1, job_orient = -1;  // a s
 static volatile int job_unasked = -1;  // "Update firmware without asking" switched on the device: 0 / 1 (−1 — no)
 static volatile int bt_request = -1;     // the Bluetooth switch thrown from the settings page: 0 / 1 (−1 — no)
 static ui_prefs_t prefs_request;         // ui_set_prefs: every preference at once, under prefs_req_mux
+static uint32_t prefs_request_erase;     // and the store's erase count at the save that brought them
 static bool prefs_requested;
 static portMUX_TYPE prefs_req_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint32_t bt_show_until;  // ui_show_bluetooth: open its screen, until this halo_ms() | 1 (0 — no)
@@ -620,14 +621,19 @@ static void worker_task(void *) {
     portENTER_CRITICAL(&prefs_req_mux);
     const bool asked = prefs_requested;
     const ui_prefs_t ask = prefs_request;
+    const uint32_t ask_erase = prefs_request_erase;
     prefs_requested = false;
     portEXIT_CRITICAL(&prefs_req_mux);
-    if (asked && !DEMO) {
+    // Against the erase count of the save that brought them, not this loop's: an erase from the page after that save
+    // makes them the device's as it was, and the store refuses them
+    const esp_err_t ask_err = asked && !DEMO ? config_save_ui_prefs(&ask, ask_erase) : ESP_OK;
+    if (asked && !DEMO && ask_err == ESP_ERR_INVALID_STATE) {
+      ESP_LOGW(TAG, "a settings file's preferences dropped: the device was erased after the save that brought them");
+    } else if (asked && !DEMO) {
+      if (ask_err != ESP_OK) ESP_LOGE(TAG, "could not store the preferences");
       const bool bt_switched = (ask.bluetooth != 0) != (prefs.bluetooth != 0);
       prefs = ask;
       prefs_save_at = 0;
-      const esp_err_t err = config_save_ui_prefs(&ask, erase_seen);
-      if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) ESP_LOGE(TAG, "could not store the preferences");
       halo_frame_wake();
       beeper_set_volume(prefs.beep_volume);
       if (bt_switched) job(JOB_BLE_SWITCH | JOB_INFO);
@@ -965,9 +971,10 @@ extern "C" void ui_set_bluetooth(bool on) {
   bt_request = on;
 }
 
-extern "C" void ui_set_prefs(const ui_prefs_t *p) {
+extern "C" void ui_set_prefs(const ui_prefs_t *p, uint32_t erase_count) {
   portENTER_CRITICAL(&prefs_req_mux);
   prefs_request = *p;
+  prefs_request_erase = erase_count;
   prefs_requested = true;
   portEXIT_CRITICAL(&prefs_req_mux);
 }

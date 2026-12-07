@@ -105,10 +105,11 @@ void ui_show_bluetooth(void);
 void ui_set_bluetooth(bool on);
 
 /* All the preferences set on the device itself at once, from somewhere else (a
- * settings file imported on the settings page): taken as if each had been set
- * on its screen, so applied, and stored a moment later. Nothing happens in
- * demo mode. */
-void ui_set_prefs(const ui_prefs_t *prefs);
+ * settings file imported on the settings page): stored, and taken as if each
+ * had been set on its screen. erase_count is config_erase_count() as the save
+ * that brought them found it: if the store has been erased since, they are of
+ * the device as it was, and dropped. Nothing happens in demo mode. */
+void ui_set_prefs(const ui_prefs_t *prefs, uint32_t erase_count);
 
 /* The stored phrases changed (a save from the settings page): the Phrases
  * screen reads them again. */

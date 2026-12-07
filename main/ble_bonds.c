@@ -33,6 +33,7 @@ static struct {
     bool restore;
     int n;   /* export: room in pairings; restore: how many */
     int got; /* export: how many were copied out */
+    int left; /* export: how many the store has that a file cannot hold */
     bond_addr_t id;
     bond_t pairings[BONDS_MAX];
     ble_bonds_result_t res;
@@ -151,6 +152,7 @@ static int export_one(int obj_type, union ble_store_value *val, void *arg)
     struct ble_store_value_sec theirs;
     if (ble_store_read_peer_sec(&ks, &theirs) != 0) {
         ESP_LOGW(TAG, "a pairing without the computer's keys: not exported");
+        s_job.left++;
         return 0;
     }
     keys_out(&theirs, &b->theirs);
@@ -171,6 +173,7 @@ static int export_one(int obj_type, union ble_store_value *val, void *arg)
 
     if (!bond_valid(b)) {
         ESP_LOGW(TAG, "a pairing a settings file cannot hold: not exported");
+        s_job.left++;
         return 0;
     }
     s_job.got++;
@@ -309,8 +312,9 @@ bool ble_bonds_identity(bond_addr_t *out)
     return false;
 }
 
-int ble_bonds_export(bond_t *out, int max)
+int ble_bonds_export(bond_t *out, int max, int *left)
 {
+    *left = 0;
     if (!ble_hs_synced() || !make_locks()) {
         return -1;
     }
@@ -324,6 +328,7 @@ int ble_bonds_export(bond_t *out, int max)
     int got = -1;
     if (on_host() == ESP_OK) {
         got = s_job.got;
+        *left = s_job.left;
         memcpy(out, s_job.pairings, sizeof(bond_t) * (size_t)got);
     }
     if (!s_stuck) {
@@ -428,10 +433,11 @@ bool ble_bonds_identity(bond_addr_t *out)
     return false;
 }
 
-int ble_bonds_export(bond_t *out, int max)
+int ble_bonds_export(bond_t *out, int max, int *left)
 {
     (void)out;
     (void)max;
+    *left = 0;
     return -1;
 }
 

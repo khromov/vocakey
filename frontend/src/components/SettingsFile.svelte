@@ -104,11 +104,17 @@
     text = fileText(f);
     const name = fileName(c.id);
     const n = b ? b.pairings.length : 0;
+    // A pairing the device has but could not put in a file (logged on the device) must not read as none at all.
+    const left = b?.left || 0;
     const holds = !b
       ? 'your Wi-Fi password and API key'
-      : n
-        ? `your Wi-Fi password, API key and Bluetooth pairing${n > 1 ? 's' : ''}`
-        : 'your Wi-Fi password and API key (no computer is paired, so no pairing)';
+      : n && left
+        ? `your Wi-Fi password, API key and ${n} of the device’s ${n + left} Bluetooth pairings: it could not export the others`
+        : n
+          ? `your Wi-Fi password, API key and Bluetooth pairing${n > 1 ? 's' : ''}`
+          : left
+            ? `your Wi-Fi password and API key, but no Bluetooth pairing: the device could not export the ${left > 1 ? left + ' it has' : 'one it has'}`
+            : 'your Wi-Fi password and API key (no computer is paired, so no pairing)';
     if (download(name, text)) saved = `Saved as ${name}. Keep it private: it holds ${holds}.`;
     else {
       saved = 'This browser cannot save files here. Copy the text below into a file.';

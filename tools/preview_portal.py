@@ -524,7 +524,8 @@ class Handler(BaseHTTPRequestHandler):
         if not d.bt_stack:
             return self._send(409, b"Bluetooth is off on the device. Switch it on to export the pairings.", "text/html")
         say(f"[{d.mode}] /bonds: {len(d.bonds)} pairing(s) exported")
-        return self.json(200, json.dumps({"id": BT_ID[d.mode], "pairings": d.bonds}, separators=(",", ":")).encode())
+        return self.json(200, json.dumps({"id": BT_ID[d.mode], "pairings": d.bonds, "left": 0},
+                                          separators=(",", ":")).encode())
 
     def unlock(self, d: Device, data):
         if d.mode == "ap":

@@ -28,9 +28,10 @@ extern "C" {
 bool ble_bonds_identity(bond_addr_t *out);
 
 /* Copies up to max pairings out of the store into out: the count, or -1 if
- * the stack is not running. A pairing the file could not hold (the
- * computer's keys missing, say) is left out, and logged. */
-int ble_bonds_export(bond_t *out, int max);
+ * the stack is not running. A pairing a file could not hold (stored under an
+ * address that is not an identity, say) is left out, logged, and counted in
+ * *left, so that the page does not say nothing is paired. */
+int ble_bonds_export(bond_t *out, int max, int *left);
 
 typedef struct {
     int restored; /* written into the store */

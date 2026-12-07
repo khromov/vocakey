@@ -326,8 +326,15 @@ describe('the Bluetooth pairings in a file', () => {
   });
 
   test('what /bonds answers, checked', () => {
-    expect(readPairings({ id: ID, pairings: [PAIRING] }, LIMITS)).toEqual({ identity: ID, pairings: [PAIRING] });
-    expect(readPairings({ id: ID, pairings: [] }, LIMITS)).toEqual({ identity: ID, pairings: [] });
+    expect(readPairings({ id: ID, pairings: [PAIRING] }, LIMITS)).toEqual({ identity: ID, pairings: [PAIRING], left: 0 });
+    expect(readPairings({ id: ID, pairings: [] }, LIMITS)).toEqual({ identity: ID, pairings: [], left: 0 });
+    // How many the device has that a file cannot hold: a count, or nothing.
+    expect(readPairings({ id: ID, pairings: [], left: 1 }, LIMITS)?.left).toBe(1);
+    for (const left of [-1, 1.5, '2', null]) expect(readPairings({ id: ID, pairings: [], left }, LIMITS)?.left).toBe(0);
+    // Never into a file: it says what this export could not take, not what the file holds.
+    const f = toFile(STORED, LIMITS, NOW, { identity: ID, pairings: [PAIRING], left: 2 });
+    if (typeof f == 'string') throw new Error(f);
+    expect(f.bluetooth).toEqual({ on: true, identity: ID, pairings: [PAIRING] });
     for (const bad of [null, {}, { id: ID }, { id: 'x', pairings: [] }, { id: ID, pairings: ['x'] }, { id: ID, pairings: {} }])
       expect(readPairings(bad, LIMITS)).toBeNull();
   });

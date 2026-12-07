@@ -300,25 +300,29 @@ static app_config_t s_stored;
  * and the state machine's reads them, so under a lock. */
 static portMUX_TYPE s_prefs_lock = portMUX_INITIALIZER_UNLOCKED;
 static ui_prefs_t s_prefs;
+static uint32_t s_prefs_erase; /* config_erase_count() at the save that brought them */
 static bool s_prefs_held;
 
-/* Holds *p for the state machine, or drops what is held, given NULL. */
-static void hold_prefs(const ui_prefs_t *p)
+/* Holds *p for the state machine, stamped with the store's erase count as the
+ * save found it, or drops what is held, given NULL. */
+static void hold_prefs(const ui_prefs_t *p, uint32_t erase_count)
 {
     taskENTER_CRITICAL(&s_prefs_lock);
     if (p != NULL) {
         s_prefs = *p;
+        s_prefs_erase = erase_count;
     }
     s_prefs_held = p != NULL;
     taskEXIT_CRITICAL(&s_prefs_lock);
 }
 
-bool provisioning_take_prefs(ui_prefs_t *out)
+bool provisioning_take_prefs(ui_prefs_t *out, uint32_t *erase_count)
 {
     taskENTER_CRITICAL(&s_prefs_lock);
     const bool held = s_prefs_held;
     if (held) {
         *out = s_prefs;
+        *erase_count = s_prefs_erase;
     }
     s_prefs_held = false;
     taskEXIT_CRITICAL(&s_prefs_lock);
@@ -885,7 +889,8 @@ static esp_err_t post_bt(httpd_req_t *req)
 /* POST /bonds (with "pin=NNNNNN" on the home network): the Bluetooth
  * pairings, for a settings file that is to carry them, which the page asks
  * for only when the person ticked the box to include them:
- * {"id":"public C4:DE:E2:12:34:56","pairings":["b1....",...]} (core/bonds.h).
+ * {"id":"public C4:DE:E2:12:34:56","pairings":["b1....",...],"left":0}
+ * (core/bonds.h); `left`, how many pairings it has that a file cannot hold.
  * They are keys: whoever has them can pose as this keyboard to the computers
  * paired with it, and type into them. So the PIN on the home network, as for
  * everything here, no cache, and the copies wiped. 409 while the Bluetooth
@@ -917,7 +922,8 @@ static esp_err_t post_bonds(httpd_req_t *req)
         return ESP_OK;
     }
     bond_addr_t id;
-    const int n = ble_bonds_identity(&id) ? ble_bonds_export(sc->bonds, BONDS_MAX) : -1;
+    int left = 0;
+    const int n = ble_bonds_identity(&id) ? ble_bonds_export(sc->bonds, BONDS_MAX, &left) : -1;
     if (n < 0) {
         free(sc);
         httpd_resp_set_status(req, "409 Conflict");
@@ -941,7 +947,11 @@ static esp_err_t post_bonds(httpd_req_t *req)
             httpd_resp_sendstr_chunk(req, "\"");
         }
     }
-    httpd_resp_sendstr_chunk(req, "]}");
+    /* And how many it has that a file cannot hold: the page must not then say
+     * that nothing is paired. */
+    char tail[24];
+    snprintf(tail, sizeof(tail), "],\"left\":%d}", left);
+    httpd_resp_sendstr_chunk(req, tail);
     httpd_resp_sendstr_chunk(req, NULL);
     memset(sc, 0, sizeof(*sc));
     free(sc);
@@ -986,6 +996,10 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     /* static, not on the stack: a ~700-byte config. The AP serves one client
      * and httpd handles requests serially, so a single shared copy is safe. */
     static app_config_t cfg;
+    /* The store's erase count as this save finds it: preferences the save
+     * brings are stored against it (ui_set_prefs), so an erase after the save
+     * and before they are applied drops them. */
+    const uint32_t erase_at = config_erase_count();
     char *const body = sc->body;
     size_t len = 0;
     const esp_err_t got = read_body(req, body, MAX_BODY, &len);
@@ -1213,7 +1227,7 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
             .beep_volume = (uint8_t)pv[3],
             .bluetooth   = (uint8_t)pv[4],
         };
-        hold_prefs(&p);
+        hold_prefs(&p, erase_at);
     }
     /* And the pairings, which the state machine restores at the same moment
      * (provisioning_restore_bonds): a copy of their own, since the scratch
@@ -1263,10 +1277,14 @@ static esp_err_t post_erase(httpd_req_t *req)
         if (!ok) {
             return ESP_OK;
         }
+        /* An imported file's, not applied yet, are of the device as it was:
+         * dropped first. Ones the state machine has taken already carry the
+         * erase count of their save, and are refused by the store, and the
+         * pairings by the clear's count (ble_bonds_cleared). */
+        hold_prefs(NULL, 0);
+        hold_bonds(NULL);
         config_erase();
         ble_kbd_forget_all();
-        hold_prefs(NULL); /* an imported file's, not applied yet: of the device as it was */
-        hold_bonds(NULL);
         pin_set_cached(""); /* the stored PIN went with the rest; the next look draws a new one */
         send_result(req, PAGE_ERASED_LAN);
         vTaskDelay(pdMS_TO_TICKS(500));
@@ -1275,10 +1293,10 @@ static esp_err_t post_erase(httpd_req_t *req)
         return ESP_OK;
     }
 
+    hold_prefs(NULL, 0); /* as on the home network, above */
+    hold_bonds(NULL);
     config_erase();
     ble_kbd_forget_all(); /* a board being handed on must not keep typing to your computer */
-    hold_prefs(NULL);
-    hold_bonds(NULL);
     pin_set_cached("");
     /* If setup was entered from a working device its screen offers Back; there
      * is no network to go back to any more. */

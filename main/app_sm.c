@@ -148,8 +148,9 @@ static void apply_config(void)
         ui_set_status(said);
     }
     ui_prefs_t prefs;
-    if (provisioning_take_prefs(&prefs)) {
-        ui_set_prefs(&prefs);
+    uint32_t erase_count = 0;
+    if (provisioning_take_prefs(&prefs, &erase_count)) {
+        ui_set_prefs(&prefs, erase_count);
     }
 }
 

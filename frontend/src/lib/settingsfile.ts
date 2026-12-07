@@ -50,6 +50,8 @@ export interface SettingsFile {
 export interface Pairings {
   identity: string;
   pairings: string[];
+  /** /bonds only, never in a file: how many pairings the device has that a file cannot hold */
+  left?: number;
 }
 
 /** A file, read and checked: what the form takes. A null choice is one this firmware does not have: keep the
@@ -113,7 +115,8 @@ export function readPairings(j: unknown, limits: Limits): Pairings | null {
   if (!isObject(j) || typeof j.id != 'string' || !IDENTITY.test(j.id) || !Array.isArray(j.pairings)) return null;
   if (j.pairings.length > limits.bondsMax || !j.pairings.every((p: unknown) => typeof p == 'string' && rule.test(p)))
     return null;
-  return { identity: j.id, pairings: j.pairings.slice() };
+  const left = typeof j.left == 'number' && Number.isInteger(j.left) && j.left > 0 ? j.left : 0;
+  return { identity: j.id, pairings: j.pairings.slice(), left };
 }
 
 /** The file for what the device answered, or a message if the answer lacks something it must have (a cut-off or

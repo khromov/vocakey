@@ -104,7 +104,9 @@ covers the reading; `e2e/` the dialog, the download, the paste and the exact bod
 
 With **Include the Bluetooth pairing** ticked in the dialog, the export also asks `POST /bonds` (the PIN on the home
 network), and `bluetooth` gains the device's address and a line per pairing, which the page passes through as the
-device wrote them (`core/bonds.h` has the grammar; the page checks only that, the device everything):
+device wrote them (`core/bonds.h` has the grammar; the page checks only that, the device everything). `/bonds` also
+says how many pairings the device has that a file cannot hold (`left`); the export's note says so, rather than that
+nothing is paired, and the file never carries it:
 
 ```json
 "bluetooth": {
