@@ -5,6 +5,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { stillUrl, SETUP_STILL_2X } from '#lib/screen/frames.ts';
+	import FlatDevice from '#lib/components/FlatDevice.svelte';
 
 	onMount(() => {
 		// Registers <esp-web-install-button>. Until then the element is inert and only its "activate" slot shows.
@@ -79,18 +80,21 @@
 					<h3 class="display">Scan the code</h3>
 					<p>Scan it with your phone to join its Wi-Fi, then choose your Wi-Fi and add your API key.</p>
 				</div>
-				<!-- In the prerendered markup, so it holds its space from the start and shows without scripts -->
+				<!-- The device as it greets you, its setup screen in the flat drawing the 60 fps callout uses. In the
+				     prerendered markup, so it holds its space from the start and shows without scripts -->
 				<figure class="still">
-					<img
-						src={stillUrl('setup')}
-						srcset="{stillUrl('setup')} 368w, {SETUP_STILL_2X} 736w"
-						sizes="150px"
-						width="368"
-						height="448"
-						alt="The setup screen: a QR code, the Wi-Fi to join, and its password"
-						loading="lazy"
-						decoding="async"
-					/>
+					<FlatDevice>
+						<img
+							src={stillUrl('setup')}
+							srcset="{stillUrl('setup')} 368w, {SETUP_STILL_2X} 736w"
+							sizes="(min-width: 760px) 230px, 130px"
+							width="368"
+							height="448"
+							alt="The setup screen: a QR code, the Wi-Fi to join, and its password"
+							loading="lazy"
+							decoding="async"
+						/>
+					</FlatDevice>
 				</figure>
 			</li>
 		</ol>
@@ -220,19 +224,12 @@
 		margin-top: 4px;
 	}
 
+	/* Phones: under the step's text, big enough to make out the code */
 	.still {
 		grid-column: 2;
 		justify-self: start;
-		width: 132px;
-		padding: 7px;
-		border-radius: 22px;
-		background: var(--ink);
-		box-shadow: 0 10px 30px rgb(13 13 12 / 0.16);
-	}
-	.still img {
-		width: 100%;
-		height: auto;
-		border-radius: 12px;
+		width: 170px;
+		margin-top: 6px;
 	}
 
 
@@ -249,7 +246,8 @@
 		.still {
 			grid-column: 3;
 			justify-self: end;
-			width: 150px;
+			width: clamp(220px, 19vw, 300px);
+			margin-top: 0;
 		}
 	}
 
