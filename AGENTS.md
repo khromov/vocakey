@@ -2,10 +2,12 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-ESP-IDF firmware (ESP32-S3, C plus C++ for the screens) that records speech while a button is held, posts it to an
-OpenAI-compatible transcription endpoint, and types the transcript as a USB or Bluetooth LE HID keyboard. Target:
-the Waveshare ESP32-S3-Touch-AMOLED-1.8 **V2** (CO5300 + CST820) only. `README.md` is the user manual and has the
-full module map; `docs/hardware.md` has the pin map and boot order.
+VocaKey (formerly TapTalk Keyboard; the repo keeps the old name): ESP-IDF firmware (ESP32-S3, C plus C++ for the
+screens) that records speech while a button is held, posts it to an OpenAI-compatible transcription endpoint, and
+types the transcript as a USB or Bluetooth LE HID keyboard. Target: the Waveshare ESP32-S3-Touch-AMOLED-1.8 **V2**
+(CO5300 + CST820) only. `README.md` is the user manual and has the full module map; `docs/hardware.md` has the pin
+map and boot order, `docs/security.md` the threat model. `PERF_REPORT.md` and `DSP_REPORT.md` record why the
+performance and audio code is the way it is, measured on the board; comments cite their item numbers.
 
 ## Commands
 
@@ -103,6 +105,10 @@ ceiling on purpose, change it in the commit that needs the room and say what the
 - `main/linker.lf` places the zero-initialised statics of the screens and a few other files in PSRAM (its header says
   what may not go there). Internal RAM is the scarce resource on this board (the BLE controller alone takes a lot), so
   report internal-heap impact when adding anything resident.
+- In a menu, the two hardware buttons follow the rotation (`core/menukey.c`): the top one is BOOT when upright and
+  PWR when flipped. The bottom one goes back, or answers Not now. The owner's rule is that the top button does
+  nothing in a menu, Restart and the Updates switch included (both are touch-only for security). Read
+  `core/menukey.h` before you give it an action.
 
 ### Halo is never edited in place
 
@@ -118,19 +124,25 @@ root. A patch that stops applying fails the build and names itself.
    rail.
 3. `pmic_init()` restores that rail, then the state machine, orientation, audio, beeper, buttons and BLE start.
 4. TinyUSB **last**. Installing it moves the console from USB-Serial-JTAG to the composite CDC interface, so earlier
-   logs appear only on the port you flashed from. `CONFIG_TAPTALK_HID_DELAY_MS` holds it back for debugging.
+   logs appear only on the port you flashed from. `CONFIG_VOCAKEY_HID_DELAY_MS` holds it back for debugging.
 
 ### Dictation and typing path
 
 1. `audio_capture.c` records 16 kHz mono into one static PSRAM clip. The level stage (`core/cleanup.c`) high-passes
    each chunk and measures its frames as the capture task keeps it; the release does the rest
-   (`audio_clip_level()`, while the request connects), byte for byte what levelling the whole clip would.
+   (`audio_clip_level()`, while the request connects), byte for byte what levelling the whole clip would. The
+   device's own tones are kept out of the clip by timing, not by listening: `core/tonegate.c` takes when
+   `beeper.c` played each tone and when I2S finished each microphone buffer.
 2. `stt_client.c` streams a multipart body (`core/wav.c`, `core/multipart.c`) straight from PSRAM without copying.
    It asks for `response_format=json` (OpenAI's gpt-4o transcribe models accept nothing else), and
    `core/sttresp.c` takes the `text` member out of the answer; a plain-text answer is taken as is.
 3. `hid_kbd_type()` runs `core/textnorm.c`, then `core/keymap*.c` (codepoint to HID step sequence; dead keys take
-   two steps), then `core/typeplan.c` (press/release framing).
-4. It types over USB or BLE (`hid_kbd_link()`).
+   two steps), then `core/typeplan.c` (press/release framing). `test_typesnap` freezes the exact reports this path
+   produces for every layout and a fixed corpus, as hashes, so any change to what is typed fails it. Regenerate the
+   golden table with `./test_typesnap --print` only when the change is meant to alter typing, and say so in the
+   commit. If you change the path in `stt_client.c` or `hid_kbd.c`, mirror it in `test_typesnap.c`.
+4. It types over USB or BLE (`hid_kbd_link()`). `core/pace.c` spaces the reports: at least
+   `CONFIG_VOCAKEY_KEY_INTERVAL_MS` on USB, and the connection interval on BLE.
 5. `core/undo.c` tracks the dictations since the last Send. Anything that could desync the host's text from the
    stack clears it.
 6. A phrase joins at step 3. Up to 10 are written on the settings page (`core/phrases.c` tidies them), sharing
@@ -178,8 +190,8 @@ root. A patch that stops applying fails the build and names itself.
   for the bring-up build.
 - An existing `sdkconfig` or build directory keeps its old values when `sdkconfig.defaults` changes. Delete them to
   pick the change up.
-- App options are the `CONFIG_TAPTALK_*` entries in `main/Kconfig.projbuild`.
-- The version is `TAPTALK_RELEASE` plus the git hash (`CMakeLists.txt`). `tools/idf.sh` passes it in because the
+- App options are the `CONFIG_VOCAKEY_*` entries in `main/Kconfig.projbuild`.
+- The version is `VOCAKEY_RELEASE` plus the git hash (`CMakeLists.txt`). `tools/idf.sh` passes it in because the
   container cannot read git from a worktree.
 - `main/secrets.h` (copy of `secrets.example.h`) optionally seeds NVS for bench builds. It is gitignored, and no
   image built with it may be shared.
@@ -196,7 +208,7 @@ root. A patch that stops applying fails the build and names itself.
   (`core/updreq.h`). `tools/flash.sh` sends it, the device asks on its screen (`ui/ui_update.h`), and the person has
   to tap Restart: ask them. With "Update firmware without asking" on (Settings → Updates, `update_unasked` in
   `app_config_t`), the device restarts without asking. Firmware from before that has no such question: the person
-  holds BOOT, taps PWR, then releases BOOT. A running bring-up build flashes without buttons. Never send the request yourself outside a flash
-  the owner expects.
+  holds BOOT, taps PWR, then releases BOOT. A running bring-up build flashes without buttons. Never send the
+  request yourself outside a flash the owner expects.
 - `main/ui/ui_debug.h` lists the `ui` console overrides for showing screens in states the hardware is not in
   (bring-up builds only).
