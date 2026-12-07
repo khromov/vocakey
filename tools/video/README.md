@@ -351,12 +351,12 @@ change moves the marks with it. Where things are tied to the scenes:
 ## The website's screens
 
 The 3D device on the website plays real captures on its screen: `scenes/site-boot`, `dictation`, `undo`, `site-usb`,
-`site-pair` and `site-setup`, captured into `build/video/takes-site/<scene>/` and cut by `tools/site_screens.py`.
+`site-pair`, `site-phrases` and `site-setup`, captured into `build/video/takes-site/<scene>/` and cut by `tools/site_screens.py`.
 `site-smooth` is the 60 fps callout's loop: the same tool renders it to `web/static/media/smooth.mp4` with `render.py`.
 
 ```sh
 PY=build/assets-venv/bin/python
-for s in site-boot dictation undo site-usb site-pair site-setup site-smooth; do
+for s in site-boot dictation undo site-usb site-pair site-phrases site-setup site-smooth; do
   $PY tools/video/capture.py tools/video/scenes/$s.scene -o build/video/takes-site/$s
 done
 $PY tools/site_screens.py

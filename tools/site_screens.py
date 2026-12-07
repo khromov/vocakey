@@ -4,11 +4,11 @@
   build/assets-venv/bin/python tools/site_screens.py [--takes build/video/takes-site] [--out web/src/lib/screen/frames]
                                                     [--media web/static/media]
 
-The input is seven takes captured with tools/video/capture.py from the scenes in tools/video/scenes/ (a bring-up build on
+The input is eight takes captured with tools/video/capture.py from the scenes in tools/video/scenes/ (a bring-up build on
 the board, everything in demo mode; read "Safety first" in tools/video/README.md before touching the board):
 
   PY=build/assets-venv/bin/python
-  for s in site-boot dictation undo site-usb site-pair site-setup site-smooth; do
+  for s in site-boot dictation undo site-usb site-pair site-phrases site-setup site-smooth; do
       $PY tools/video/capture.py tools/video/scenes/$s.scene -o build/video/takes-site/$s
   done
   $PY tools/video/capture.py release
@@ -106,6 +106,9 @@ SCENES = [
     # "Connected" at 180. Two holds are shortened, each cut inside a run of identical frames: Settings (64-83) and
     # "Ready to pair" (118-179).
     Scene("pair", "site-pair", [(12, 82), (84, 160), (180, 276)], marks={"connected": 180}),
+    # Ready, the Phrases pill tapped at frame 30 and its list opening, the first phrase tapped at 120, "Sending" from
+    # 126 (typed, then Send), Ready again from 180: `sent` is that moment, when the computer card sends the phrase.
+    Scene("phrases", "site-phrases", [(12, 312)], marks={"open": 30, "tap": 120, "sent": 180}),
     # The setup screen with its QR code: a still.
     Scene("setup", "site-setup", [(95, 96)]),
 ]
