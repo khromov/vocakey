@@ -1,8 +1,8 @@
 <!--
-	After the install steps: what else is good about it, in this order: ClearVoice, a dictation before and after the device
-	cleans it up; the 60 fps screen, large, the real firmware recorded frame by frame (tools/video/scenes/site-smooth.scene,
-	rendered to static/media/smooth.mp4) playing in a flat drawing of the device; the speech services it works with; the
-	grip; more devices (coming soon); the sponsor ask; and two short points.
+	After the install steps: what else is good about it, in this order: ClearVoice, one dictation in two panels side by
+	side, before and after the device cleans it up; the 60 fps screen, large, the real firmware recorded frame by frame
+	(tools/video/scenes/site-smooth.scene, rendered to static/media/smooth.mp4) playing in a flat drawing of the device;
+	the speech services it works with; the grip; more devices (coming soon); the sponsor ask; and two short points.
 
 	Each callout after the first brings its own space above it and its ink rule, so moving one cannot lose a gap. The
 	first (ClearVoice) has none: the install section's bottom padding is its space.
