@@ -448,6 +448,7 @@ describe.skipIf(!!process.env.E2E_ROOT)('home network: the settings file', () =>
     expect(await page.$$eval('#xm p', (p) => p.map((x) => x.textContent))).toEqual([
       'Filled in from VocaKey-3C4D. Check the settings, then tap Save.',
       'Save restores the Bluetooth pairing in the file, unless this device is paired with that computer already.',
+      'If the computer then shows the keyboard as paired but does not connect, switch its Bluetooth off and on.',
     ]);
     await page.click('#sb');
     expect(await posted('/save')).toEndWith(

@@ -246,6 +246,9 @@
           n > 1
             ? `Save restores the ${n} Bluetooth pairings in the file, but for a computer this device is paired with already.`
             : 'Save restores the Bluetooth pairing in the file, unless this device is paired with that computer already.',
+          // Measured with a Mac: one that tried to reconnect while the device had no pairing gives up until its
+          // Bluetooth is switched off and on, and then reconnects on the restored keys (README, Settings file).
+          'If the computer then shows the keyboard as paired but does not connect, switch its Bluetooth off and on.',
         );
       }
     }

@@ -137,6 +137,13 @@ and never in place of one. The box is off each time: whoever has such a file
 can pose as the keyboard to that computer and type into it, until the computer
 forgets the keyboard ([security notes](docs/security.md#bluetooth-pairings-in-the-file)).
 
+A Mac that tried to reconnect while the device had no pairing (between the
+erase and the import's Save) stops trying by itself, and shows the keyboard as
+paired but not connected. Switch the Mac's Bluetooth off and on again and it
+reconnects on the restored keys, without pairing again. Switching the
+computer's Bluetooth off before the erase, and on again after the Save, avoids
+that.
+
 ## Using it
 
 - **Talk:** hold the big button on the screen (or the words above it, "Ready"
@@ -264,9 +271,9 @@ typed into the host.**
 | Phrases: up to ten, typed and sent with one tap | ✅ implemented; hardware validation pending |
 | PWR hold to power off after 4 s, with a countdown on screen | ✅ the PMIC's setting and the countdown on hardware; the hold itself, with a finger on the button: hardware validation pending |
 | Settings page on the LAN, PIN first | ✅ on hardware, from Chromium and WebKit; on a phone: validation pending |
-| Bluetooth on the settings page | ✅ on hardware: the state and the switch, from Chromium and WebKit; Pair and Forget against a mock device only |
-| Settings file: export and import on the settings page | ✅ against a mock device, in Chromium; hardware validation pending |
-| Bluetooth pairings in the settings file, restored after an erase | ✅ implemented; the store code compiles and the line format is host-tested; a Mac reconnecting after a restore: hardware validation pending |
+| Bluetooth on the settings page | ✅ on hardware: the state and the switch, from Chromium and WebKit; Forget from Chromium; Pair against a mock device only |
+| Settings file: export and import on the settings page | ✅ on hardware, on the home network, from Chromium: export, an import that changed the device's own preferences, and an import back that left every setting as it was; the hotspot and a phone's sign-in sheet: validation pending |
+| Bluetooth pairings in the settings file, restored after an erase | ✅ on hardware, with a Mac: Forget computer, then the file's import restored the pairing, which a restart kept, and the Mac reconnected on it without pairing again (once its Bluetooth was switched off and on); the restore after a full erase, over the hotspot: validation pending |
 | The Bluetooth screen opening when there is no computer to type into | ✅ the screen opening, on hardware; a real press with no computer: validation pending |
 | Upright, upside down, and auto-flip (QMI8658) | ✅ implemented; hardware validation pending |
 | Selectable keyboard layouts — 14, see below | ✅ implemented; macOS tables checked against macOS's own layout data, hardware validation pending |
