@@ -101,9 +101,9 @@ typedef struct {
 
 /* A pairing the store could hold and use: an identity address (a random one
  * static, neither all zeros nor all ones), an LTK of ours with a key size of 7
- * to 16, at least one key of theirs, no flag or value where its key is
- * missing, and subscriptions to distinct, non-zero handles with flags 1, 2 or
- * 3. */
+ * to 16, any keys of theirs (none, from a computer that paired the legacy way
+ * and handed over none), no flag or value where a key is missing, and
+ * subscriptions to distinct, non-zero handles with flags 1, 2 or 3. */
 bool bond_valid(const bond_t *b);
 
 /* The line for b, NUL-terminated, into out. Its length, or -1 if b is not
