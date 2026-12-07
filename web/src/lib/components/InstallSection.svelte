@@ -32,8 +32,8 @@
 					<!-- Waveshare lists it at $27.99 to $29.99 -->
 					<p>
 						VocaKey runs on Waveshare’s
-						<a href="https://www.waveshare.com/esp32-s3-touch-amoled-1.8.htm">ESP32-S3-Touch-AMOLED-1.8</a>, the V2
-						board. It’s about <span class="price">$30</span>.
+						<a href="https://www.waveshare.com/esp32-s3-touch-amoled-1.8.htm">ESP32-S3-Touch-AMOLED-1.8</a>, V2 board
+						(about <span class="price">$30</span>).
 					</p>
 				</div>
 			</li>
@@ -77,7 +77,7 @@
 				<span class="num display" aria-hidden="true">03</span>
 				<div class="content">
 					<h3 class="display">Scan the code</h3>
-					<p>It shows a QR code. Join from your phone, pick your Wi-Fi, add your API key.</p>
+					<p>Scan it with your phone to join its Wi-Fi, then choose your Wi-Fi and add your API key.</p>
 				</div>
 				<!-- In the prerendered markup, so it holds its space from the start and shows without scripts -->
 				<figure class="still">

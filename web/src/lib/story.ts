@@ -49,7 +49,7 @@ export const CHAPTERS: Chapter[] = [
 	{
 		id: 'talk',
 		headline: 'Hold\nto talk.',
-		body: 'Press the big button, or the one on the side, and just say it.',
+		body: 'Hold the big button, or the one on the side, then just talk.',
 		screen: 'talk',
 		bootKey: true
 	},
@@ -70,7 +70,7 @@ export const CHAPTERS: Chapter[] = [
 	{
 		id: 'undo',
 		headline: 'Made a\nmistake?',
-		body: 'Undo deletes what it just typed. Tap again to go further back.',
+		body: 'Undo deletes what you just said. Tap again to go further back.',
 		screen: 'undo',
 		computer: 'undo'
 	},

@@ -131,7 +131,7 @@
 	}
 
 	/** The empty composer's hint. */
-	const PLACEHOLDER = 'Ask your agent…';
+	const PLACEHOLDER = 'Talk to your agent…';
 
 	const ACTS = new Set<string>(CHAPTERS.flatMap((c) => (c.computer ? [c.computer] : [])));
 	const isAct = (s: string): s is ComputerAct => ACTS.has(s);
