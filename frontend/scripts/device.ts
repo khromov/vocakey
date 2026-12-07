@@ -27,6 +27,9 @@ export interface Device {
   model: string;
   phrasesMax: number;
   phrasesBytes: number;
+  /** how many Bluetooth pairings a settings file may hold, and subscriptions each (core/bonds.h) */
+  bondsMax: number;
+  bondCccdsMax: number;
   /** maxlength of each field: its buffer in app_config_t, less the terminator */
   max: { ssid: number; pass: number; key: number; url: number; model: number; lang: number };
 }
@@ -34,14 +37,18 @@ export interface Device {
 export function device(): Device {
   const cfgFile = 'main/config_store.h';
   const phFile = 'components/core/include/core/phrases.h';
+  const bondsFile = 'components/core/include/core/bonds.h';
   const cfg = read(cfgFile);
   const ph = read(phFile);
+  const bonds = read(bondsFile);
   const cap = (name: string) => Number(define(cfg, name, cfgFile)) - 1;
   return {
     url: define(cfg, 'CONFIG_DEFAULT_STT_URL', cfgFile),
     model: define(cfg, 'CONFIG_DEFAULT_STT_MODEL', cfgFile),
     phrasesMax: Number(define(ph, 'PHRASES_MAX', phFile)),
     phrasesBytes: Number(define(ph, 'PHRASES_BYTES_MAX', phFile)),
+    bondsMax: Number(define(bonds, 'BONDS_MAX', bondsFile)),
+    bondCccdsMax: Number(define(bonds, 'BOND_CCCDS_MAX', bondsFile)),
     max: {
       ssid: cap('CONFIG_SSID_CAP'),
       pass: cap('CONFIG_PASS_CAP'),

@@ -86,6 +86,10 @@ bool ble_kbd_send_report(uint8_t mod, uint8_t key);
  * Calling it again restarts the window. */
 void ble_kbd_open_pairing(void);
 
+/* Pairings were written into the store from outside (ble_bonds.c, from a
+ * settings file): advertises again as the bond count now says. */
+void ble_kbd_bonds_changed(void);
+
 /* Deletes every bond, drops any connection, and reopens pairing (open until a
  * host pairs, since none is paired). Returns once the bonds are gone. */
 void ble_kbd_forget_all(void);

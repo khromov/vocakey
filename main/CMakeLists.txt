@@ -33,6 +33,7 @@ idf_component_register(
         "hid_kbd.c"
         "hw_button.c"
         "ble_kbd.c"
+        "ble_bonds.c"
         "orient.c"
     INCLUDE_DIRS "."
     EMBED_FILES "settings_page.html" ${harness_files}

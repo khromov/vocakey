@@ -33,6 +33,9 @@ browser tab can do it):
   /__device/new-pin  the screen's "New PIN" button (?pin=NNNNNN picks it)
   /__device/bt-paired  a computer pairs and connects, if pairing is open
   /__device/bt-away    the paired computer goes out of range
+  /__device/bt-stack-off  as after a power-on with Bluetooth switched off: no
+                     stack, so no address and no pairings to read (the
+                     switch, thrown on, starts it again)
   /__reset           both mock devices back to how they started
 
 Bluetooth: the hotspot's device starts with nothing paired ("Ready to pair"),
@@ -42,7 +45,10 @@ The settings file: /config and /unlock carry the device's name and the
 preferences set on it (the hotspot's device has the defaults, the home
 network's its own), which an export writes into the file. A save from an
 imported file brings those preferences back as five more fields; the device
-applies them once it is quiet, the mock at once.
+applies them once it is quiet, the mock at once. /bonds answers with the
+pairings (the home network's device has one, with a Mac), and a save's
+btid and bondN fields restore them, onto the same device only, as
+provisioning_restore_bonds() does.
 
 Checking a change by hand, on the home-network page: a wrong PIN says how
 many tries are left; the fifth locks it, and the right PIN is then refused too
@@ -66,6 +72,7 @@ PAGE = ROOT / "main" / "settings_page.html"
 KEYMAP = ROOT / "components" / "core"
 CAPS = ROOT / "main" / "config_store.h"
 PHRASES_H = ROOT / "components" / "core" / "include" / "core" / "phrases.h"
+BONDS_H = ROOT / "components" / "core" / "include" / "core" / "bonds.h"
 
 # What the device would send after json_escape(). The first two are the reason
 # the page must use textContent and never innerHTML.
@@ -92,8 +99,27 @@ SET_UP = {"ssid": "HomeWiFi-5G", "pass": "correct horse", "key": "sk-mock-0000",
 # defaults (UI_PREFS_DEFAULT_*), which an erase puts back, and the set-up device's.
 FRESH_PREFS = {"bright": 6, "aon": 1, "dim": 30, "beep": 65}
 SET_UP_PREFS = {"bright": 4, "aon": 0, "dim": 60, "beep": 40}
-# Each device's name, as its hotspot is called (make_identity in provisioning.c).
+# Each device's name, as its hotspot is called (make_identity in provisioning.c), and the address computers know its
+# Bluetooth keyboard by (bond_id_to_text in core/bonds.c).
 DEVICE_ID = {"ap": "VocaKey-1A2B", "lan": "VocaKey-3C4D"}
+BT_ID = {"ap": "public 24:0A:C4:00:1A:2B", "lan": "public 24:0A:C4:00:3C:4D"}
+
+
+def pairing(peer: str) -> str:
+    """A pairing's line (bond_to_text), with made-up keys, for the computer whose address is `peer` (12 hex digits):
+    LE Secure Connections, as a Mac pairs, three subscriptions, its client features."""
+    keys = lambda irk: f"13-10-0000-{'0' * 16}-{'5a' * 16}-{irk * 16}-{'0' * 32}-00000000"
+    return f"b1.p{peer}.{keys('a7')}.{keys('c3')}.0003-0002-0_002a-0001-0_0101-0001-0.01"
+
+
+# What a save's pairing fields may be, as the page checks them (pairingRule in frontend/src/lib/settingsfile.ts): the
+# grammar, which the device reads again (bond_from_text) along with what the values mean.
+_KEYS = r"[0-9a-f]{2}-[0-9a-f]{2}-[0-9a-f]{4}-[0-9a-f]{16}-[0-9a-f]{32}-[0-9a-f]{32}-[0-9a-f]{32}-[0-9a-f]{8}"
+_CCCD = r"[0-9a-f]{4}-[0-9a-f]{4}-[01]"
+PAIRING_RE = re.compile(rf"b1\.[pr][0-9a-f]{{12}}\.{_KEYS}\.{_KEYS}\.({_CCCD}(_{_CCCD}){{0,7}})?\.([0-9a-f]{{2}})?")
+BT_ID_RE = re.compile(r"(public|random) [0-9A-F]{2}(:[0-9A-F]{2}){5}")
+# The Mac the home network's device is paired with.
+MAC_PEER = "c4dee2123456"
 # What a save may carry of them, and the most each may be (post_save; form_get_uint in core/formdec.c).
 PREFS_MAX = {"bright": 8, "aon": 1, "dim": 300, "beep": 100, "ble": 1}
 
@@ -152,8 +178,13 @@ def define(path: Path, name: str) -> int:
 
 PHRASES_MAX = define(PHRASES_H, "PHRASES_MAX")
 PHRASES_BYTES_MAX = define(PHRASES_H, "PHRASES_BYTES_MAX")
-# post_save's buffer: the settings, then each phrase's "&phN=" and their space as %XX, twice over (provisioning.c).
-MAX_BODY = define(SRC, "MAX_BODY_SETTINGS") + PHRASES_MAX * 6 + 3 * 2 * PHRASES_BYTES_MAX
+BONDS_MAX = define(BONDS_H, "BONDS_MAX")
+BOND_TEXT_LEN = define(BONDS_H, "BOND_TEXT_LEN")
+BOND_ID_TEXT_MAX = define(BONDS_H, "BOND_ID_TEXT_MAX")
+# post_save's buffer: the settings, then each phrase's "&phN=" and their space as %XX, twice over, then the pairings
+# (MAX_BODY_BONDS in provisioning.c).
+MAX_BODY = (define(SRC, "MAX_BODY_SETTINGS") + PHRASES_MAX * 6 + 3 * 2 * PHRASES_BYTES_MAX
+            + 6 + 3 * BOND_ID_TEXT_MAX + BONDS_MAX * (7 + BOND_TEXT_LEN))
 PIN_MAX_FAILS = define(SRC, "PIN_MAX_FAILS")
 # Each field's buffer in app_config_t, terminator included, as form_get sees it.
 FIELD_CAP = {"ssid": define(CAPS, "CONFIG_SSID_CAP"), "pass": define(CAPS, "CONFIG_PASS_CAP"),
@@ -162,6 +193,7 @@ FIELD_CAP = {"ssid": define(CAPS, "CONFIG_SSID_CAP"), "pass": define(CAPS, "CONF
              "lang": define(CAPS, "CONFIG_STT_LANGUAGE_CAP"),
              "layout": define(CAPS, "CONFIG_KBD_LAYOUT_CAP"), "clearkey": 8, "clearpass": 8, "insecure": 8, "unasked": 8,
              "sendkey": 8, "orient": 8, "pin": 8, **{k: 8 for k in PREFS_MAX},
+             "btid": BOND_ID_TEXT_MAX + 1, **{f"bond{i}": BOND_TEXT_LEN + 1 for i in range(BONDS_MAX + 1)},
              **{f"ph{i}": PHRASES_BYTES_MAX + 1 for i in range(PHRASES_MAX)}}
 
 
@@ -256,6 +288,10 @@ class Device:
         # whether the pairing window is open (always, while nothing is paired).
         self.bt_on, self.bt_bonded, self.bt_linked = True, self.mode == "lan", self.mode == "lan"
         self.bt_window = False
+        # The pairings in the store, as their lines; and whether the Bluetooth stack runs at all (it does not when
+        # Bluetooth was off at power-on: /__device/bt-stack-off).
+        self.bonds = [pairing(MAC_PEER)] if self.mode == "lan" else []
+        self.bt_stack = True
 
     def erase(self):
         """post_erase(): config_erase() takes the settings and the preferences (the defaults come back, Bluetooth on),
@@ -264,6 +300,7 @@ class Device:
         self.prefs = dict(FRESH_PREFS)
         self.bt_on = True
         self.bt_bonded = self.bt_linked = self.bt_window = False
+        self.bonds = []
 
     def bt(self, on=None) -> dict:
         """bt_json(): st is ble_kbd_status(), name the device's (net_device_name(): made up here)."""
@@ -276,12 +313,14 @@ class Device:
         """post_bt(): the answer, or None for an unknown `do`."""
         if what in ("on", "off"):
             self.bt_on = what == "on"
+            self.bt_stack = self.bt_stack or self.bt_on  # switched on, the stack starts
             self.bt_linked = self.bt_on and self.bt_bonded  # the paired computer reconnects
             self.bt_window = False
         elif what == "pair":
             self.bt_window = self.bt_window or self.bt_on
         elif what == "forget":
             self.bt_bonded = self.bt_linked = self.bt_window = False
+            self.bonds = []
         elif what != "status":
             return None
         return self.bt()
@@ -295,8 +334,26 @@ class Device:
                            "has_pass": int(bool(c["pass"])),
                            "has_key": int(bool(c["key"])), "key": c["key"], "pass": c["pass"],
                            "lan": int(self.mode == "lan"),
+                           **({"btid": BT_ID[self.mode]} if self.bt_stack else {}),
                            "phrases": c["phrases"], "prefs": dict(self.prefs, ble=int(self.bt_on)), "bt": self.bt()},
                           separators=(",", ":")).encode()
+
+    def restore(self, btid: str, lines: list) -> str:
+        """provisioning_restore_bonds(), at once: onto this device's address only, a computer paired already keeps its
+        pairing, nothing evicted. What the device's screen would say."""
+        if not self.bt_stack:
+            return "Pairings not restored"
+        if btid != BT_ID[self.mode]:
+            return "Pairings are another device's"
+        restored = 0
+        for line in lines:
+            peer = line[4:16]
+            if any(b[4:16] == peer for b in self.bonds) or len(self.bonds) >= BONDS_MAX:
+                continue
+            self.bonds.append(line)
+            restored += 1
+        self.bt_bonded = bool(self.bonds)
+        return f"{restored} Bluetooth pairing(s) restored" if restored else "nothing restored"
 
     def try_pin(self, given) -> tuple:
         """pin_try(): ("ok"|"wrong"|"locked", tries left)."""
@@ -369,11 +426,17 @@ class Handler(BaseHTTPRequestHandler):
                 if d.bt_on and not d.bt_linked and (not d.bt_bonded or d.bt_window):
                     d.bt_bonded = d.bt_linked = True
                     d.bt_window = False
+                    if not any(MAC_PEER in b for b in d.bonds):
+                        d.bonds.append(pairing(MAC_PEER))
                 msg = f"Bluetooth: {d.bt()}"
         elif self.path.startswith("/__device/bt-away"):
             with d.lock:
                 d.bt_linked = False
                 msg = f"Bluetooth: {d.bt()}"
+        elif self.path.startswith("/__device/bt-stack-off"):
+            with d.lock:  # as after a power-on with Bluetooth switched off: no stack, no address, no pairings to read
+                d.bt_stack = d.bt_on = d.bt_linked = False
+                msg = f"Bluetooth stack not running: {d.bt()}"
         else:
             self.text(404, "no such hook")
             return True
@@ -403,16 +466,18 @@ class Handler(BaseHTTPRequestHandler):
         time.sleep(self.delay)
         d = self.dev
         path = self.path.split("?")[0]
-        if path not in ("/unlock", "/save", "/erase", "/bt"):
+        if path not in ("/unlock", "/save", "/erase", "/bt", "/bonds"):
             self.text(405, "Specified method is invalid for this resource")
             return
-        # /save reads into MAX_BODY; /unlock, /erase and /bt into 64 bytes.
+        # /save reads into MAX_BODY; /unlock, /erase, /bt and /bonds into 64 bytes.
         data = self.body(MAX_BODY if path == "/save" else 64)
         with d.lock:
             if path == "/unlock":
                 return self.unlock(d, data)
             if path == "/bt":
                 return self.bluetooth(d, data)
+            if path == "/bonds":
+                return self.pairings(d, data)
             if d.mode == "ap" and path == "/erase":
                 d.erase()
                 say("[ap] erased")
@@ -450,6 +515,21 @@ class Handler(BaseHTTPRequestHandler):
             say(f"[{d.mode}] /bt {what}: {answer}")
         return self.json(200, json.dumps(answer, separators=(",", ":")).encode())
 
+    def pairings(self, d: Device, data):
+        """post_bonds(): the PIN first on the home network (the hotspot's reads no body), then the pairings, or 409
+        while the Bluetooth stack is not running."""
+        if d.mode == "lan":
+            if data is None:
+                return self.text(400, "The form arrived empty or too large.")
+            verdict, _ = d.try_pin(form_get(data, "pin") or "")
+            if verdict != "ok":
+                say(f"[lan] /bonds refused: {verdict} PIN ({d.fails} wrong so far)")
+                return self.text(403, extract("MSG_PIN_LOCKED" if verdict == "locked" else "MSG_PIN_WRONG"))
+        if not d.bt_stack:
+            return self._send(409, b"Bluetooth is off on the device. Switch it on to export the pairings.", "text/html")
+        say(f"[{d.mode}] /bonds: {len(d.bonds)} pairing(s) exported")
+        return self.json(200, json.dumps({"id": BT_ID[d.mode], "pairings": d.bonds}, separators=(",", ":")).encode())
+
     def unlock(self, d: Device, data):
         if d.mode == "ap":
             return self.json(200, d.config_json())
@@ -483,6 +563,20 @@ class Handler(BaseHTTPRequestHandler):
         if (any(v is False for v in sent) or len(sent) not in (0, len(PREFS_MAX))
                 or (sent and 0 < prefs["dim"] < 15)):
             return self.text(400, "The form arrived malformed.")
+        # The pairings: btid and bond0, bond1, ..., both or neither, every line a pairing (bond_from_text, which also
+        # checks what the values mean: the mock checks the grammar).
+        btid, lines = f["btid"], []
+        bad = btid is False or (btid is not None and not BT_ID_RE.fullmatch(btid))
+        for i in range(BONDS_MAX + 1):
+            line = f[f"bond{i}"]
+            if line is None:
+                break
+            if i == BONDS_MAX or line is False or not PAIRING_RE.fullmatch(line):
+                bad = True
+                break
+            lines.append(line)
+        if bad or (btid is not None) != bool(lines):
+            return self.text(400, "The Bluetooth pairings in the file cannot be read.")
         phrases = [f[f"ph{i}"] for i in range(PHRASES_MAX)]  # core/phrases.c: phrases_from_form()
         tidied = [t for t in (tidy(v) for v in phrases if v) if t]
         need = sum(len(t.encode()) for t in tidied) + max(0, len(tidied) - 1)
@@ -534,6 +628,9 @@ class Handler(BaseHTTPRequestHandler):
             if bool(prefs["ble"]) != d.bt_on:
                 d.bt_do("on" if prefs["ble"] else "off")
             say(f"[{d.mode}] preferences from a settings file: {prefs}")
+        if lines:
+            # The device restores them where it applies the save, before the preferences: here, at once.
+            say(f"[{d.mode}] pairings from a settings file: {d.restore(btid, lines)}")
         shown = {k: ("•" * len(v) if k in ("pass", "key") and v else v) for k, v in new.items()}
         say(f"[{d.mode}] saved {shown}")
         if d.mode == "ap":

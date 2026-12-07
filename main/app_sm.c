@@ -136,7 +136,10 @@ static void apply_config(void)
     orient_set_mode(s_cfg.orientation);
     /* A save from an imported settings file brings the preferences set on
      * the device itself too: the screens own them, and take them here, with
-     * the rest of the save, never halfway through a dictation. */
+     * the rest of the save, never halfway through a dictation. Its Bluetooth
+     * pairings first, while the switch is as it was when the page checked
+     * that Bluetooth is on. */
+    provisioning_restore_bonds();
     ui_prefs_t prefs;
     if (provisioning_take_prefs(&prefs)) {
         ui_set_prefs(&prefs);

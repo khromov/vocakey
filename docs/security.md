@@ -87,6 +87,7 @@ on your network, whatever loaded the page), so the parsers are pure functions in
 |---|---|---|
 | `core/formdec.c` | `test_formdec.c` (94 checks) | buffer overflow; truncated `%` escapes reading past the body; `pass` matching `password` and swapping two credentials; a number with a sign, a space or more digits than it may have (`form_get_uint`, the device's own preferences) |
 | `core/dnsreply.c` | `test_dnsreply.c` (8639 checks, incl. 4096 fuzz cases) | out-of-bounds writes; DNS compression-pointer loops; label lengths that run off the packet |
+| `core/bonds.c` | `test_bonds.c` (13,062 checks, and 300,000 random lines) | a settings file's Bluetooth pairings: a line cut short or too long, any byte changed, a key where its flag says there is none, an address that is no identity, a subscription to handle 0 or twice |
 
 `form_get()` **refuses to truncate**. An over-long value is rejected with a 400
 rather than silently clipped into a credential that then fails to authenticate
@@ -106,7 +107,7 @@ need a six-digit PIN** that only the device shows, under Settings → Wi-Fi.
   network. The PIN travels in a request body, never in a URL, and no answer
   may be cached.
 - The PIN step in the page is a convenience, not the protection: `/save`,
-  `/erase` and `/bt` check the PIN themselves on every request.
+  `/erase`, `/bt` and `/bonds` check the PIN themselves on every request.
 - `POST /bt` is the device's Bluetooth screen, from the page: the switch,
   **Pair a computer**, **Forget computer**, and what the link is doing. With
   the PIN, then, someone on your network can open the three-minute pairing
@@ -118,8 +119,8 @@ need a six-digit PIN** that only the device shows, under Settings → Wi-Fi.
 - The PIN is drawn from the hardware RNG and kept in NVS, so it survives
   restarts. **New PIN** on the same screen replaces it; erasing the device
   removes it.
-- Five wrong PINs, counted together across `/unlock`, `/save`, `/erase` and
-  `/bt`, lock all four until someone opens that Wi-Fi screen on the device again,
+- Five wrong PINs, counted together across `/unlock`, `/save`, `/erase`,
+  `/bt` and `/bonds`, lock all five until someone opens that Wi-Fi screen on the device again,
   which bounds guessing at five tries per visit to the device. A right PIN does
   not reset the count.
 - The browser keeps the PIN in its local storage for the device's address, so
@@ -163,6 +164,61 @@ asking". The page says so when an import changes either, before you save. Only
 import a file you made, or one whose source you trust as you would trust
 someone typing into the page.
 
+### Bluetooth pairings in the file
+
+The export's dialog has a box, **Include the Bluetooth pairing**, off each
+time it opens. Ticked, the page asks the device for its pairings
+(`POST /bonds`, behind the PIN on your network) and the file holds, for each
+paired computer, the keys the two exchanged when it paired: the long-term key
+(LTK) that encrypts every link between them, both identity resolving keys
+(IRKs), and which characteristics the computer subscribed to. Also the
+device's own Bluetooth address, which computers know the keyboard by.
+
+**Whoever has a file with the pairing can pose as this keyboard to that
+computer, and type into it**, from any Bluetooth LE device in range, without
+the keyboard, for as long as the computer keeps the pairing. That is more than
+the Wi-Fi password and the key give, so it is the person's choice each time,
+and the dialog says so beside the box. The way to undo it is to remove the
+keyboard on the computer (Bluetooth settings, Forget or Remove) and pair it
+again: the new keys are not in the file.
+
+Who can export them could already do much the same: the hotspot's password is
+on the device's screen, and the PIN is on its Wi-Fi screen, so an exporter has
+had the device in hand, and the device is itself a keyboard paired with that
+computer. What the file adds is doing it later, and without the device.
+
+**Importing restores a pairing without the pairing window.** The window
+(above) is the gate for a new computer; a restored pairing is not a new
+computer, so it does not pass through it, and once restored the computer
+reconnects and is typed into as if it had never been forgotten. The device
+restores pairings only:
+
+- onto the device they were made with: the file records the device's
+  Bluetooth address, and the device compares it with its own before it writes
+  anything. A computer knows its keyboard by that address, so pairings from
+  another device would be of no use, and are left out (the page says so; the
+  rest of the file is imported);
+- for a computer it has no pairing with: one it is paired with keeps the
+  pairing it has, which is newer than the file's;
+- where there is room: none is ever removed to make some.
+
+So an import can give a computer back the pairing it had with this device,
+and nothing else. It cannot pair a computer that was never paired with it.
+Someone with the PIN, or on the hotspot, could open the pairing window and
+pair a computer of their own anyway (and point your dictations at a server of
+their choosing): the trust needed to import does not move. But the restore is
+a second way in besides the window, and it is written down here for that
+reason.
+
+The pairings travel in a save as `btid` (the address) and `bond0`, `bond1`,
+... (one line each, `core/bonds.h`), and the device reads them as strictly as
+the rest: one exact grammar, every length fixed, then every value checked as a
+pairing must be (`bond_from_text`, `test_bonds.c`: every line cut short, every
+byte of a line changed to each of the 256 values, 300,000 random lines). A
+line that is not a pairing refuses the save. They are written through the
+Bluetooth stack's own store functions on its own task, as a pairing is, and
+only once nothing is being dictated.
+
 ## Bluetooth
 
 With Bluetooth switched on, a paired computer receives every dictation, so
@@ -173,7 +229,10 @@ the PIN there, on your network). Outside that window the board is
 not discoverable, and a computer that tries anyway is dropped. **Forget
 computer** on the same screen (tap it twice) deletes every pairing; so does
 erasing the device. The switch on that screen turns Bluetooth off altogether:
-the board stops advertising, drops the connection and types over USB.
+the board stops advertising, drops the connection and types over USB. The one
+way past the window is a pairing restored from a settings file, which only
+gives back a pairing this device already had (see
+[Bluetooth pairings in the file](#bluetooth-pairings-in-the-file)).
 
 **Bluetooth is on by default, and a device with nothing paired can be paired
 by anyone in radio range.** Pairing is "Just Works": the board has no way to
@@ -273,6 +332,7 @@ both the Wi-Fi password and the key in plaintext.
 | In Bluetooth range of a device with nothing paired (new, or just erased) and Bluetooth on | **Can pair, and then receives every dictation** instead of your computer, until you forget the pairing. Cannot once a computer is paired, except in the three minutes after power-on or after **Pair a computer**. See Bluetooth above. |
 | The computer the device is plugged into (or software on it) | Can read the log. Can ask the device to restart into its bootloader, to be flashed: once the device is up, it restarts only if someone at the device taps **Restart**. **In the second or two after the device is switched on, can reset it into its bootloader without asking** (the chip's own USB port, above). **With "Update firmware without asking" on, can flash it at any time.** Flashed, it can make it type anything into the next computer, or read the stored key and Wi-Fi password. Cannot drive the screen or read it. |
 | Holding the device for 60 seconds with a USB cable | **Has your API key and endpoint.** |
+| Holding a settings file you exported | **Has your Wi-Fi password and API key.** With the Bluetooth pairing in it, **can also pose as the keyboard to the paired computer and type into it**, until that computer forgets the pairing. |
 | Holding the device, flash encryption enabled | Does not have the key. Not implemented; see above. |
 
 ## If a key leaks

@@ -5,24 +5,44 @@
   //
   // A phone's captive-portal sheet, where the setup hotspot's page usually opens, may neither save a download nor open
   // a file picker. So the file is also there as text, to copy, and a file's text can be pasted in.
+  //
+  // The Bluetooth pairings go into a file only when ticked in the export's dialog, each time: they let whoever has the
+  // file pose as this keyboard to the computers paired with it.
   import { flushSync } from 'svelte';
   import type { Stored } from '../lib/device';
   import { lan } from '../lib/net';
-  import { fileName, fileText, readFile, TEXT_MAX, toFile, type Imported, type Limits } from '../lib/settingsfile';
+  import {
+    fileName,
+    fileText,
+    readFile,
+    TEXT_MAX,
+    toFile,
+    type Imported,
+    type Limits,
+    type Pairings,
+  } from '../lib/settingsfile';
 
   let {
     limits,
+    bluetooth,
     load,
+    loadBonds,
     onimport,
   }: {
     limits: Limits;
+    /** the device has a Bluetooth keyboard, whose pairings could go into the file */
+    bluetooth: () => boolean;
     /** the device's settings as they are now, fresh (null: it could not say; the message, if any, is shown) */
     load: (done: (c: Stored | null, message: string) => void) => void;
-    /** fills the form from a file; what it says about the change */
-    onimport: (f: Imported) => string[];
+    /** the device's pairings (null: it could not say; the message, if any, is shown) */
+    loadBonds: (done: (b: Pairings | null, message: string) => void) => void;
+    /** fills the form from a file, and then says what is worth saying about the change */
+    onimport: (f: Imported, done: (notes: string[]) => void) => void;
   } = $props();
 
   let asking = $state(false);
+  let hasBt = $state(false);
+  let withBonds = $state(false);
   let busy = $state(false);
   let error = $state('');
   let saved = $state('');
@@ -42,6 +62,8 @@
 
   function ask() {
     error = '';
+    hasBt = bluetooth();
+    withBonds = false;
     asking = true;
     flushSync();
     okButton.focus();
@@ -56,29 +78,41 @@
   // The settings as the device has them this moment, not as the page loaded them: they may have changed on the
   // device since, and what is typed here and not saved is not stored.
   function go() {
+    const bonds = withBonds && hasBt;
     asking = false;
     busy = true;
     saved = '';
     showText = false;
     load((c, message) => {
-      busy = false;
-      if (!c) {
-        error = message;
-        return;
-      }
-      const f = toFile(c, limits, new Date());
-      if (typeof f == 'string') {
-        error = f;
-        return;
-      }
-      text = fileText(f);
-      const name = fileName(c.id);
-      saved = download(name, text)
-        ? `Saved as ${name}. Keep it private: it holds your Wi-Fi password and API key.`
-        : 'This browser cannot save files here. Copy the text below into a file.';
-      if (!saved.startsWith('Saved')) showText = true;
-      exportButton.focus();
+      if (!c) return failed(message);
+      if (!bonds) return write(c);
+      loadBonds((b, message) => (b ? write(c, b) : failed(message)));
     });
+  }
+
+  function failed(message: string) {
+    busy = false;
+    error = message;
+  }
+
+  function write(c: Stored, b?: Pairings) {
+    busy = false;
+    const f = toFile(c, limits, new Date(), b);
+    if (typeof f == 'string') return failed(f);
+    text = fileText(f);
+    const name = fileName(c.id);
+    const n = b ? b.pairings.length : 0;
+    const holds = !b
+      ? 'your Wi-Fi password and API key'
+      : n
+        ? `your Wi-Fi password, API key and Bluetooth pairing${n > 1 ? 's' : ''}`
+        : 'your Wi-Fi password and API key (no computer is paired, so no pairing)';
+    if (download(name, text)) saved = `Saved as ${name}. Keep it private: it holds ${holds}.`;
+    else {
+      saved = 'This browser cannot save files here. Copy the text below into a file.';
+      showText = true;
+    }
+    exportButton.focus();
   }
 
   function download(name: string, body: string): boolean {
@@ -117,14 +151,12 @@
       error = r.error;
       return;
     }
-    const said = onimport(r.file);
-    notes = [
-      `Filled in from ${r.file.device || 'the file'}. Check the settings, then tap Save.`,
-      ...r.notes,
-      ...said,
-    ];
-    pasting = false;
-    pasted = '';
+    const file = r.file;
+    onimport(file, (said) => {
+      notes = [`Filled in from ${file.device || 'the file'}. Check the settings, then tap Save.`, ...r.notes, ...said];
+      pasting = false;
+      pasted = '';
+    });
   }
 
   function picked() {
@@ -216,6 +248,14 @@
         <p>The file holds your <b>Wi-Fi password</b> and your <b>API key</b>, as plain text.</p>
         <p>Anyone with the file can join your network and use the key. Keep it somewhere private.</p>
       </div>
+      {#if hasBt}
+        <!-- Off each time the dialog opens: the pairings are worth more to a thief than the rest. -->
+        <label class="o" id="xpl">Include the Bluetooth pairing<input type="checkbox" id="xpb" bind:checked={withBonds} /></label>
+        <p class={withBonds ? 'h warn' : 'h'} id="xph">
+          With it, anyone with the file can also pose as this keyboard to the computer paired with it, and type into
+          that computer. It restores the pairing only onto this same device.
+        </p>
+      {/if}
       <button type="button" class="b" id="xo" bind:this={okButton} onclick={go}>OK</button>
       <button type="button" class="b q" id="xc" onclick={cancel}>Cancel</button>
     </div>

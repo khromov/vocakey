@@ -4,7 +4,9 @@
 #include <string.h>
 
 #include "app_sm.h"
+#include "ble_bonds.h"
 #include "config_store.h"
+#include "core/bonds.h"
 #include "core/dnsreply.h"
 #include "core/formdec.h"
 #include "core/jsonesc.h"
@@ -37,10 +39,13 @@ static const char *TAG = "prov";
  * cleanly; then the phrases: each "&phN=", and their space as %XX, twice over
  * for what the device tidies away (doubled spaces, the ends), so that phrases
  * a little over their space are refused as that, with how far over, and not
- * as a body too large. 26 KB in all, taken from PSRAM only while a save is
- * read (post_save). */
+ * as a body too large; then the Bluetooth pairings a settings file may bring:
+ * "&btid=" and the identity escaped, and each "&bondN=" and its line, whose
+ * characters a form sends as they are. 27.5 KB in all, taken from PSRAM only
+ * while a save is read (post_save). */
 #define MAX_BODY_SETTINGS 2300
-#define MAX_BODY (MAX_BODY_SETTINGS + PHRASES_MAX * 6 + 3 * 2 * PHRASES_BYTES_MAX)
+#define MAX_BODY_BONDS (6 + 3 * BOND_ID_TEXT_MAX + BONDS_MAX * (7 + BOND_TEXT_LEN))
+#define MAX_BODY (MAX_BODY_SETTINGS + PHRASES_MAX * 6 + 3 * 2 * PHRASES_BYTES_MAX + MAX_BODY_BONDS)
 
 static httpd_handle_t s_httpd;
 
@@ -329,6 +334,61 @@ bool provisioning_take_prefs(ui_prefs_t *out)
     return held;
 }
 
+/* The Bluetooth pairings a save brought, likewise held for the state
+ * machine: on the PSRAM heap (they are keys, and 600 bytes), handed over
+ * whole under the same lock. */
+typedef struct {
+    bond_addr_t id; /* the identity address the file says they belong to */
+    int n;
+    bond_t bonds[BONDS_MAX];
+} held_bonds_t;
+static held_bonds_t *s_bonds_held;
+
+static void drop_bonds(held_bonds_t *h)
+{
+    if (h != NULL) {
+        memset(h, 0, sizeof(*h));
+        free(h);
+    }
+}
+
+/* Holds h (taking it over), or drops what is held, given NULL. */
+static void hold_bonds(held_bonds_t *h)
+{
+    taskENTER_CRITICAL(&s_prefs_lock);
+    held_bonds_t *old = s_bonds_held;
+    s_bonds_held = h;
+    taskEXIT_CRITICAL(&s_prefs_lock);
+    drop_bonds(old);
+}
+
+void provisioning_restore_bonds(void)
+{
+    taskENTER_CRITICAL(&s_prefs_lock);
+    held_bonds_t *h = s_bonds_held;
+    s_bonds_held = NULL;
+    taskEXIT_CRITICAL(&s_prefs_lock);
+    if (h == NULL) {
+        return;
+    }
+    ble_bonds_result_t res;
+    const esp_err_t err = ble_bonds_restore(&h->id, h->bonds, h->n, &res);
+    drop_bonds(h);
+    /* The page has checked the address and that Bluetooth is on; this says
+     * what came of it, on the screen, where the person who saved is looking. */
+    if (err == ESP_ERR_INVALID_ARG) {
+        ESP_LOGW(TAG, "the settings file's pairings belong to another device; not restored");
+        ui_set_error("Pairings are another device's");
+    } else if (err != ESP_OK) {
+        ESP_LOGW(TAG, "pairings not restored: %s", esp_err_to_name(err));
+        ui_set_error("Pairings not restored");
+    } else if (res.restored > 0) {
+        ui_set_status(res.restored > 1 ? "Bluetooth pairings restored" : "Bluetooth pairing restored");
+    } else if (res.no_room > 0 || res.failed > 0) {
+        ui_set_error("Pairings not restored");
+    }
+}
+
 /* One "key":"value", pair. A value that cannot be escaped into the buffer
  * becomes "", which the page treats the same as nothing-stored. */
 #define CFG_ESC_SLICE 64
@@ -443,6 +503,16 @@ static esp_err_t send_config(httpd_req_t *req)
     send_cfg_field(req, "layout", s_stored.kbd_layout);
     send_cfg_field(req, "key", s_stored.api_key);
     send_cfg_field(req, "pass", s_stored.wifi_pass);
+    /* The address computers know the keyboard by (it is in every
+     * advertisement): an import restores a file's pairings only onto the
+     * device they were made with, and the page says so before it saves.
+     * Absent while the Bluetooth stack is not running. */
+    bond_addr_t bt_id;
+    if (ble_bonds_identity(&bt_id)) {
+        char idt[BOND_ID_TEXT_MAX];
+        (void)bond_id_to_text(&bt_id, idt, sizeof(idt));
+        send_cfg_field(req, "btid", idt);
+    }
     char flags[128];
     snprintf(flags, sizeof(flags),
              "\"sendkey\":%d,\"orient\":%d,\"insecure\":%d,\"unasked\":%d,\"has_pass\":%d,\"has_key\":%d,"
@@ -575,7 +645,7 @@ static bool valid_stt_url(const char *url)
  * The PIN is drawn once and kept in NVS, so it survives restarts and a browser
  * can remember it. "Erase stored credentials" wipes it with everything else,
  * and the sheet's "New PIN" button replaces it. PIN_MAX_FAILS wrong guesses,
- * counted together across /unlock, /save, /erase and /bt, lock all four until
+ * counted together across /unlock, /save, /erase, /bt and /bonds, lock all five until
  * the sheet is next opened on the device, which bounds guessing at five tries
  * per visit to the device. A right PIN does not reset the count. Only the device
  * creates or replaces the PIN; the web server only reads it, so the two never
@@ -810,11 +880,84 @@ static esp_err_t post_bt(httpd_req_t *req)
     return ESP_OK;
 }
 
-/* A save's body, the phrases read from it, and room to decode one of them. */
+/* POST /bonds (with "pin=NNNNNN" on the home network): the Bluetooth
+ * pairings, for a settings file that is to carry them, which the page asks
+ * for only when the person ticked the box to include them:
+ * {"id":"public C4:DE:E2:12:34:56","pairings":["b1....",...]} (core/bonds.h).
+ * They are keys: whoever has them can pose as this keyboard to the computers
+ * paired with it, and type into them. So the PIN on the home network, as for
+ * everything here, no cache, and the copies wiped. 409 while the Bluetooth
+ * stack is not running: there is nothing to read them from. */
+typedef struct {
+    bond_t bonds[BONDS_MAX];
+    char text[BOND_TEXT_MAX];
+} bonds_scratch_t;
+
+static esp_err_t post_bonds(httpd_req_t *req)
+{
+#if CONFIG_VOCAKEY_ENABLE_BLE
+    if (s_lan) {
+        static char body[64]; /* "pin=123456"; httpd runs one handler at a time */
+        size_t len = 0;
+        const esp_err_t got = read_body(req, body, sizeof(body), &len);
+        if (got != ESP_OK) {
+            return body_refused(req, got);
+        }
+        const bool ok = pin_check(req, body, len);
+        memset(body, 0, sizeof(body));
+        if (!ok) {
+            return ESP_OK;
+        }
+    }
+    bonds_scratch_t *sc = scratch(sizeof(*sc));
+    if (sc == NULL) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "The device is out of memory. Try again.");
+        return ESP_OK;
+    }
+    bond_addr_t id;
+    const int n = ble_bonds_identity(&id) ? ble_bonds_export(sc->bonds, BONDS_MAX) : -1;
+    if (n < 0) {
+        free(sc);
+        httpd_resp_set_status(req, "409 Conflict");
+        httpd_resp_set_type(req, "text/html");
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        httpd_resp_sendstr(req, "Bluetooth is off on the device. Switch it on to export the pairings.");
+        return ESP_OK;
+    }
+    char idt[BOND_ID_TEXT_MAX];
+    (void)bond_id_to_text(&id, idt, sizeof(idt));
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_sendstr_chunk(req, "{\"id\":\"");
+    httpd_resp_sendstr_chunk(req, idt);
+    httpd_resp_sendstr_chunk(req, "\",\"pairings\":[");
+    /* A line's characters need no escaping in JSON (core/bonds.h). */
+    for (int i = 0, sent = 0; i < n; i++) {
+        if (bond_to_text(&sc->bonds[i], sc->text, sizeof(sc->text)) > 0) {
+            httpd_resp_sendstr_chunk(req, sent++ ? ",\"" : "\"");
+            httpd_resp_sendstr_chunk(req, sc->text);
+            httpd_resp_sendstr_chunk(req, "\"");
+        }
+    }
+    httpd_resp_sendstr_chunk(req, "]}");
+    httpd_resp_sendstr_chunk(req, NULL);
+    memset(sc, 0, sizeof(*sc));
+    free(sc);
+    ESP_LOGI(TAG, "%d Bluetooth pairing(s) exported for a settings file", n);
+#else
+    httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "This firmware has no Bluetooth keyboard.");
+#endif
+    return ESP_OK;
+}
+
+/* A save's body, the phrases read from it, and room to decode one of them;
+ * the pairings read from it, and room to decode one of their lines. */
 typedef struct {
     char body[MAX_BODY];
     phrases_t phrases;
     char raw[PHRASES_BYTES_MAX + 1];
+    held_bonds_t bonds;
+    char bond_text[BOND_TEXT_MAX];
 } save_scratch_t;
 
 static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc);
@@ -914,6 +1057,25 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     }
     prefs_bad |= prefs_sent != 0 && prefs_sent != 5;
     prefs_bad |= prefs_sent == 5 && pv[2] != UI_PREFS_DIM_NEVER && pv[2] < UI_PREFS_DIM_MIN_S;
+    /* The Bluetooth pairings a settings file may bring: btid, the identity
+     * address they were made with, and bond0, bond1, ..., a line each
+     * (core/bonds.h, which reads them as strictly as anything here). Both or
+     * neither, and every line a pairing: anything else refuses the save. */
+    held_bonds_t *const hb = &sc->bonds;
+    char idt[BOND_ID_TEXT_MAX + 1];
+    const int nbtid = form_get(body, len, "btid", idt, sizeof(idt));
+    bool bonds_bad = nbtid == FORMDEC_BAD || (nbtid >= 0 && !bond_id_from_text(idt, (size_t)nbtid, &hb->id));
+    hb->n = 0;
+    for (int i = 0; i <= BONDS_MAX && !bonds_bad; i++) {
+        char name[8];
+        snprintf(name, sizeof(name), "bond%d", i);
+        const int n = form_get(body, len, name, sc->bond_text, sizeof(sc->bond_text));
+        if (n == FORMDEC_NOT_FOUND) {
+            break;
+        }
+        bonds_bad = i == BONDS_MAX || n < 0 || !bond_from_text(sc->bond_text, (size_t)n, &hb->bonds[hb->n++]);
+    }
+    bonds_bad |= (nbtid >= 0) != (hb->n > 0);
 
     /* Wipe the body: it held both passwords in plaintext. */
     memset(body, 0, MAX_BODY);
@@ -956,6 +1118,8 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     } else if (nlayout == FORMDEC_BAD || nclear == FORMDEC_BAD || nclearpass == FORMDEC_BAD ||
                nins == FORMDEC_BAD || nunask == FORMDEC_BAD || prefs_bad) {
         refused = "The form arrived malformed.";
+    } else if (bonds_bad) {
+        refused = "The Bluetooth pairings in the file cannot be read.";
     } else if (nph == PHRASES_TOO_LONG) {
         /* The page refuses this itself, with the same bar; what gets here is
          * a page without the script, or a field it could not read. */
@@ -1049,6 +1213,18 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
         };
         hold_prefs(&p);
     }
+    /* And the pairings, which the state machine restores at the same moment
+     * (provisioning_restore_bonds): a copy of their own, since the scratch
+     * goes with this request. */
+    if (hb->n > 0) {
+        held_bonds_t *h = heap_caps_malloc(sizeof(*h), MALLOC_CAP_SPIRAM);
+        if (h != NULL) {
+            memcpy(h, hb, sizeof(*h));
+            hold_bonds(h);
+        } else {
+            ESP_LOGE(TAG, "no room to hold the settings file's pairings; not restored");
+        }
+    }
 
     if (s_lan) {
         if (wifi_changed) {
@@ -1087,6 +1263,7 @@ static esp_err_t post_erase(httpd_req_t *req)
         config_erase();
         ble_kbd_forget_all();
         hold_prefs(NULL); /* an imported file's, not applied yet: of the device as it was */
+        hold_bonds(NULL);
         pin_set_cached(""); /* the stored PIN went with the rest; the next look draws a new one */
         send_result(req, PAGE_ERASED_LAN);
         vTaskDelay(pdMS_TO_TICKS(500));
@@ -1098,6 +1275,7 @@ static esp_err_t post_erase(httpd_req_t *req)
     config_erase();
     ble_kbd_forget_all(); /* a board being handed on must not keep typing to your computer */
     hold_prefs(NULL);
+    hold_bonds(NULL);
     pin_set_cached("");
     /* If setup was entered from a working device its screen offers Back; there
      * is no network to go back to any more. */
@@ -1115,7 +1293,7 @@ static esp_err_t post_erase(httpd_req_t *req)
 static esp_err_t start_http_server(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 7; /* exactly the seven registered below */
+    cfg.max_uri_handlers = 8; /* exactly the eight registered below */
     cfg.lru_purge_enable = true;
     cfg.uri_match_fn     = httpd_uri_match_wildcard;
     /* The default 4 KB is not enough for post_save with a 2.3 KB body and
@@ -1135,6 +1313,7 @@ static esp_err_t start_http_server(void)
     const httpd_uri_t erase  = {.uri = "/erase", .method = HTTP_POST, .handler = post_erase};
     const httpd_uri_t unlock = {.uri = "/unlock", .method = HTTP_POST, .handler = post_unlock};
     const httpd_uri_t bt     = {.uri = "/bt", .method = HTTP_POST, .handler = post_bt};
+    const httpd_uri_t bonds  = {.uri = "/bonds", .method = HTTP_POST, .handler = post_bonds};
     const httpd_uri_t scan   = {.uri = "/scan", .method = HTTP_GET, .handler = get_scan};
     const httpd_uri_t conf   = {.uri = "/config", .method = HTTP_GET, .handler = get_config};
     const httpd_uri_t any    = {.uri = "/*", .method = HTTP_GET, .handler = get_any};
@@ -1142,6 +1321,7 @@ static esp_err_t start_http_server(void)
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &erase), TAG, "uri erase");
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &unlock), TAG, "uri unlock");
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &bt), TAG, "uri bt");
+    ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &bonds), TAG, "uri bonds");
     /* Registered before the wildcard handler: matching runs in registration
      * order, and the catch-all would happily swallow "/scan" and "/config". */
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &scan), TAG, "uri scan");

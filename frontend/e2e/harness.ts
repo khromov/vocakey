@@ -169,6 +169,14 @@ export async function posted(path: string, timeout = 5000): Promise<string> {
   }
 }
 
+/** The addresses the mock devices' Bluetooth keyboards have (BT_ID in tools/preview_portal.py). */
+export const BT_ID_AP = 'public 24:0A:C4:00:1A:2B';
+export const BT_ID_LAN = 'public 24:0A:C4:00:3C:4D';
+
+/** The pairing the mock stores for the Mac it pairs with (pairing(MAC_PEER) in tools/preview_portal.py). */
+const keys = (irk: string) => `13-10-0000-${'0'.repeat(16)}-${'5a'.repeat(16)}-${irk.repeat(16)}-${'0'.repeat(32)}-00000000`;
+export const MAC_PAIRING = `b1.pc4dee2123456.${keys('a7')}.${keys('c3')}.0003-0002-0_002a-0001-0_0101-0001-0.01`;
+
 /** A settings file, as an export writes one (frontend/src/lib/settingsfile.ts), changed by `edit`. */
 export function settingsFile(edit: (f: any) => void = () => {}): string {
   const f = {

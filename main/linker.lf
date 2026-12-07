@@ -11,6 +11,8 @@
 #                 body and the phrases come from the PSRAM heap, for as long as the request runs)
 #   config_store  config_update's copy of the settings (NVS writes from PSRAM go through esp_flash's bounce buffer)
 #   app_sm        the state machine's copy of the settings and its Undo stack: the sm task, read by other tasks
+#   ble_bonds     a settings file's Bluetooth pairings on their way to and from the store (0.6 KB): the NimBLE host
+#                 task, and whoever waits for it
 # board.c (written in the I2S receive interrupt) and audio_capture.c (the recorder's chunk buffers) stay internal.
 [mapping:vocakey_psram_bss]
 archive: libmain.a
@@ -21,3 +23,4 @@ entries:
         provisioning (extram_bss)
         config_store (extram_bss)
         app_sm (extram_bss)
+        ble_bonds (extram_bss)

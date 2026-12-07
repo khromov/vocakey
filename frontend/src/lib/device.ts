@@ -18,6 +18,9 @@ export interface Stored {
   layout?: string;
   key?: string;
   pass?: string;
+  /** the address computers know the Bluetooth keyboard by ("public C4:DE:E2:12:34:56"); absent while its stack is
+   *  not running */
+  btid?: string;
   sendkey?: number;
   orient?: number;
   insecure?: number;

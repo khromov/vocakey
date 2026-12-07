@@ -40,8 +40,16 @@ export interface SettingsFile {
   phrases: string[];
   display: { rotation: string; brightness: number; alwaysOn: boolean; dimAfterSeconds: number };
   sound: { volume: number };
-  bluetooth: { on: boolean };
+  /** identity and pairings only when the person chose to include the pairings */
+  bluetooth: { on: boolean; identity?: string; pairings?: string[] };
   updates: { withoutAsking: boolean };
+}
+
+/** The Bluetooth pairings, as POST /bonds answers: the address the computers know this keyboard by, and a line
+ *  for each pairing (core/bonds.h). */
+export interface Pairings {
+  identity: string;
+  pairings: string[];
 }
 
 /** A file, read and checked: what the form takes. A null choice is one this firmware does not have: keep the
@@ -63,6 +71,8 @@ export interface Imported {
   orient: string | null;
   phrases: string[];
   prefs: Prefs;
+  /** the file's pairings, if it has any */
+  bonds: Pairings | null;
 }
 
 /** What the device allows, which a file is checked against (DEVICE and the layout list, in the page). */
@@ -70,6 +80,8 @@ export interface Limits {
   max: { ssid: number; pass: number; key: number; url: number; model: number; lang: number };
   phrasesMax: number;
   phrasesBytes: number;
+  bondsMax: number;
+  bondCccdsMax: number;
   layouts: string[];
   /** the endpoint and model a device with nothing stored uses */
   url: string;
@@ -82,9 +94,31 @@ export function fileName(id: string | undefined): string {
   return m ? `vocakey-${m[1]}-settings.json` : 'vocakey-settings.json';
 }
 
+/** The address computers know the keyboard by, as the device writes it (bond_id_to_text). */
+export const IDENTITY = /^(public|random) [0-9A-F]{2}(:[0-9A-F]{2}){5}$/;
+
+/** One pairing's line, as the device writes it (bond_to_text in components/core/bonds.c): the grammar only. The
+ *  device reads each again before it stores anything, and checks what the values mean. */
+export function pairingRule(limits: Limits): RegExp {
+  const keys = '[0-9a-f]{2}-[0-9a-f]{2}-[0-9a-f]{4}-[0-9a-f]{16}-[0-9a-f]{32}-[0-9a-f]{32}-[0-9a-f]{32}-[0-9a-f]{8}';
+  const cccd = '[0-9a-f]{4}-[0-9a-f]{4}-[01]';
+  return new RegExp(
+    `^b1\\.[pr][0-9a-f]{12}\\.${keys}\\.${keys}\\.(${cccd}(_${cccd}){0,${limits.bondCccdsMax - 1}})?\\.([0-9a-f]{2})?$`,
+  );
+}
+
+/** What /bonds answered, checked; null if it is not that. */
+export function readPairings(j: unknown, limits: Limits): Pairings | null {
+  const rule = pairingRule(limits);
+  if (!isObject(j) || typeof j.id != 'string' || !IDENTITY.test(j.id) || !Array.isArray(j.pairings)) return null;
+  if (j.pairings.length > limits.bondsMax || !j.pairings.every((p: unknown) => typeof p == 'string' && rule.test(p)))
+    return null;
+  return { identity: j.id, pairings: j.pairings.slice() };
+}
+
 /** The file for what the device answered, or a message if the answer lacks something it must have (a cut-off or
- *  garbled one): a file must never hold less than the device has. */
-export function toFile(c: Stored, limits: Limits, now: Date): SettingsFile | string {
+ *  garbled one): a file must never hold less than the device has. With `bonds`, the pairings too. */
+export function toFile(c: Stored, limits: Limits, now: Date, bonds?: Pairings): SettingsFile | string {
   const p = c.prefs;
   const n = (v: unknown) => typeof v == 'number' && Number.isInteger(v);
   if (
@@ -118,7 +152,7 @@ export function toFile(c: Stored, limits: Limits, now: Date): SettingsFile | str
     phrases: c.phrases.slice(),
     display: { rotation, brightness: p.bright, alwaysOn: !!p.aon, dimAfterSeconds: p.dim },
     sound: { volume: p.beep },
-    bluetooth: { on: !!p.ble },
+    bluetooth: bonds ? { on: !!p.ble, identity: bonds.identity, pairings: bonds.pairings } : { on: !!p.ble },
     updates: { withoutAsking: !!c.unasked },
   };
 }
@@ -199,6 +233,20 @@ export function readFile(
     const dim = int(di, 'display.dimAfterSeconds', 0, 300);
     if (dim > 0 && dim < 15) throw new Bad('display.dimAfterSeconds must be 0 (never) or 15 to 300');
 
+    // The pairings: both the address and the list, or neither.
+    let bonds: Pairings | null = null;
+    if ('identity' in bt || 'pairings' in bt) {
+      const identity = str(bt, 'bluetooth.identity', 24);
+      if (!IDENTITY.test(identity)) throw new Bad('bluetooth.identity must be an address such as public C4:DE:E2:12:34:56');
+      if (!Array.isArray(bt.pairings)) throw new Bad('bluetooth.pairings must be a list');
+      if (bt.pairings.length > limits.bondsMax) throw new Bad(`bluetooth.pairings has more than ${limits.bondsMax}`);
+      const rule = pairingRule(limits);
+      bt.pairings.forEach((p: unknown, i: number) => {
+        if (typeof p != 'string' || !rule.test(p)) throw new Bad(`bluetooth.pairings[${i}] is not a pairing`);
+      });
+      bonds = { identity, pairings: bt.pairings.slice() };
+    }
+
     const file: Imported = {
       device: str(j, 'device', 32),
       firmware: str(j, 'firmware', 64),
@@ -223,6 +271,7 @@ export function readFile(
         beep: int(so, 'sound.volume', 0, 100),
         ble: bool(bt, 'bluetooth.on') ? 1 : 0,
       },
+      bonds,
     };
     return { file, notes };
   } catch (e) {

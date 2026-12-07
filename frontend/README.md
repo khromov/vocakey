@@ -102,6 +102,23 @@ hidden fields carry them in the save, `bright`, `aon`, `dim`, `beep` and `ble`, 
 leaves the device's preferences alone; the device takes all five or refuses the save. `tests/settingsfile.test.ts`
 covers the reading; `e2e/` the dialog, the download, the paste and the exact bodies.
 
+With **Include the Bluetooth pairing** ticked in the dialog, the export also asks `POST /bonds` (the PIN on the home
+network), and `bluetooth` gains the device's address and a line per pairing, which the page passes through as the
+device wrote them (`core/bonds.h` has the grammar; the page checks only that, the device everything):
+
+```json
+"bluetooth": {
+  "on": true,
+  "identity": "public C4:DE:E2:12:34:56",
+  "pairings": ["b1.p0123456789ab.13-10-0000-…-00000000.13-10-0000-…-00000000.0003-0002-0_002a-0001-0.01"]
+}
+```
+
+On import, a file's pairings go with the save only if the device's Bluetooth is running and its address (`btid`,
+which `/config` and `/unlock` carry then) is the file's `identity`; the page asks the device again first. They go as
+`btid` and `bond0`, `bond1`, ... after the preferences. Otherwise the page says why they are left out, and the rest
+is imported.
+
 ## tools/cdp.ts: the page in Chrome, a command at a time
 
 For testing by hand or by an agent: a small server keeps a Chrome running (headless unless `--headed`), and each
