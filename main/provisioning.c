@@ -295,15 +295,6 @@ static esp_err_t get_scan(httpd_req_t *req)
  * both secrets, hence the wipe after every use. */
 static app_config_t s_stored;
 
-/* The device's name, as its setup hotspot is called (make_identity):
- * "VocaKey-A1B2". The settings page names a settings file after it. */
-static void device_name(char *out, size_t cap)
-{
-    uint8_t mac[6] = {0};
-    esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
-    snprintf(out, cap, "VocaKey-%02X%02X", mac[4], mac[5]);
-}
-
 /* The preferences a save brought (an imported settings file), until the state
  * machine takes them (provisioning_take_prefs). The httpd task writes them
  * and the state machine's reads them, so under a lock. */
@@ -492,8 +483,10 @@ static esp_err_t send_config(httpd_req_t *req)
     (void)config_load(&s_stored); /* failure leaves empty fields: "nothing stored" */
 
     httpd_resp_sendstr_chunk(req, "{");
-    char name[PROV_AP_SSID_CAP];
-    device_name(name, sizeof(name));
+    /* The device's name, "VocaKey-A1B2": the settings page names a settings
+     * file after it. */
+    char name[DEVNAME_CAP];
+    net_device_name(name, sizeof(name));
     send_cfg_field(req, "id", name);
     send_cfg_field(req, "fw", esp_app_get_description()->version); /* release+githash */
     send_cfg_field(req, "ssid", s_stored.wifi_ssid);

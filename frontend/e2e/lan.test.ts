@@ -231,7 +231,7 @@ describe('home network', () => {
     await open(LAN);
     await untilText('#bs', 'The paired computer is away, or has Bluetooth off.');
     await page.click('#bp');
-    await untilText('#bs', 'Pairing is open: another computer can pair now. Find VocaKey-5E1A in its Bluetooth settings.');
+    await untilText('#bs', 'Pairing is open: another computer can pair now. Find VocaKey-3C4D in its Bluetooth settings.');
     expect(await text('#bp')).toBe('Pairing is open');
     expect(await prop<boolean>('#bp', 'disabled')).toBe(true);
     // Not connected, the page asks every three seconds, with the PIN; replaced on the device, the PIN is refused.
@@ -442,7 +442,7 @@ describe.skipIf(!!process.env.E2E_ROOT)('home network: the settings file', () =>
     // The computer is forgotten (as an erase would), then the file brings it back.
     await page.click('#bf');
     await page.click('#bf');
-    await untilText('#bs', 'Ready to pair. Find VocaKey Keyboard in your computer’s Bluetooth settings.');
+    await untilText('#bs', 'Ready to pair. Find VocaKey-3C4D in your computer’s Bluetooth settings.');
     await chooseFile(file.text);
     await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
     expect(await page.$$eval('#xm p', (p) => p.map((x) => x.textContent))).toEqual([

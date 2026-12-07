@@ -390,7 +390,7 @@ describe('hotspot', () => {
   test('Bluetooth: pairing, the poll, forgetting, the switch', async () => {
     await load();
     await untilVisible('#bt');
-    expect(await text('#bs')).toBe('Ready to pair. Find VocaKey-5E1A in your computer’s Bluetooth settings.');
+    expect(await text('#bs')).toBe('Ready to pair. Find VocaKey-1A2B in your computer’s Bluetooth settings.');
     expect(await prop<boolean>('#bo', 'checked')).toBe(true);
     expect(await prop<boolean>('#bp', 'disabled')).toBe(true);
     expect(await text('#bp')).toBe('Pairing is open');
@@ -410,7 +410,7 @@ describe('hotspot', () => {
     expect(await text('#bf')).toBe('Tap again to forget');
     expect(await attr('#bf', 'class')).toBe('b q warn');
     await page.click('#bf');
-    await untilText('#bs', 'Ready to pair. Find VocaKey-5E1A in your computer’s Bluetooth settings.');
+    await untilText('#bs', 'Ready to pair. Find VocaKey-1A2B in your computer’s Bluetooth settings.');
     expect(await text('#bf')).toBe('Forget computer');
     expect(posts.some((p) => p.path == '/bt' && p.body == 'do=forget')).toBe(true);
     await page.click('#bo');
@@ -418,7 +418,7 @@ describe('hotspot', () => {
     expect(await prop<boolean>('#bo', 'checked')).toBe(false);
     expect(await prop<boolean>('#bp', 'disabled')).toBe(true);
     await page.click('#bo');
-    await untilText('#bs', 'Ready to pair. Find VocaKey-5E1A in your computer’s Bluetooth settings.');
+    await untilText('#bs', 'Ready to pair. Find VocaKey-1A2B in your computer’s Bluetooth settings.');
   });
 });
 
@@ -722,7 +722,7 @@ withFile('hotspot: the Bluetooth pairings in a settings file', () => {
     );
     await untilText('h1', 'Saved');
     // Paired again, the window shut: the restored computer may reconnect, and no other may pair.
-    expect((await stored(AP)).bt).toEqual({ on: 1, bonded: 1, st: 0 });
+    expect((await stored(AP)).bt).toEqual({ on: 1, bonded: 1, st: 0, name: 'VocaKey-1A2B' });
   });
 
   test('pairings made with another device are left out, and the rest is imported', async () => {

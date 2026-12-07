@@ -84,10 +84,6 @@ MOCK_SCAN = [
     {"s": "openguest", "p": 0},
 ]
 
-# The device's name (core/devname.h), which a real device makes from its MAC address: the same made-up one the
-# screen recordings use (tools/video).
-MOCK_NAME = "VocaKey-5E1A"
-
 FRESH = {"ssid": "", "pass": "", "key": "", "url": "", "model": "", "lang": "",
          "layout": "", "sendkey": 0, "orient": 0, "insecure": 0, "unasked": 0, "phrases": []}
 SET_UP = {"ssid": "HomeWiFi-5G", "pass": "correct horse", "key": "sk-mock-0000",
@@ -99,8 +95,8 @@ SET_UP = {"ssid": "HomeWiFi-5G", "pass": "correct horse", "key": "sk-mock-0000",
 # defaults (UI_PREFS_DEFAULT_*), which an erase puts back, and the set-up device's.
 FRESH_PREFS = {"bright": 6, "aon": 1, "dim": 30, "beep": 65}
 SET_UP_PREFS = {"bright": 4, "aon": 0, "dim": 60, "beep": 40}
-# Each device's name, as its hotspot is called (make_identity in provisioning.c), and the address computers know its
-# Bluetooth keyboard by (bond_id_to_text in core/bonds.c).
+# Each device's name (core/devname.h: its hotspot's and its Bluetooth keyboard's, made from its MAC address), and the
+# address computers know its Bluetooth keyboard by (bond_id_to_text in core/bonds.c).
 DEVICE_ID = {"ap": "VocaKey-1A2B", "lan": "VocaKey-3C4D"}
 BT_ID = {"ap": "public 24:0A:C4:00:1A:2B", "lan": "public 24:0A:C4:00:3C:4D"}
 
@@ -307,7 +303,7 @@ class Device:
         pairable = not self.bt_bonded or self.bt_window
         st = 0 if not self.bt_on else 2 if self.bt_linked else 1 if pairable else 0
         return {"on": int(self.bt_on if on is None else on), "bonded": int(self.bt_bonded), "st": st,
-                "name": MOCK_NAME}
+                "name": DEVICE_ID[self.mode]}
 
     def bt_do(self, what: str):
         """post_bt(): the answer, or None for an unknown `do`."""
