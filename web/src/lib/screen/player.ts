@@ -9,6 +9,10 @@
 // the scene of the chapter the scroll is at and of the one after it, and the rest while the browser is idle. A scene
 // whose frames are late or failed (they are asked for again, less and less often) shows its still meanwhile, so the
 // screen, and what reads it (the cable, the BOOT key, the computer card), always follow the chapter.
+//
+// A chapter whose scene the manifest does not have (its take is recorded and cut after the chapter is written) has no
+// still either: it stands in with the scene of the nearest chapter before it that has one. Scrolled to, the screen so
+// keeps the picture it has; arrived at directly (a scroll position restored on load), it still lights up.
 import { CHAPTERS, type ScreenScene } from '#lib/story.ts';
 import { atlasUrl, loadManifest, stillUrl, type Manifest, type SceneData, type Tap } from './frames.ts';
 import type { ScreenPlayer, ScreenPlayerOptions } from './types.ts';
@@ -155,27 +159,39 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 		return p;
 	}
 
+	/** A scene's frames, or undefined before the manifest has loaded or for a scene it does not have (yet). */
+	function sceneData(s: ScreenScene): SceneData | undefined {
+		return manifest?.scenes[s];
+	}
+
+	/** What chapter `at` shows: its scene, or if that is not cut yet, the nearest one before it that is. */
+	function sceneFor(at: number): ScreenScene {
+		for (let i = at; i > 0; i--) if (sceneData(CHAPTERS[i].screen)) return CHAPTERS[i].screen;
+		return CHAPTERS[0].screen;
+	}
+
 	function loadStill(s: ScreenScene): Promise<void> {
+		if (!sceneData(s)) return Promise.resolve();
 		return once(`still:${s}`, stillUrl(s), (img) => stills.set(s, img));
 	}
 
 	/** A scene's still and, unless motion is reduced, the atlases its frames are cut from. */
 	function loadScene(s: ScreenScene): Promise<void> {
-		if (!manifest) return Promise.resolve();
+		const d = sceneData(s);
+		if (!manifest || !d) return Promise.resolve();
 		if (reduced) return loadStill(s);
 		const m = manifest;
 		return Promise.all([
 			loadStill(s),
-			...m.scenes[s].atlases.map((i) =>
-				once(`atlas:${i}`, atlasUrl(m.atlases[i]), (img) => (atlases[i] = img))
-			)
+			...d.atlases.map((i) => once(`atlas:${i}`, atlasUrl(m.atlases[i]), (img) => (atlases[i] = img)))
 		]).then(() => undefined);
 	}
 
 	function playable(s: ScreenScene): boolean {
-		if (!manifest) return false;
+		const d = sceneData(s);
+		if (!d) return false;
 		if (reduced) return stills.has(s);
-		return manifest.scenes[s].atlases.every((i) => atlases[i]);
+		return d.atlases.every((i) => atlases[i]);
 	}
 
 	/**
@@ -183,7 +199,8 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 	 * after a pause that doubles with each failure, since update() asks for the chapter's scene every frame.
 	 */
 	function request(s: ScreenScene): Promise<void> {
-		if (asked.has(s) || playable(s)) return Promise.resolve();
+		// A scene the manifest lacks has nothing to ask for, now or later
+		if (asked.has(s) || !sceneData(s) || playable(s)) return Promise.resolve();
 		asked.add(s);
 		return loadScene(s).then(() => {
 			if (disposed || playable(s)) return;
@@ -195,7 +212,7 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 
 	/** Every scene not loaded yet, one at a time, when the browser has nothing else to do. */
 	function loadRestWhenIdle(): void {
-		const rest = ORDER.filter((s) => !playable(s));
+		const rest = ORDER.filter((s) => sceneData(s) && !playable(s));
 		const next = (): void =>
 			whenIdle(() => {
 				const s = rest.shift();
@@ -212,6 +229,8 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 			console.warn('screen: could not load its frames', err);
 			return;
 		}
+		const uncut = ORDER.filter((s) => !sceneData(s));
+		if (uncut.length) console.info(`screen: no frames yet for ${uncut.join(', ')} (tools/site_screens.py)`);
 		// Every still now (a few kB each), so that any chapter has a picture while its frames are on their way
 		for (const s of ORDER) void loadStill(s);
 		// The other scenes' frames wait until the screen is on: update() asks for them.
@@ -341,7 +360,7 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 			if (!on || !manifest) return changed;
 
 			const at = chapterAt(chapter);
-			const want = CHAPTERS[at].screen;
+			const want = sceneFor(at);
 			void request(want);
 			if (want !== wanted) {
 				// The first time, the screen is on and in view: from now on the other scenes load when the browser is idle
@@ -398,7 +417,12 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 			return marks;
 		},
 		still(s) {
-			return stillUrl(s);
+			// The URLs are known without the manifest; a scene with no still file at all has none to give
+			try {
+				return stillUrl(s);
+			} catch {
+				return '';
+			}
 		},
 		dispose() {
 			disposed = true;

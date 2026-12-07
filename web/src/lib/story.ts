@@ -14,10 +14,14 @@ export type ScreenScene =
 	| 'undo' // "Send or undo" → Undo tapped → Ready                                      undo.scene 3.4–6.6 s
 	| 'usb' //  "No computer connected" → a cable goes in → "USB keyboard"                site-usb.scene
 	| 'pair' // Settings → Bluetooth, "Ready to pair" → "Connected"                        site-pair.scene
+	| 'phrases' // Phrases → its list → the first card tapped → Sending → Ready            site-phrases.scene
 	| 'setup'; // the setup screen and its QR code (a still; the install steps)          site-setup.scene
 
-/** What the "on your computer" text field next to the device does during a chapter. */
-export type ComputerAct = 'type' | 'send' | 'undo';
+/**
+ * What the agent chat on the "on your computer" card does during a chapter. Each is played by the screen scene of the
+ * same name, in step with it.
+ */
+export type ComputerAct = 'type' | 'send' | 'undo' | 'phrases';
 
 export interface Chapter {
 	id: string;
@@ -38,8 +42,8 @@ export interface Chapter {
 export const CHAPTERS: Chapter[] = [
 	{
 		id: 'hello',
-		headline: 'Speak.\nIt types.',
-		body: 'A little keyboard you talk to. Hold the button, say it, let go, and the words land wherever your cursor is.',
+		headline: 'The open\nvoice keyboard.',
+		body: 'An open source device you talk to. Hold the button, say it, let go, and the words land wherever your cursor is.',
 		screen: 'boot'
 	},
 	{
@@ -59,7 +63,7 @@ export const CHAPTERS: Chapter[] = [
 	{
 		id: 'send',
 		headline: 'Send it.',
-		body: 'Send presses Enter, so a chat message goes straight out.',
+		body: 'Send presses Enter, so your prompt goes straight to the agent.',
 		screen: 'send',
 		computer: 'send'
 	},
@@ -83,10 +87,28 @@ export const CHAPTERS: Chapter[] = [
 		body: 'Pair it over Bluetooth once, and it reconnects by itself.',
 		screen: 'pair',
 		rings: true
+	},
+	{
+		id: 'phrases',
+		headline: 'Say it\nonce.',
+		body: 'Save up to ten phrases on the settings page. Open Phrases on the device, tap one, and it’s typed and sent.',
+		screen: 'phrases',
+		computer: 'phrases'
 	}
 ];
 
-/** The sentence the computer types in the 'type' chapter and sends in 'send' (what dictation.scene's voice says). */
-export const DICTATION = 'Running ten minutes late, probably twenty.';
+// The card's conversation with an agent. Each short enough for one line in the card, at its narrowest too (about
+// 270px of text), and the typed ones to type in step with the screen's marks.
+
+/** The prompt said in 'talk' (dictation.scene's voice), typed in the 'type' chapter and sent in 'send'. */
+export const DICTATION = 'Fix the login bug and add a test for it.';
+/** The agent's answer to it, once sent. */
+export const REPLY = 'Fixed. A test now covers it.';
 /** The one that 'undo' types and takes back. */
-export const MISTAKE = 'Let’s meet on Thursday.';
+export const MISTAKE = 'Rewrite the whole thing in Rust.';
+/**
+ * The saved phrase the 'phrases' chapter taps, typed and sent in one go, and the agent's answer to it. As demo mode
+ * has it (main/ui/ui_debug.h), since site-phrases.scene shows its card on the screen.
+ */
+export const PHRASE = 'Run the tests and fix what fails';
+export const PHRASE_REPLY = 'Two were failing. Both pass now.';

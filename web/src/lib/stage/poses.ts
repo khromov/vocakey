@@ -41,7 +41,9 @@ export const POSES: Record<string, Pose> = {
 	usb: { rx: 8, ry: -63, rz: 0, x: -5, y: 2, s: 1.02 },
 	// Smaller and turned a little towards the laptop behind it on the right; the stage moves it aside for the laptop
 	// and shrinks the two to fit by the room the layout leaves (pair.ts).
-	pair: { rx: 2, ry: 10, rz: 0, x: 0, y: 0, s: 0.8 }
+	pair: { rx: 2, ry: 10, rz: 0, x: 0, y: 0, s: 0.8 },
+	// Back from the laptop to face the viewer, close and square: the Phrases list has to be read.
+	phrases: { rx: 3, ry: 4, rz: 0, x: 0, y: 0, s: 1.08 }
 };
 
 const FALLBACK: Pose = POSES.hello;

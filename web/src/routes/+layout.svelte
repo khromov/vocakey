@@ -26,9 +26,11 @@
 	});
 
 	const SITE = 'https://khromov.github.io/vocakey/';
-	const TITLE = 'VocaKey: speak, and it types';
+	const TITLE = 'VocaKey: the open voice keyboard';
 	const DESCRIPTION =
-		'A little keyboard you talk to. Hold the button, speak, let go, and your words are typed into any app over USB or Bluetooth.';
+		'An open source device you talk to. Hold the button, speak, let go, and your words are typed into any app or AI agent, over USB or Bluetooth.';
+	const IMAGE_ALT =
+		'“The open voice keyboard.” beside VocaKey, a small black keyboard whose touchscreen says Ready, and a $30 price sticker.';
 </script>
 
 <svelte:head>
@@ -48,18 +50,12 @@
 	<meta property="og:image:type" content="image/png" />
 	<meta property="og:image:width" content="1200" />
 	<meta property="og:image:height" content="630" />
-	<meta
-		property="og:image:alt"
-		content="“Speak. It types.” beside VocaKey, a small black keyboard whose touchscreen says Ready, and a $30 price sticker."
-	/>
+	<meta property="og:image:alt" content={IMAGE_ALT} />
 	<meta name="twitter:card" content="summary_large_image" />
 	<meta name="twitter:title" content={TITLE} />
 	<meta name="twitter:description" content={DESCRIPTION} />
 	<meta name="twitter:image" content="{SITE}og.png" />
-	<meta
-		name="twitter:image:alt"
-		content="“Speak. It types.” beside VocaKey, a small black keyboard whose touchscreen says Ready, and a $30 price sticker."
-	/>
+	<meta name="twitter:image:alt" content={IMAGE_ALT} />
 	<!-- Without scripts nothing adds the class, and the browser's own restore on reload is a jump anyway (base.css) -->
 	<noscript><style>@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }</style></noscript>
 </svelte:head>

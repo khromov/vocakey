@@ -17,9 +17,10 @@
 
 	/**
 	 * Where the device goes on the artboard: the centre of its case and the case's height, px. Low enough that the
-	 * sticker on its corner keeps a margin from the artboard's top edge, level with the wordmark.
+	 * sticker on its corner keeps a margin from the artboard's top edge, level with the wordmark; far enough right
+	 * that the headline's long second line has the room on its left.
 	 */
-	const DEVICE = { x: 860, y: 314, height: 420 };
+	const DEVICE = { x: 920, y: 318, height: 400 };
 
 	/** The price sticker on the case's top right corner, as on the page: its centre and size, px. Whole pixels, and an
 	 * even size, so that centring it lands it on whole pixels too. */
@@ -105,7 +106,7 @@
 
 		<div class="copy">
 			<Headline text={CHAPTERS[0].headline} level={1} />
-			<p class="line">A little keyboard you talk to.</p>
+			<p class="line">An open source device you talk to.</p>
 		</div>
 
 		<div class="price" style:left="{STICKER.x}px" style:top="{STICKER.y}px">
@@ -148,8 +149,9 @@
 		left: 64px;
 		bottom: 58px;
 	}
+	/* The second line, "voice keyboard.", is 5.2 em long in the italic: at this size it ends well short of the device */
 	.copy :global(.headline) {
-		font-size: 196px;
+		font-size: 124px;
 		/* The face's tight leading clips accents and descenders without a little room */
 		padding-block: 0.04em;
 	}

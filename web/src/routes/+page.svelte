@@ -218,9 +218,11 @@
 	}
 
 	/* As wide as the column allows (the theme's scale evens out the faces' widths), but never taller than the space
-	   for it: the height cap may grow only a little with the scale, or the serif's tall lines would crowd the device */
+	   for it: the height cap may grow only a little with the scale, or the serif's tall lines would crowd the device.
+	   --fit is the size as a share of the column, before the face's scale: at 24cqi the longest of the chapters' lines
+	   ("Plug it in.", 3 em) about fills it. */
 	.copy :global(.headline) {
-		font-size: min(calc(var(--display-scale) * 24cqi), calc(min(var(--display-scale), 1.1) * 10.5svh));
+		font-size: min(calc(var(--display-scale) * var(--fit, 24cqi)), calc(min(var(--display-scale), 1.1) * 10.5svh));
 		text-wrap: balance;
 		/* The display face's tight leading clips accents and descenders without a little room */
 		padding-block: 0.04em;
@@ -300,12 +302,18 @@
 			--device-y: 50svh;
 		}
 		.copy :global(.headline) {
-			font-size: min(calc(var(--display-scale) * 24cqi), calc(min(var(--display-scale), 1.1) * 16svh));
+			font-size: min(calc(var(--display-scale) * var(--fit, 24cqi)), calc(min(var(--display-scale), 1.1) * 16svh));
 		}
 		.lede {
 			font-size: 1.0625rem;
 			max-width: 26rem;
 		}
+	}
+
+	/* The hero's second line, "voice keyboard.", is the longest by far (5.2 em in the italic): smaller, so that it fills
+	   the column on one line rather than breaking in two */
+	.hero {
+		--fit: 14.5cqi;
 	}
 
 	/* The first screen comes in as the device powers on */
