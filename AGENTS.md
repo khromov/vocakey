@@ -183,6 +183,13 @@ root. A patch that stops applying fails the build and names itself.
   parsing (`core/formdec.c`, `core/phrases.c`), DNS, and SSID escaping for the `/scan` JSON (`core/jsonesc.c`) all
   handle untrusted input; the host tests cover them, and fuzz the DNS replies. The page shows every value as text
   (Svelte's `{...}`); never `{@html}`.
+- The settings file (`frontend/src/lib/settingsfile.ts`, format in `frontend/README.md`) is JSON the page writes and
+  reads; the device never parses it. An import fills the form, and Save sends it as any save, with the device's own
+  preferences (`bright`, `aon`, `dim`, `beep`, `ble`) and, if the file has them, the Bluetooth pairings (`btid`,
+  `bondN`: `core/bonds.c`, untrusted input) that the state machine applies at its next quiet point. `POST /bonds`
+  exports the pairings; `main/ble_bonds.c` reads and writes NimBLE's store on the host task only.
+- The device's name, `VocaKey-A1B2` (`core/devname.c`, `net_device_name()`), is the setup hotspot's SSID and the
+  Bluetooth keyboard's name; take it from there, never from the MAC directly.
 
 ### Configuration
 
