@@ -78,37 +78,56 @@ static void level_begin(void)
 
 /* The audio path's power (audio_capture_dark()).
  *
- * s_path_lock is held by whoever switches the path or plays through it: the
- * capture task to put it to sleep or wake it, the beeper task from before a
- * tone's write until after it, having woken the path itself if the tone found
- * it asleep. Reading takes no lock: only the capture task puts the path to
- * sleep, and never in the middle of a read. */
+ * What to do with it is core/audiopath.h's answer; this is the doing.
+ * s_path_lock is held by whoever puts the path to sleep or wakes it, for as
+ * long as that takes and no longer: the capture task, and the beeper task for
+ * a tone that finds it asleep. Reading and playing take no lock:
+ *   - only the capture task puts the path to sleep, and never in the middle
+ *     of a read;
+ *   - a tone holds the path up by itself from when it is asked for until it
+ *     has died away (beeper_quiet() is what the sleep goes by, looked at
+ *     under the lock), so the beeper writes without the lock too. */
 static TaskHandle_t s_task;
 static SemaphoreHandle_t s_path_lock;
-static bool s_path_up = true; /* under s_path_lock; read bare by the capture task, the only one to clear it */
+/* Written under s_path_lock, read without it by the capture task before
+ * every read and by diagnostics.c on the other core: with the atomics. */
+static bool s_path_up = true;
 static volatile bool s_dark;
 static volatile int s_woke_us = -1; /* what the last wake took, until the capture task has logged it */
+/* A sleep that could not start (the codec did not answer) is not tried again
+ * before this: the capture task would otherwise try at every read. Its own. */
+static int64_t s_sleep_after_us;
+#define SLEEP_RETRY_US 1000000
+#define WAKE_RETRY_MS  200
 
-/* Nothing needs the path: the screen is dark, nothing records, and no tone is
- * waiting to play or still sounding. */
-static bool path_idle(void)
+static bool path_up(void) { return __atomic_load_n(&s_path_up, __ATOMIC_SEQ_CST); }
+
+/* What is wanted of the path now. The beeper's lock is taken only where the
+ * answer hangs on it: lit, or recording, the path is wanted whatever the
+ * tones do. */
+static audiopath_want_t path_want(void)
 {
-    return s_dark && !s_recording && beeper_quiet();
+    audiopath_want_t w = {.dark = s_dark, .recording = s_recording, .tone = false};
+    w.tone = w.dark && !w.recording && !beeper_quiet();
+    return w;
 }
 
 /* Under s_path_lock. True with the path up. */
 static bool path_wake(void)
 {
-    if (s_path_up) {
+    if (path_up()) {
         return true;
     }
     const int64_t t0 = esp_timer_get_time();
     if (board_audio_wake() != ESP_OK) {
         return false; /* asleep still, nothing running; board.c has said why */
     }
-    s_path_up = true;
     s_woke_us = (int)(esp_timer_get_time() - t0);
-    diag_beat_audio(); /* alive: five seconds that end in a wake are not a dead microphone (diagnostics.c) */
+    /* The beat before the word that it is up: whoever then finds it up finds
+     * the beat as well, and five seconds that end in a wake are not a dead
+     * microphone (diagnostics.c). */
+    diag_beat_audio();
+    __atomic_store_n(&s_path_up, true, __ATOMIC_SEQ_CST);
     return true;
 }
 
@@ -116,42 +135,58 @@ static bool path_wake(void)
  * is asleep, and the task has waited here until something may want it. */
 static bool path_ready(void)
 {
-    if (s_path_up && !path_idle()) {
+    audiopath_want_t want = path_want();
+    audiopath_do_t todo   = audiopath_next(path_up(), &want);
+    if (todo == AUDIOPATH_READ ||
+        (todo == AUDIOPATH_SLEEP && esp_timer_get_time() < s_sleep_after_us)) {
         return true; /* lit or dimmed: two flags */
     }
-    /* Under the lock, and looked at again: a tone asked for meanwhile holds
-     * the path up, and the beeper task may have just woken it. */
+    /* Under the lock, and asked again: a tone asked for meanwhile holds the
+     * path up, and the beeper task may have just woken it. */
     xSemaphoreTake(s_path_lock, portMAX_DELAY);
-    const bool idle = path_idle();
-    bool failed = false;
-    if (idle && s_path_up) {
-        if (board_audio_sleep() == ESP_OK) {
-            s_path_up   = false;
+    want = path_want();
+    todo = audiopath_next(path_up(), &want);
+    bool done = true;
+    if (todo == AUDIOPATH_SLEEP) {
+        done = board_audio_sleep() == ESP_OK;
+        if (done) {
+            __atomic_store_n(&s_path_up, false, __ATOMIC_SEQ_CST);
             s_live_peak = 0;
             ui_set_level(0);
             ESP_LOGD(TAG, "the screen is dark: codec and I2S off");
         }
-    } else if (!idle && !s_path_up) {
-        failed = !path_wake();
+    } else if (todo == AUDIOPATH_WAKE) {
+        done = path_wake();
     }
-    const bool up = s_path_up;
     xSemaphoreGive(s_path_lock);
-    if (up) {
-        /* Said here, not where it happened: a tone was waiting for that. */
-        const int woke_us = s_woke_us;
-        if (woke_us >= 0) {
-            s_woke_us = -1;
-            ESP_LOGD(TAG, "codec and I2S back on in %d.%d ms", woke_us / 1000, woke_us % 1000 / 100);
+
+    switch (todo) {
+    case AUDIOPATH_READ:
+        break;
+    case AUDIOPATH_SLEEP:
+        if (done) {
+            return false; /* asleep: the next look waits, or wakes it for what has come meanwhile */
         }
-        return true;
-    }
-    if (failed) {
-        vTaskDelay(pdMS_TO_TICKS(200)); /* the codec did not answer: again shortly */
-    } else {
-        /* audio_capture_dark(false), audio_record_begin() or a tone's audio_path_take() */
+        s_sleep_after_us = esp_timer_get_time() + SLEEP_RETRY_US; /* still up: read on, and again later */
+        break;
+    case AUDIOPATH_WAKE:
+        if (!done) {
+            vTaskDelay(pdMS_TO_TICKS(WAKE_RETRY_MS)); /* the codec did not answer: again shortly, if still wanted */
+            return false;
+        }
+        break;
+    case AUDIOPATH_WAIT:
+        /* audio_capture_dark(false), audio_record_begin() or a tone's audio_path_wake() */
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        return false;
     }
-    return false;
+    /* Said here, not where it happened: a tone was waiting for that. */
+    const int woke_us = s_woke_us;
+    if (woke_us >= 0) {
+        s_woke_us = -1;
+        ESP_LOGD(TAG, "codec and I2S back on in %d.%d ms", woke_us / 1000, woke_us % 1000 / 100);
+    }
+    return true;
 }
 
 void audio_capture_dark(bool dark)
@@ -164,30 +199,25 @@ void audio_capture_dark(bool dark)
     }
 }
 
-bool audio_path_take(void)
+bool audio_path_wake(void)
 {
     if (s_path_lock == NULL) {
         return true; /* the recorder never started: nothing puts the path to sleep */
     }
+    /* The lock even to look: the path may be on its way to sleep this moment
+     * (it was not wanted when the capture task last asked), and is then
+     * woken again behind that. */
     xSemaphoreTake(s_path_lock, portMAX_DELAY);
-    if (s_path_up) {
-        return true;
-    }
-    const bool up = path_wake();
-    if (s_task != NULL) {
+    const bool was_up = path_up();
+    const bool up     = path_wake();
+    xSemaphoreGive(s_path_lock);
+    if (up && !was_up && s_task != NULL) {
         xTaskNotifyGive(s_task); /* the capture task reads again while the path is up */
     }
     return up;
 }
 
-void audio_path_give(void)
-{
-    if (s_path_lock != NULL) {
-        xSemaphoreGive(s_path_lock);
-    }
-}
-
-bool audio_capture_asleep(void) { return !s_path_up; }
+bool audio_capture_asleep(void) { return !path_up(); }
 
 static int peak_of(const int16_t *s, size_t n)
 {

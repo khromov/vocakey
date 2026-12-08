@@ -39,7 +39,7 @@ esp_err_t beeper_init(void);
 /* Returns immediately; the tone plays on the beeper task. Safe from any task,
  * the UI's included. Does nothing while the volume is 0. While the screen is
  * dark the audio path is asleep (audio_capture.h): the beeper task wakes it
- * for the tone, which then plays about 15 ms later than under a lit screen. */
+ * for the tone, which then plays about 5 ms later than under a lit screen. */
 void beeper_play(beep_t tone);
 
 /* 0..100 (clamped); 0 mutes. Safe from any task, and before beeper_init(),
@@ -53,7 +53,9 @@ bool beeper_available(void);
 bool beeper_audible(void);
 
 /* No tone is waiting to play or still sounding (the window below is over):
- * the audio path may sleep. */
+ * the audio path may sleep. A tone that has been asked for is not quiet until
+ * it has played and died away, or been dropped: that is what holds the path
+ * up under it. */
 bool beeper_quiet(void);
 
 /* When the speaker sounds, on the esp_timer clock: from the moment the latest

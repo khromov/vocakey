@@ -16,7 +16,7 @@
 // Dimmed, only the picture dims. Dark, what nobody can use until the screen lights goes quiet with the panel, and comes
 // back with it (power_tick, where the panel is put to sleep):
 //   - The audio path: the codec in standby, I2S stopped, the capture task waiting instead of reading every 5 ms
-//     (audio_capture_dark). A tone or a recording wakes it without waiting for the screen, in about 15 ms, so BOOT
+//     (audio_capture_dark). A tone or a recording wakes it without waiting for the screen, in about 5 ms, so BOOT
 //     still starts a recording at once, with its tone.
 //   - The touch chip's full-rate scan: dark, it scans by itself, slowly, once it has seen no touch for 2 s
 //     (halo_touch_low_power). A touch still wakes it and the screen, but is noticed later, and a very light, quick tap

@@ -61,27 +61,30 @@ esp_err_t audio_capture_apply_gain(void);
  * Dark, with nothing recording and no tone waiting or sounding, the audio
  * path sleeps (board_audio_sleep(): the codec in standby, I2S stopped) and
  * the capture task waits instead of reading every 5 ms. It is woken
- * (board_audio_wake(), about 15 ms, never on the frame task) for whichever
+ * (board_audio_wake(), about 5 ms, never on the frame task) for whichever
  * comes first: the screen lighting, a recording, or a tone, which wakes it on
- * the beeper task and plays the moment it is up (audio_path_take()).
+ * the beeper task and plays the moment it is up (audio_path_wake()). The
+ * decision is core/audiopath.h's.
  *
  * So a BOOT press out of the dark still gets its tone and its recording, both
- * 15 ms later than under a lit screen: the tone gate (core/tonegate.h) starts
- * the clip when the tone that was really played has died away, about 122 ms
- * after the press instead of 108, by when the microphone is within 50 counts
- * of its level. With the tones muted there is no tone to wait for, and the
- * clip starts once the ADC is up, AUDIO_WAKE_SETTLE_MS after the wake began:
- * about 30 ms after the press instead of at it. */
+ * 5 ms later than under a lit screen: the tone gate (core/tonegate.h) starts
+ * the clip when the tone that was really played has died away, 112 ms after
+ * the press instead of 108, by when the microphone is within 60 counts of
+ * its level. With the tones muted there is no tone to wait for, and the clip
+ * starts once the ADC has come up, AUDIO_WAKE_SETTLE_MS after it was powered:
+ * 33 ms after the press instead of at it. */
 void audio_capture_dark(bool dark);
 
-/* For the beeper task, around a tone's write: the audio path up, woken here
- * if it was asleep, and kept up until audio_path_give(). False if it could
- * not be woken: nothing can play. audio_path_give() after either. */
-bool audio_path_take(void);
-void audio_path_give(void);
+/* For the beeper task, before it writes a tone: the audio path up, woken here
+ * if it was asleep. False if it could not be woken: nothing can play. A tone
+ * holds the path up by itself from when it is asked for until it has died
+ * away (beeper_quiet()), so the path this returns with is up until the
+ * caller's tone has been played or dropped. */
+bool audio_path_wake(void);
 
 /* The path is asleep: the capture task is not reading, and is not meant to
- * be (diagnostics.c). */
+ * be (diagnostics.c, which reads this before it reads the task's beats: a
+ * wake beats before it says so). Safe from any task. */
 bool audio_capture_asleep(void);
 
 /* After a wake, the microphone's first samples are the ADC coming up, clicks
