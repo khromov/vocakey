@@ -81,8 +81,9 @@ CONFIG_FREERTOS_HZ=1000
 # until the next one is.
 CONFIG_PM_ENABLE=y
 CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
-# The callback that counts the sleeps (the `diag` line) and reads the touch
-# chip's report when its pin woke the chip.
+# The callback that counts the sleeps (the `diag` line) and has the touch
+# chip's report read when a pin ended a sleep or the chip refused one: either
+# may have been that chip's pulse, over before its interrupt could be taken.
 CONFIG_PM_LIGHT_SLEEP_CALLBACKS=y
 # A sleep that runs a tick or two past the moment its next task was due
 # (waking took longer than the sleep before it had measured) is taken as

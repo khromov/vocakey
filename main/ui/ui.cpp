@@ -1034,8 +1034,10 @@ extern "C" void ui_quiet(bool on) {
   worker_wake();  // out of the quiet: back to its 5 ms at once
 }
 
+// From the sleep's exit callback, interrupts off. Halo's own check of its touch task is all there is to ask: start_ok
+// is one of this file's statics, which linker.lf keeps in PSRAM, and this path is to read none of those
 extern "C" void ui_touch_woke(void) {
-  if (start_ok) halo_touch_woke();
+  halo_touch_woke();
 }
 
 extern "C" uint8_t ui_pwr_event(void) {

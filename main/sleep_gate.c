@@ -49,7 +49,7 @@ static SemaphoreHandle_t s_apply;
 
 /* Since the start; written by the idle task as a sleep ends (interrupts off),
  * read under s_mux. */
-static uint32_t s_naps, s_gpio_wakes;
+static uint32_t s_naps, s_refused, s_gpio_wakes;
 static uint64_t s_asleep_us;
 
 /* Under s_mux. */
@@ -205,31 +205,46 @@ void sleep_gate_stats(uint32_t *naps, uint64_t *asleep_us)
     portEXIT_CRITICAL(&s_mux);
 }
 
-/* ESP-IDF calls this on the idle task as each sleep ends, interrupts still
- * off, with how long the attempt took. An attempt it gave up (something was
- * already due) is over in well under a millisecond and is not counted.
+/* ESP-IDF calls this on the idle task every time it has looked at sleeping,
+ * interrupts still off, with how long the attempt took: nothing, if the next
+ * timer was too near to try (the wake-up causes are then the last sleep's,
+ * and mean nothing). An attempt the chip refused (something was already
+ * asking for it; it can take over a millisecond all the same) has no causes
+ * at all, which is how it is told from a sleep and kept out of the count.
  *
  * A pin that woke the chip is told to whoever reads it. BOOT's interrupt goes
  * by its level and the button is still down, so it needs no help. The touch
- * chip's pulse is about a millisecond long and can be over before the chip is
- * awake enough to take the interrupt, so its report is asked for here. */
-#define NAP_MIN_US 1000
-
+ * chip's pulse is about a millisecond long and can be over before interrupts
+ * are back on: after a sleep a pin ended, and after a refused one, which a
+ * pulse during the way into the sleep makes and which says nothing of why.
+ * So in both cases, unless BOOT is what is down, the touch chip's report is
+ * read. A refusal for another reason costs one read that finds no finger.
+ *
+ * In flash, and what it calls too: right while ESP-IDF's own sleep code is
+ * (CONFIG_PM_SLP_IRAM_OPT off). It reads no static of a file that
+ * main/linker.lf keeps in PSRAM. */
 static esp_err_t on_wake(int64_t slept_us, void *arg)
 {
     (void)arg;
-    if (slept_us < NAP_MIN_US) {
+    if (slept_us <= 0) {
         return ESP_OK;
     }
+    const uint32_t causes = esp_sleep_get_wakeup_causes();
+    const bool refused    = (causes & BIT(ESP_SLEEP_WAKEUP_UNDEFINED)) != 0;
+    const bool pin        = (causes & BIT(ESP_SLEEP_WAKEUP_GPIO)) != 0;
     portENTER_CRITICAL_ISR(&s_mux);
-    s_naps++;
-    s_asleep_us += (uint64_t)slept_us;
-    portEXIT_CRITICAL_ISR(&s_mux);
-    if ((esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_GPIO)) != 0) {
+    if (refused) {
+        s_refused++;
+    } else {
+        s_naps++;
+        s_asleep_us += (uint64_t)slept_us;
+    }
+    if (pin) {
         s_gpio_wakes++;
-        if (gpio_get_level(BOOT_GPIO) != 0) {
-            ui_touch_woke();
-        }
+    }
+    portEXIT_CRITICAL_ISR(&s_mux);
+    if ((pin || refused) && gpio_get_level(BOOT_GPIO) != 0) {
+        ui_touch_woke();
     }
     return ESP_OK;
 }
@@ -272,7 +287,7 @@ esp_err_t sleep_gate_init(void)
  *   sleep locks      ESP-IDF's table of power-management locks and the time spent in each mode */
 void sleep_gate_command(const char *a)
 {
-    static uint32_t naps0, gpio0, ticks0;
+    static uint32_t naps0, refused0, gpio0, ticks0;
     static uint64_t asleep0;
     static int64_t at0;
     while (*a == ' ') {
@@ -300,7 +315,7 @@ void sleep_gate_command(const char *a)
     portENTER_CRITICAL(&s_mux);
     const int64_t now = esp_timer_get_time();
     inputs(&in, now);
-    const uint32_t naps = s_naps, gpio = s_gpio_wakes;
+    const uint32_t naps = s_naps, refused = s_refused, gpio = s_gpio_wakes;
     const uint64_t asleep = s_asleep_us;
     const bool quiet = s.quiet, locked = s.locked, spent = s.reset_spent;
     portEXIT_CRITICAL(&s_mux);
@@ -310,18 +325,18 @@ void sleep_gate_command(const char *a)
            in.usb_power, in.usb_power_ms, in.usb_bus_ms, spent ? " (by a reset, the next not believed)" : "",
            in.usb_ignored ? ", ignored" : "");
     const double secs = (now - at0) / 1e6;
-    printf("sleep: in %.1f s: %" PRIu32 " naps (%.1f/s, %.1f ms each), asleep %.1f %%, %" PRIu32
+    printf("sleep: in %.1f s: %" PRIu32 " naps (%.1f/s, %.1f ms each), asleep %.1f %%, %" PRIu32 " refused, %" PRIu32
            " woken by a pin; since the start %" PRIu32 " naps, %.1f s\n",
            secs, naps - naps0, secs > 0 ? (naps - naps0) / secs : 0.0,
            naps != naps0 ? (asleep - asleep0) / 1e3 / (naps - naps0) : 0.0,
-           secs > 0 ? (asleep - asleep0) / 1e4 / secs : 0.0, gpio - gpio0, naps, asleep / 1e6);
+           secs > 0 ? (asleep - asleep0) / 1e4 / secs : 0.0, refused - refused0, gpio - gpio0, naps, asleep / 1e6);
     /* The tick count is stepped forward by each sleep's length, a little too far: how far it ran ahead of the clock.
      * And the inputs that matter to a sleep, as they are now: BOOT, the panel's TE, the touch chip's interrupt */
     const uint32_t ticks = xTaskGetTickCount();
     printf("sleep: the tick count ran %+.2f %% against the clock; pins: BOOT %d, TE %d, touch %d\n",
            now > at0 ? ((ticks - ticks0) * (1e6 / configTICK_RATE_HZ) / (double)(now - at0) - 1) * 100 : 0.0,
            gpio_get_level(BOOT_GPIO), gpio_get_level(GPIO_NUM_13), gpio_get_level(GPIO_NUM_21));
-    naps0 = naps, gpio0 = gpio, asleep0 = asleep, at0 = now, ticks0 = ticks;
+    naps0 = naps, refused0 = refused, gpio0 = gpio, asleep0 = asleep, at0 = now, ticks0 = ticks;
 }
 
 #endif

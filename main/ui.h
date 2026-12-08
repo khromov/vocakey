@@ -172,9 +172,10 @@ void ui_pwr_notify(TaskHandle_t task);
  * task, one at a time (sleep_gate.c). */
 void ui_quiet(bool quiet);
 
-/* A pin woke the chip from light sleep, and it was not BOOT: the touch chip's
- * report is read now (its pulse may be over before the interrupt can be
- * taken). With interrupts off, from sleep_gate.c's callback. */
+/* A pin ended a light sleep, or the chip refused one, and BOOT is not down:
+ * the touch chip's report is read now (its pulse may be over before the
+ * interrupt can be taken). With interrupts off, from sleep_gate.c's callback;
+ * it asks Halo only, and reads none of the screens' own statics. */
 void ui_touch_woke(void);
 
 #ifdef __cplusplus
