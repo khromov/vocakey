@@ -18,6 +18,9 @@
 //   - The audio path: the codec in standby, I2S stopped, the capture task waiting instead of reading every 5 ms
 //     (audio_capture_dark). A tone or a recording wakes it without waiting for the screen, in about 15 ms, so BOOT
 //     still starts a recording at once, with its tone.
+//   - The touch chip's full-rate scan: dark, it scans by itself, slowly, once it has seen no touch for 2 s
+//     (halo_touch_low_power). A touch still wakes it and the screen, but is noticed later, and a very light, quick tap
+//     may take a second one. Lit or dimmed it scans at full rate, as a touch there presses what it lands on.
 // Wi-Fi, the Bluetooth link and USB stay up, so the chip never sleeps and Halo's own sleep (halo_sleep) is not used.
 //
 // A screen that shows the same picture for hours wears its pixels unevenly, so while dimmed the whole picture sits a
@@ -165,11 +168,14 @@ static void power_tick(float dt) {
   int level = (int)lroundf(low + (pw_shown - low) * k * k);  // the eye: the fade's end is the slow part
   if (pw_mode == PW_DARK) level = 0;
   if (level != pw_sent) halo_brightness(level), pw_sent = level;
-  // Dark: the panel asleep, and with it the audio path (the header). Whatever ends the dark wakes them, demo mode too,
-  // and this frame does not wait for the audio path: it is woken on its own tasks
+  // Dark: the panel asleep, and with it the audio path and the touch chip's full scan (the header). Whatever ends the
+  // dark wakes them, demo mode too, and this frame waits for neither: the audio path is woken on its own tasks, and
+  // the touch chip, if no finger has woken it, by its reset pin on the touch task. Going dark writes the touch chip one
+  // register from here
   const bool awake = pw_mode != PW_DARK;
   if (awake != pw_awake) {
     halo_display_on(awake), pw_awake = awake;
+    halo_touch_low_power(!awake);
     audio_capture_dark(!awake);
   }
   halo_frame_every(pw_mode == PW_DIM || pw_mode == PW_DARK ? PW_STILL_EVERY : 1);

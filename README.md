@@ -220,8 +220,9 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
   On switched off, the screen goes black instead, and the touch that lights it
   presses nothing. The panel then sleeps rather than go on scanning a black
   picture; it lights about a tenth of a second later than a dimmed one does.
-  The microphone and the speaker's codec rest with it. BOOT still starts a
-  dictation at once, with its tone.
+  The microphone and the speaker's codec rest with it, and the touch screen
+  looks for a finger less often: a very light, quick tap on the black screen
+  may take a second one. BOOT still starts a dictation at once, with its tone.
 - **Orientation:** upright by default, with both buttons under your right
   thumb. Display → Rotation also offers upside down, and Automatic, which uses
   the board's accelerometer to pick between the two.
@@ -324,6 +325,7 @@ the build stops and names the patch. The patches:
 | `0010-idle-frame-rate` | Lets a still screen be updated on only every n-th refresh (`halo_frame_every`), woken for the next refresh by anything that changes (`halo_frame_wake`, touch reports, the battery); the TE interrupt wakes the frame task only at the refresh it waits for |
 | `0011-panel-sleep-wake` | With the panel asleep (`halo_display_on(false)`), runs the frames by the clock instead of waiting for a TE that never comes, so a wake goes straight to Sleep Out; keeps Display Off until the whole new picture is in the panel's memory, so the stale one from before the sleep is never shown |
 | `0013-nav-closing` | Says when the one screen over the main one is closing for good (`halo_nav_closing`): a back let go, or the back command. A top-button press is then the main screen's at once (upright, BOOT dictates) instead of waiting out the animation |
+| `0014-touch-low-power-scan` | Lets the app put the touch chip in its own low-power scan while the panel sleeps and the board stays awake (`halo_touch_low_power`), and bring it back as Halo's own sleep does: after its next report if a finger woke it, by its reset pin if not |
 
 ### Build
 

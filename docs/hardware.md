@@ -186,7 +186,7 @@ the two rates match at compile time.
 ## What rests while the screen is dark
 
 With Always On off the screen goes black after its time (`main/ui/ui_power.h`,
-`PW_DARK`), and two things rest with it. Wi-Fi, the Bluetooth link and USB
+`PW_DARK`), and three things rest with it. Wi-Fi, the Bluetooth link and USB
 stay up, and the chip itself does not sleep.
 
 - **The panel** is in Sleep In, and Halo computes a frame only 15 times a
@@ -196,6 +196,11 @@ stay up, and the chip itself does not sleep.
   microphone's amplifier and bias and the references powered down. The capture
   task waits instead of reading a buffer every 5 ms. The chip's datasheet gives
   8 mA running and microamps in standby.
+- **The touch chip's full-rate scan**: with no touch for 2 s the CST820 goes
+  over to its own low-power scan (`0xFE = 0`, Halo's `halo_touch_low_power`).
+  It no longer answers I²C then, until a touch wakes it; the touch is reported
+  as ever, a little later, and a very light, quick tap can be missed. Lit or
+  dimmed it scans at full rate.
 
 **Coming back.** A touch or a button lights the screen as before. The audio
 path is woken by whichever needs it first, the screen lighting, a recording or
@@ -204,7 +209,8 @@ about 15 ms, nearly all of it the codec driver's register writes over I²C at
 100 kHz. A BOOT press out of the dark therefore gets its tone and starts its
 recording 15 ms later than under a lit screen (the clip begins about 123 ms
 after the press instead of 108: when the tone that was really played has died
-away, `core/tonegate.h`).
+away, `core/tonegate.h`). The touch chip, if no finger woke it, is brought out
+of its scan by its reset pin, 170 ms during which the screen is already lit.
 
 **What stays on, and why** (all measured on the board with its own
 microphone, 8 December 2026):
