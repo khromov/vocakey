@@ -36,7 +36,8 @@ static struct {
     bool dark, held;
     bool usb_power, usb_host;
     int64_t usb_since_us;    /* when the cable got power, or the start */
-    int64_t usb_changed_us;  /* when a computer last took the keyboard or let go; 0: never */
+    int64_t usb_seen_us;     /* when a computer last showed on the bus (sleep_gate_usb_seen()); 0: never */
+    bool reset_spent;        /* a reset of the bus was believed, and nothing has been said since (core/sleepgate.h) */
     int64_t ignore_until_us; /* a bring-up build's measuring window; 0: none */
     bool quiet;              /* the loops are slowed and the pins armed */
     bool locked;             /* s_lock is held */
@@ -55,7 +56,7 @@ static uint64_t s_asleep_us;
 static void inputs(sleepgate_in_t *in, int64_t now)
 {
     const int64_t ms = (now - s.usb_since_us) / 1000;
-    const int64_t bus_ms = s.usb_changed_us != 0 ? (now - s.usb_changed_us) / 1000 : UINT32_MAX;
+    const int64_t bus_ms = s.usb_seen_us != 0 ? (now - s.usb_seen_us) / 1000 : UINT32_MAX;
     *in = (sleepgate_in_t){
         .dark         = s.dark,
         .held         = s.held,
@@ -142,17 +143,36 @@ void sleep_gate_dark(bool dark)
     apply();
 }
 
-void sleep_gate_usb(bool power, bool host, int64_t changed_us)
+void sleep_gate_usb(bool power, bool host)
 {
     portENTER_CRITICAL(&s_mux);
     if (power && !s.usb_power) {
         s.usb_since_us = esp_timer_get_time();
+        s.reset_spent  = false;
     }
-    s.usb_power      = power;
-    s.usb_host       = host;
-    s.usb_changed_us = changed_us;
+    s.usb_power = power;
+    s.usb_host  = host;
     portEXIT_CRITICAL(&s_mux);
     apply();
+}
+
+/* From TinyUSB's interrupt handler or its task (hid_kbd.c): the lock at
+ * once, with no asking of the gate (as for a button, below). The quiet ends
+ * at the state machine's next look, if the wait is still running then. */
+void sleep_gate_usb_seen(bool talked)
+{
+    if (s_lock == NULL) {
+        return;
+    }
+    portENTER_CRITICAL_SAFE(&s_mux);
+    if (sleepgate_bus(talked ? SLEEPGATE_BUS_TALK : SLEEPGATE_BUS_RESET, &s.reset_spent)) {
+        s.usb_seen_us = esp_timer_get_time();
+        if (!s.locked) {
+            esp_pm_lock_acquire(s_lock);
+            s.locked = true;
+        }
+    }
+    portEXIT_CRITICAL_SAFE(&s_mux);
 }
 
 /* BOOT's handler can run while the flash cache is off (the GPIO interrupt
@@ -282,12 +302,13 @@ void sleep_gate_command(const char *a)
     inputs(&in, now);
     const uint32_t naps = s_naps, gpio = s_gpio_wakes;
     const uint64_t asleep = s_asleep_us;
-    const bool quiet = s.quiet, locked = s.locked;
+    const bool quiet = s.quiet, locked = s.locked, spent = s.reset_spent;
     portEXIT_CRITICAL(&s_mux);
-    printf("sleep: %s; quiet %d, lock %s; dark %d held %d, usb power %d host %d for %" PRIu32 " ms, changed %" PRIu32
-           " ms ago%s\n",
-           sleepgate_name(sleepgate(&in)), quiet, locked ? "held" : "free", in.dark, in.held, in.usb_power,
-           in.usb_host, in.usb_power_ms, in.usb_bus_ms, in.usb_ignored ? ", ignored" : "");
+    printf("sleep: %s; quiet %d, lock %s; dark %d held %d, usb host %d power %d for %" PRIu32 " ms, a computer on the bus %"
+           PRIu32 " ms ago%s%s\n",
+           sleepgate_name(sleepgate(&in)), quiet, locked ? "held" : "free", in.dark, in.held, in.usb_host,
+           in.usb_power, in.usb_power_ms, in.usb_bus_ms, spent ? " (by a reset, the next not believed)" : "",
+           in.usb_ignored ? ", ignored" : "");
     const double secs = (now - at0) / 1e6;
     printf("sleep: in %.1f s: %" PRIu32 " naps (%.1f/s, %.1f ms each), asleep %.1f %%, %" PRIu32
            " woken by a pin; since the start %" PRIu32 " naps, %.1f s\n",

@@ -14,17 +14,20 @@
  *     when a computer enumerates what was just plugged in. A charger never
  *     does, and after that wait the cable is taken for a charger's: power on
  *     the cable alone does not keep the chip awake;
- *   - not for the same few moments after a computer let go of the keyboard
- *     with the cable still in: one that resets the bus (as it wakes up, or a
- *     KVM switching) unconfigures the keyboard and configures it again a
- *     moment later, and must find it awake for that;
+ *   - not for the same few moments after a computer last showed on the bus:
+ *     a reset, a request, the keyboard configured or let go of. A computer
+ *     that is enumerating the keyboard, or one that resets the bus (as it
+ *     wakes up, or a KVM switching) and configures it again a moment later,
+ *     must find it awake throughout;
  *   - not while a hardware button is down or being debounced.
  *
- * "A computer has the keyboard" is the caller's to know: it enumerated the
- * keyboard, and the cable has had power ever since (a cable pulled out leaves
- * the USB stack believing it is still configured). A bring-up build, which
- * has no USB keyboard, takes any cable with power for its console's
- * computer.
+ * "A computer has the keyboard" is the caller's to know, and to stop
+ * believing: it enumerated the keyboard, and the cable has not been without
+ * power since (a cable pulled out leaves the USB stack saying "configured").
+ * The caller lets go of it only once the power is surely gone, not at one
+ * reading of the power chip that says so: while it holds, nothing else is
+ * asked, the power least of all. A bring-up build, which has no USB keyboard,
+ * takes any cable with power for its console's computer.
  *
  * Everything except the button is what "quiet" means (sleepgate_quiet): the
  * state in which the firmware's own polling loops slow down or wait for
@@ -46,10 +49,10 @@
 typedef struct {
     bool dark;             /* the screen is black: the panel is asleep */
     bool held;             /* a hardware button is down, or its press not yet dealt with */
-    bool usb_power;        /* power on the USB cable */
-    bool usb_host;         /* a computer has the keyboard (above); means nothing without usb_power */
+    bool usb_host;         /* a computer has the keyboard (above) */
+    bool usb_power;        /* power on the USB cable, as the power chip last read */
     uint32_t usb_power_ms; /* for how long the cable has had power, or the board has been up if less */
-    uint32_t usb_bus_ms;   /* since a computer last configured the keyboard or let go of it (never: a long time) */
+    uint32_t usb_bus_ms;   /* since a computer last showed on the bus (never: a long time) */
     bool usb_ignored;      /* a bring-up build's measuring window: the cable is taken for a charger's */
 } sleepgate_in_t;
 
@@ -57,7 +60,7 @@ typedef enum {
     SLEEPGATE_SLEEP,    /* nothing is in the way */
     SLEEPGATE_LIT,      /* the screen is lit or dimmed */
     SLEEPGATE_USB_HOST, /* a computer has the keyboard */
-    SLEEPGATE_USB_NEW,  /* the cable has just got power, or its computer just let go: one may be about to enumerate */
+    SLEEPGATE_USB_NEW,  /* the cable has just got power, or a computer just showed on the bus: one may be enumerating */
     SLEEPGATE_HELD,     /* a button */
 } sleepgate_t;
 
@@ -66,6 +69,28 @@ sleepgate_t sleepgate(const sleepgate_in_t *in);
 
 /* Quiet: sleep is allowed, or only a button is in the way. */
 bool sleepgate_quiet(const sleepgate_in_t *in);
+
+/* A sign of a computer on the bus, for usb_bus_ms: is it believed?
+ *
+ * A request, or the keyboard configured or let go of, always: nothing but a
+ * computer makes those. A reset of the bus is a computer's first word to a
+ * keyboard, and worth waking up for at once (its first request follows
+ * within milliseconds, and may not be repeated for seconds). But a reset is
+ * no more than both data lines low for a while, and what the lines of a
+ * charger or a power-only cable look like to a controller that is switched
+ * off and on around every sleep was not measured. So a reset is believed
+ * once: after one, the next are not until a computer has talked or the cable
+ * has had its power anew. A cable that only looks like a computer then costs
+ * one wait of SLEEPGATE_USB_SETTLE_MS a plug, and cannot keep the chip
+ * awake. */
+typedef enum {
+    SLEEPGATE_BUS_RESET, /* the bus was reset */
+    SLEEPGATE_BUS_TALK,  /* a request; the keyboard configured, or let go of */
+} sleepgate_bus_t;
+
+/* Whether `sign` is a computer on the bus. `reset_spent` is the caller's to
+ * keep: false at the start, and set false again when the cable gets power. */
+bool sleepgate_bus(sleepgate_bus_t sign, bool *reset_spent);
 
 /* For the log */
 const char *sleepgate_name(sleepgate_t why);

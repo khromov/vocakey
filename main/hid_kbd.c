@@ -14,10 +14,10 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_system.h"
-#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "psram_task.h"
+#include "sleep_gate.h"
 #include "soc/rtc_cntl_reg.h"
 #include "soc/rtc_cntl_struct.h"
 #include "stt_client.h"
@@ -67,12 +67,21 @@ static volatile uint32_t s_usb_mounts;
 static volatile bool s_bluetooth = true;
 static volatile bool s_usb_power = true;
 
-/* A computer has enumerated the keyboard and the cable has had power since
- * (hid_kbd_usb_host()). Set and cleared by TinyUSB's task as a host configures
- * the keyboard or lets go of it, cleared by the state machine's when the power
- * goes: after that TinyUSB still says "mounted", of a computer that is gone. */
+/* A computer has the keyboard on the cable (hid_kbd_usb_host()): one
+ * configured it, and the cable has not been without power since. Set and
+ * cleared by TinyUSB's task as a host configures the keyboard or lets go of
+ * it. Cleared by the state machine's task too, but only once the cable is
+ * surely out: after an unplug TinyUSB still says "mounted", of a computer
+ * that is gone, and a host configures the keyboard once, so a flag cleared on
+ * a wrong reading would stay wrong for as long as that computer has it. */
 static volatile bool s_usb_host;
-static volatile int64_t s_usb_changed_us; /* when it was last set or cleared by a computer (hid_kbd_usb_changed_us()) */
+/* The looks at the cable's power in a row that found none
+ * (hid_kbd_set_usb_power(), the state machine's task only). One is not an
+ * unplug: the power chip can read low for a moment, a read can fail, and the
+ * reading can be from just before the cable went in. USB_UNPLUG_LOOKS of
+ * them, half a second apart, are. */
+#define USB_UNPLUG_LOOKS 2
+static uint8_t s_usb_absent;
 
 /* Set at boot, before the typing task exists, and by the state machine when
  * the settings change, which it applies only in a quiet state (sm_is_quiet()),
@@ -84,6 +93,7 @@ static void type_task(void *arg);
 
 #if CONFIG_VOCAKEY_ENABLE_HID
 
+#include "device/dcd.h" /* DCD_EVENT_*, for tud_event_hook_cb() */
 #include "tinyusb.h"
 #include "tinyusb_cdc_acm.h"
 #include "tinyusb_console.h"
@@ -112,13 +122,36 @@ static void usb_event(tinyusb_event_t *event, void *arg)
     (void)arg;
     if (event->id == TINYUSB_EVENT_ATTACHED || event->id == TINYUSB_EVENT_DETACHED) {
         /* Whatever the power chip last said of the cable: a computer that
-         * configures the keyboard is on it. */
+         * configures the keyboard is on it. The gate is told at once, not at
+         * the state machine's next look (tud_event_hook_cb() has told it of
+         * the requests before this one, too). */
         s_usb_host = event->id == TINYUSB_EVENT_ATTACHED;
-        s_usb_changed_us = esp_timer_get_time();
+        sleep_gate_usb_seen(true);
         s_usb_mounts++;
         /* A line half written by one computer is not finished by the next
          * one's line ending (console_rx, on this same task). */
         updreq_init(&s_updreq);
+    }
+}
+
+/* TinyUSB's own hook for everything its controller reports, from the
+ * interrupt handler: a reset of the bus or a request (SETUP) is a computer on
+ * the cable, now. The sleep gate is told at once and keeps the chip awake for
+ * the few seconds an enumeration takes: without that, a chip that happened to
+ * be awake for the computer's first request would be asleep for its second
+ * (USB does not run in light sleep), until the state machine next looked.
+ * A request is only ever a computer's; a reset is believed once
+ * (core/sleepgate.h). Not a resume: it is of a computer that has the keyboard
+ * already, for which the chip is awake anyway. Nothing for the reports the
+ * keyboard itself sends. */
+void tud_event_hook_cb(uint8_t rhport, uint32_t eventid, bool in_isr)
+{
+    (void)rhport;
+    (void)in_isr;
+    if (eventid == DCD_EVENT_SETUP_RECEIVED) {
+        sleep_gate_usb_seen(true);
+    } else if (eventid == DCD_EVENT_BUS_RESET) {
+        sleep_gate_usb_seen(false);
     }
 }
 
@@ -393,13 +426,13 @@ hid_link_t hid_kbd_link(void) { return link_of(hid_kbd_host()); }
 void hid_kbd_set_bluetooth(bool on) { s_bluetooth = on; }
 void hid_kbd_set_usb_power(bool present)
 {
-    s_usb_power = present;
-    if (!present) {
-        s_usb_host = false;
+    s_usb_power = present; /* typing over USB stops at the first look that finds none, as it always did */
+    if (present) {
+        s_usb_absent = 0;
+    } else if (s_usb_absent < USB_UNPLUG_LOOKS && ++s_usb_absent == USB_UNPLUG_LOOKS) {
+        s_usb_host = false; /* unplugged: once, as the count gets there, not at every look after */
     }
 }
-
-int64_t hid_kbd_usb_changed_us(void) { return s_usb_changed_us; }
 
 bool hid_kbd_usb_host(void)
 {
@@ -413,8 +446,9 @@ bool hid_kbd_usb_host(void)
      * sees the port come and go every few tens of milliseconds gives up on
      * it; if the chip then took the computer for gone and slept on, the
      * port would never come back. Seen on the board, after a measuring
-     * window of seven minutes. */
-    return true;
+     * window of seven minutes. So: the cable has power, by the same count
+     * that makes an unplug above. */
+    return s_usb_absent < USB_UNPLUG_LOOKS;
 #endif
 }
 

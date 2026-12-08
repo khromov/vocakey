@@ -468,11 +468,11 @@ static void sm_task(void *arg)
             const bool vbus = pmic_vbus_present();
             hid_kbd_set_usb_power(vbus); /* before asking who is there: it is part of the answer */
             /* With a computer on the cable the chip does not sleep, and for
-             * a few seconds after the cable gets power or its computer lets
-             * go, while one may still enumerate the keyboard: this is what
-             * tells the gate, and what lets it see that wait run out. */
-            const bool computer = hid_kbd_usb_host(); /* before its time: one that lets go in between is seen next tick */
-            sleep_gate_usb(vbus, computer, hid_kbd_usb_changed_us());
+             * a few seconds after the cable gets power or a computer shows
+             * on the bus, while one may still enumerate the keyboard: this
+             * is what tells the gate of the cable, and what lets it see
+             * those waits run out. */
+            sleep_gate_usb(vbus, hid_kbd_usb_host());
             ui_set_usb(vbus);
             ui_set_ble((int)ble_kbd_status());
             const bool usb_now = hid_kbd_mounted();

@@ -61,20 +61,18 @@ void hid_kbd_set_bluetooth(bool on);
  * enumerated us" is only believed while there is power on the cable. */
 void hid_kbd_set_usb_power(bool present);
 
-/* A computer has the keyboard on the cable: one enumerated it, and the cable
- * has had power ever since, as far as hid_kbd_set_usb_power() was told (it is
- * asked twice a second: a cable moved from a computer to a charger faster
- * than that still reads as the computer). True while that computer sleeps,
- * too. In a bring-up build, which has no USB keyboard: always, so that any
- * power on the cable is its console's computer. For the sleep gate
- * (sleep_gate.h); typing asks hid_kbd_host(). */
+/* A computer has the keyboard on the cable: one configured it, and the cable
+ * has not been without power since. "Without power" takes two looks in a row
+ * by hid_kbd_set_usb_power() (it is asked twice a second), so one reading of
+ * the power chip that is wrong, or older than the cable, never makes a
+ * computer that is there go away; a cable moved from a computer to a charger
+ * within a second still reads as the computer. True while that computer
+ * sleeps, too. In a bring-up build, which has no USB keyboard: the cable has
+ * power, by the same two looks, so that any powered cable is its console's
+ * computer. For the sleep gate (sleep_gate.h), which TinyUSB's task and
+ * interrupt handler also tell directly of a computer on the bus
+ * (sleep_gate_usb_seen()); typing asks hid_kbd_host(). */
 bool hid_kbd_usb_host(void);
-
-/* When a computer last configured the keyboard or let go of it, on the
- * esp_timer clock; 0 if none ever did. One that resets the bus (waking up, a
- * KVM) lets go and configures it again a moment later: the sleep gate waits
- * for that. */
-int64_t hid_kbd_usb_changed_us(void);
 
 /* Types `utf8` on the typing task and posts EV_TYPE_DONE, or EV_TYPE_ABORT if
  * the host went away mid-string. Safe to call from the state machine task. */

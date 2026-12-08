@@ -23,7 +23,8 @@
  *   - the frame task, every frame: whether the screen is dark (ui_power.h);
  *   - the state machine's tick, twice a second: the USB cable (power, and
  *     whether a computer has the keyboard). Also what notices that the wait
- *     after new power is over;
+ *     after new power is over. TinyUSB tells of a computer on the bus itself,
+ *     the moment it shows (sleep_gate_usb_seen());
  *   - the button task and BOOT's interrupt: a button is being dealt with.
  */
 #pragma once
@@ -46,11 +47,19 @@ esp_err_t sleep_gate_init(void);
  * nothing changed. */
 void sleep_gate_dark(bool dark);
 
-/* The USB cable: power on it, whether a computer has the keyboard
- * (core/sleepgate.h says what that means), and when one last took it or let
- * go of it (esp_timer; 0: never). Call it again while nothing changes: the
- * waits after new power and after a computer let go are counted from here. */
-void sleep_gate_usb(bool power, bool host, int64_t changed_us);
+/* The USB cable: power on it as the power chip last read, and whether a
+ * computer has the keyboard (core/sleepgate.h says what that means, and that
+ * it is the caller's to stop believing). Call it again while nothing changes:
+ * the waits after new power and after a computer showed on the bus are seen
+ * to run out from here. */
+void sleep_gate_usb(bool power, bool host);
+
+/* A computer has just shown on the bus. `talked`: a request, or the keyboard
+ * configured or let go of; false: only a reset of the bus, which is believed
+ * once (core/sleepgate.h). The chip is awake from this call on, for the few
+ * seconds an enumeration takes and for as long as each next call renews
+ * them. From an interrupt handler or a task (TinyUSB's, hid_kbd.c). */
+void sleep_gate_usb_seen(bool talked);
 
 /* A hardware button is down or being debounced, or its press is still being
  * acted on: no sleep meanwhile. The first from BOOT's interrupt handler, the

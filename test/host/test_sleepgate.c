@@ -24,10 +24,7 @@ TEST_MAIN("sleepgate", {
         sleepgate_in_t in = dark();
         CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_SLEEP);
         CHECK(sleepgate_quiet(&in));
-        /* A computer the USB stack still believes in, from before the cable was pulled, is nobody */
-        in.usb_host = true;
-        CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_SLEEP);
-        /* ...however long ago the power went */
+        /* How long ago the power went does not matter */
         in.usb_power_ms = 100;
         CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_SLEEP);
     }
@@ -46,7 +43,7 @@ TEST_MAIN("sleepgate", {
         CHECK(!sleepgate_quiet(&in));
     }
 
-    /* --- a computer has the keyboard: awake, for as long as it does --- */
+    /* --- a computer has the keyboard: awake, for as long as the caller says it does --- */
     {
         sleepgate_in_t in = cable(10);
         in.usb_host = true;
@@ -56,8 +53,13 @@ TEST_MAIN("sleepgate", {
         CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_USB_HOST);
         in.usb_power_ms = UINT32_MAX;
         CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_USB_HOST);
-        /* The cable pulled: asleep at once */
+        /* One reading of the power chip that says "no power" (a dip, a read that failed, the reading taken a moment
+         * before the cable went in) is not the cable pulled: the computer is still there, and still polling */
         in.usb_power = false;
+        CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_USB_HOST);
+        CHECK(!sleepgate_quiet(&in));
+        /* The caller is sure the cable is out, and lets go of the computer: asleep */
+        in.usb_host = false;
         CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_SLEEP);
     }
 
@@ -73,13 +75,19 @@ TEST_MAIN("sleepgate", {
         CHECK(sleepgate_quiet(&in));
         in.usb_power_ms = UINT32_MAX;
         CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_SLEEP);
-        /* A computer after all (the charger was a hub whose computer woke up): awake again */
-        in.usb_host = true;
+        /* A computer after all (the charger was a hub whose computer woke up): awake from its first sign on the bus,
+         * through the enumeration, and for as long as it has the keyboard */
+        in.usb_bus_ms = 0;
+        CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_USB_NEW);
+        in.usb_bus_ms = 300;
+        in.usb_host   = true;
+        CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_USB_HOST);
+        in.usb_bus_ms = UINT32_MAX;
         CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_USB_HOST);
     }
 
-    /* --- a computer lets go of the keyboard with the cable in (it resets the bus as it wakes): awake for as long as
-     * new power would be, for it to configure the keyboard again --- */
+    /* --- a computer showed on the bus (a reset, a request; or it let go of the keyboard, as one that resets the bus
+     * on waking does): awake for as long as new power would be, for it to configure the keyboard --- */
     {
         sleepgate_in_t in = cable(3600000);
         in.usb_bus_ms = 0;
@@ -90,14 +98,15 @@ TEST_MAIN("sleepgate", {
         /* It did */
         in.usb_host = true;
         CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_USB_HOST);
-        /* It did not: the cable is a charger's after all */
-        in.usb_host = false;
+        /* It did not, and went quiet: the cable is a charger's after all */
+        in.usb_host   = false;
         in.usb_bus_ms = SLEEPGATE_USB_SETTLE_MS;
         CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_SLEEP);
-        /* The cable pulled a moment after the computer let go: nothing to wait for */
+        /* A computer on the bus is a computer, whatever the power chip's last reading says of the cable (the reading
+         * can be half a second old, and the computer is quicker than that) */
         in.usb_bus_ms = 10;
-        in.usb_power = false;
-        CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_SLEEP);
+        in.usb_power  = false;
+        CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_USB_NEW);
         /* The measuring window ignores this too */
         in.usb_power = in.usb_ignored = true;
         CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_SLEEP);
@@ -126,6 +135,7 @@ TEST_MAIN("sleepgate", {
     {
         sleepgate_in_t in = cable(10);
         in.usb_host = in.usb_ignored = true;
+        in.usb_bus_ms = 0;
         CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_SLEEP);
         CHECK(sleepgate_quiet(&in));
         in.held = true;
@@ -137,6 +147,31 @@ TEST_MAIN("sleepgate", {
         in = dark();
         in.usb_ignored = true;
         CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_SLEEP);
+    }
+
+    /* --- a sign of a computer on the bus: a request always is one, a reset once --- */
+    {
+        bool spent = false;
+        /* A computer turns up on a cable that had power all along: its reset, then its requests */
+        CHECK(sleepgate_bus(SLEEPGATE_BUS_RESET, &spent));
+        CHECK(spent);
+        CHECK(sleepgate_bus(SLEEPGATE_BUS_TALK, &spent));
+        CHECK(!spent);
+        CHECK(sleepgate_bus(SLEEPGATE_BUS_TALK, &spent));
+        /* ...and it resets the bus again (as it wakes up): believed again, since it has talked in between */
+        CHECK(sleepgate_bus(SLEEPGATE_BUS_RESET, &spent));
+        /* Resets with nothing said after them are not a computer: the first counted, the rest do not */
+        CHECK(!sleepgate_bus(SLEEPGATE_BUS_RESET, &spent));
+        CHECK(!sleepgate_bus(SLEEPGATE_BUS_RESET, &spent));
+        CHECK(spent);
+        /* A request is believed whatever came before it, and makes the next reset count */
+        CHECK(sleepgate_bus(SLEEPGATE_BUS_TALK, &spent));
+        CHECK(sleepgate_bus(SLEEPGATE_BUS_RESET, &spent));
+        CHECK(!sleepgate_bus(SLEEPGATE_BUS_RESET, &spent));
+        /* The cable out and in again (the caller clears it when the power comes): one more */
+        spent = false;
+        CHECK(sleepgate_bus(SLEEPGATE_BUS_RESET, &spent));
+        CHECK(!sleepgate_bus(SLEEPGATE_BUS_RESET, &spent));
     }
 
     /* --- every answer has a name for the log --- */
