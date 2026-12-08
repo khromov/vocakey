@@ -220,6 +220,9 @@ microphone, 8 December 2026):
   the dark, and the recording behind it, would come that much later. Its
   enable goes low while the codec powers down and straight back up. About
   3–4 mA by its datasheet: the price of a tone that is on time.
+  `CONFIG_VOCAKEY_DARK_AMP_OFF` switches it off with the codec instead, for
+  whoever prefers the milliamps: the first tone out of the dark then comes
+  about 190 ms after its press, and the recording as much later.
 - **ALDO1**, the codec's analog rail and the microphone's supply. With the
   rail cut for a minute, the microphone came back 700 counts off its level
   100 ms after the wake and still 370 off at 120 ms; with it left on, 130 and

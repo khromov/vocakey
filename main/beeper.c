@@ -160,8 +160,9 @@ static void beep_task(void *arg)
             ESP_LOGW(TAG, "the audio path did not wake; tone dropped");
             continue;
         }
-        /* Going to sleep starts the amplifier again (board.c). A tone asked
-         * for in the moment after would not be heard: not before it is up. */
+        /* Going to sleep starts the amplifier again (board.c; or waking
+         * does, if it is set to sleep too). A tone asked for in the moment
+         * after would not be heard: not before it is up. */
         const int64_t amp_us = board_amp_ready_us() - esp_timer_get_time();
         if (amp_us > 0) {
             vTaskDelay(pdMS_TO_TICKS(amp_us / 1000 + 1));

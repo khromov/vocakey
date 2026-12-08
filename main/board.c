@@ -329,6 +329,7 @@ esp_err_t board_audio_sleep(void)
     (void)i2s_channel_disable(s_rx);
     (void)i2s_channel_disable(s_tx);
     s_rx_on = s_tx_on = false;
+#if !CONFIG_VOCAKEY_DARK_AMP_OFF
     /* The amplifier back on, behind the driver. Off, the first tone after a
      * wake could not sound for AMP_START_US: a press out of the dark would get
      * its tone, and its recording its start, that much later. It went down
@@ -336,6 +337,7 @@ esp_err_t board_audio_sleep(void)
      * output, and it starts again now, with nothing to play. */
     (void)gpio_set_level(PA_ENABLE_GPIO, 1);
     s_amp_ready_us = esp_timer_get_time() + AMP_START_US;
+#endif
     s_asleep = true;
     return ESP_OK;
 }
@@ -397,6 +399,10 @@ esp_err_t board_audio_wake(void)
         ESP_LOGE(TAG, "the codec did not start again (%d)", cerr);
         return ESP_FAIL;
     }
+#if CONFIG_VOCAKEY_DARK_AMP_OFF
+    /* The amplifier slept too, and the driver's start has just enabled it. */
+    s_amp_ready_us = esp_timer_get_time() + AMP_START_US;
+#endif
     s_asleep = false;
     return ESP_OK;
 }

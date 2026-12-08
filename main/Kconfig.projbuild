@@ -59,6 +59,21 @@ menu "VocaKey"
             this off there is nothing to wait for, and a recording starts at
             the press.
 
+    config VOCAKEY_DARK_AMP_OFF
+        bool "Switch the speaker's amplifier off too while the screen is dark"
+        default n
+        help
+            While the screen is dark the codec and I2S are off (main/board.h).
+            The speaker's amplifier (NS4150B) stays enabled, 3 to 4 mA by its
+            datasheet, because it takes 160 ms from its enable to its first
+            sound: a tone written sooner is not heard.
+
+            With this on it goes off with the codec. The first tone after the
+            dark then waits for it: measured, a press out of the dark gets
+            its tone about 210 ms after the press instead of 25, and its
+            recording begins 302 ms after the press instead of 122. Under a
+            lit or dimmed screen nothing changes either way.
+
     config VOCAKEY_AUDIO_LEVEL
         bool "Level each dictation before it is uploaded"
         default y

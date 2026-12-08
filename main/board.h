@@ -78,7 +78,8 @@ esp_codec_dev_handle_t board_codec_speaker(void);
  * 100 ms after the wake and 370 off at 120 ms, against 130 and 45 with it
  * left on (the capsule and its coupling settle again), for a rail that
  * carries next to nothing while the chip is in standby. The speaker's
- * amplifier stays enabled too: it takes 160 ms to start (board.c).
+ * amplifier stays enabled too, unless CONFIG_VOCAKEY_DARK_AMP_OFF says
+ * otherwise: it takes 160 ms to start (board.c).
  *
  * board_audio_wake() takes about 15 ms, nearly all of it the codec driver's
  * register writes at 100 kHz. The speaker plays a tone written right behind
@@ -91,8 +92,10 @@ esp_err_t board_audio_sleep(void);
 esp_err_t board_audio_wake(void);
 
 /* When the speaker's amplifier passes sound, on the esp_timer clock: in the
- * past, except for a moment after board_audio_sleep(), which starts it again.
- * A tone written before it would not be heard. */
+ * past, except for a moment after board_audio_sleep(), which starts it again
+ * (with CONFIG_VOCAKEY_DARK_AMP_OFF: after board_audio_wake(), which then
+ * does). A tone written before it would not be heard. For whoever holds the
+ * path (audio_path_take()). */
 int64_t board_amp_ready_us(void);
 
 /* When board_audio_wake() last started the microphone's channel, on the
