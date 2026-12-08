@@ -159,7 +159,7 @@ index f1214db..68b2dc6 100644
 -  delay(5);
  }
 diff --git a/libraries/Halo/src/halo_touch.cpp b/libraries/Halo/src/halo_touch.cpp
-index c83303d..331a0d5 100644
+index c83303d..cfcecaf 100644
 --- a/libraries/Halo/src/halo_touch.cpp
 +++ b/libraries/Halo/src/halo_touch.cpp
 @@ -29,6 +29,7 @@
@@ -226,14 +226,26 @@ index c83303d..331a0d5 100644
  uint8_t ht_rev() {
    return rev;
  }
-@@ -231,16 +259,32 @@ static void touch_wake_reset() {
+@@ -231,16 +259,44 @@ static void touch_wake_reset() {
    if (go) halo_stay_awake(false);
  }
  
-+// The pin's interrupt back on after a report taken by level (tp_isr). The flag it left first: a pulse still low, or a
-+// new one, sets it again at once, and that report is read too
++// The pin's interrupt back on after a report taken by level (tp_isr). Not while the pin is still low: armed then, it
++// fires at once for the report that was just read, and the task would read it again and again for as long as the pin
++// stays down, at its priority, with nothing below it run. The chip's pulse is about a millisecond, so the first wait
++// is normally all; behind a pin that stays low (a chip that holds it, or does not answer) each wait is twice the one
++// before, up to an eighth of a second. The first look that finds the pin high ends that. The flag is cleared before
++// arming: a new pulse sets it again, and that report is read too
++static uint8_t tp_low;  // waits in a row that ended with the pin still low (the touch task's own)
++
 +static void tp_rearm() {
 +  if (!tp_fired) return;
++  if (gpio_get_level((gpio_num_t)HALO_PIN_TP_INT)) tp_low = 0;
++  else {
++    vTaskDelay(pdMS_TO_TICKS(2u << tp_low));  // 2 ms ... 128 ms
++    if (gpio_get_level((gpio_num_t)HALO_PIN_TP_INT)) tp_low = 0;
++    else if (tp_low < 6) tp_low++;
++  }
 +  portENTER_CRITICAL(&tp_mux);
 +  if (tp_fired && tp_level) {
 +    tp_fired = false;
@@ -260,7 +272,7 @@ index c83303d..331a0d5 100644
        if (hist_n) release("timeout");
        continue;
      }
-@@ -415,6 +459,36 @@ void ht_touch_low_power(bool on, bool reset) {
+@@ -415,6 +471,36 @@ void ht_touch_low_power(bool on, bool reset) {
    if (!on && reset) ht_kick();  // the touch task: now, not when its wait runs out
  }
  
@@ -297,7 +309,7 @@ index c83303d..331a0d5 100644
  // The same for a sketch whose board never sleeps (Halo.h). A finger down: the chip is awake and reporting, and as after
  // a sleep that a touch ended, a report is read now, for the setting to go out behind it. No finger: the chip is in its
  // low-power scan (or about to be, within the 2 s), and only its reset pin brings it out
-@@ -469,6 +543,8 @@ bool ht_begin() {
+@@ -469,6 +555,8 @@ bool ht_begin() {
    halo_command("pwr", [](const char *a) {  // pwr / pwr long / pwr edge — the same as the PWR button
      __atomic_fetch_or(&pwr_ev, strstr(a, "long") ? HALO_PWR_LONG : strstr(a, "edge") ? HALO_PWR_EDGE : HALO_PWR_CLICK,
                        __ATOMIC_RELAXED);
