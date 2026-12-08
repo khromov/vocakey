@@ -85,10 +85,11 @@ void audio_path_give(void);
 bool audio_capture_asleep(void);
 
 /* After a wake, the microphone's first samples are the ADC coming up, clicks
- * of up to a fifth of full scale for 25 ms (measured, board.h). Nothing from
- * before this long after the wake goes into a clip. What is left then is the
- * level settling, slowly enough for the level stage's 100 Hz high-pass and
- * 50 ms fade-in to take out. */
+ * of up to a fifth of full scale for 20 ms from when it is powered (measured,
+ * board.h). Nothing from before this long after that goes into a clip,
+ * however long the wake itself took. What is left then is the level settling,
+ * slowly enough for the level stage's 100 Hz high-pass and 50 ms fade-in to
+ * take out. */
 #define AUDIO_WAKE_SETTLE_MS 30
 
 void audio_record_begin(void); /* reset cursor, start appending */

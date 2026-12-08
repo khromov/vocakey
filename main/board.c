@@ -1,6 +1,7 @@
 #include "board.h"
 
 #include <stdbool.h>
+#include <string.h>
 
 #include "core/tonegate.h"
 #include "driver/gpio.h"
@@ -22,8 +23,8 @@ static const char *TAG = "board";
 #define I2S_DIN   10 /* microphone -> codec ADC -> ESP32 */
 
 /* The NS4150B speaker amplifier's enable line, active high. The codec driver
- * switches it with the DAC, and board_audio_sleep() puts it back up behind
- * the driver; nothing else may drive this pin. */
+ * raises it when it opens the DAC; after that only board_audio_sleep() and
+ * board_audio_wake() drive it, and nothing else may. */
 #define PA_ENABLE_GPIO 46
 
 /* From its enable going high until the amplifier passes sound. Measured on
@@ -42,11 +43,7 @@ static i2s_chan_handle_t s_tx, s_rx;
 static bool s_tx_on, s_rx_on;
 static const audio_codec_data_if_t *s_data_if;
 static esp_codec_dev_handle_t s_mic, s_spk;
-/* The codec driver's own instance behind each handle: board_audio_sleep()
- * and board_audio_wake() switch the chip through them. */
-static const audio_codec_if_t *s_mic_if, *s_spk_if;
-static bool s_asleep;         /* between board_audio_sleep() and board_audio_wake() */
-static int64_t s_amp_ready_us; /* the amplifier passes sound from here on (board_amp_ready_us()) */
+static bool s_asleep; /* between board_audio_sleep() and a board_audio_wake() that worked */
 
 /* 18 buffers of 5 ms: the same 90 ms the driver's default of 6 x 15 ms gave
  * the microphone to ride out a stalled reader, in the same internal RAM. */
@@ -61,7 +58,11 @@ static uint32_t s_rx_done;    /* buffers finished since the channel was made */
 static uint32_t s_rx_dropped; /* of those, thrown away unread */
 static int64_t s_rx_done_at[RX_TIMES];
 static miclock_t s_miclock;
-static int64_t s_rx_started_us; /* when board_audio_wake() last started the channel; 0: running since boot */
+/* Two moments other tasks ask for (board_amp_ready_us(), board_adc_on_us()),
+ * written by whoever puts the path to sleep or wakes it; 64-bit, so under the
+ * same lock. */
+static int64_t s_amp_ready_us; /* the amplifier passes sound from here on */
+static int64_t s_adc_on_us;    /* board_audio_wake() last powered the ADC up; 0: up since boot */
 
 static bool on_rx_done(i2s_chan_handle_t chan, i2s_event_data_t *event, void *ctx)
 {
@@ -216,7 +217,7 @@ esp_err_t board_audio_init(void)
  * the I2S slave (master_mode false), clocked from our MCLK (use_mclk), with an
  * analog microphone. */
 static esp_codec_dev_handle_t new_es8311(const char *what, esp_codec_dec_work_mode_t mode,
-                                         esp_codec_dev_type_t dev_type, const audio_codec_if_t **codec)
+                                         esp_codec_dev_type_t dev_type)
 {
     if (board_audio_init() != ESP_OK) {
         return NULL;
@@ -278,9 +279,7 @@ static esp_codec_dev_handle_t new_es8311(const char *what, esp_codec_dec_work_mo
         if (gpio_if != NULL) {
             audio_codec_delete_gpio_if(gpio_if);
         }
-        codec_if = NULL;
     }
-    *codec = codec_if;
     return dev;
 }
 
@@ -288,7 +287,7 @@ esp_codec_dev_handle_t board_codec_microphone(void)
 {
     if (s_mic == NULL) {
         /* The chip in both directions, exposed as an input device. */
-        s_mic = new_es8311("microphone", ESP_CODEC_DEV_WORK_MODE_BOTH, ESP_CODEC_DEV_TYPE_IN, &s_mic_if);
+        s_mic = new_es8311("microphone", ESP_CODEC_DEV_WORK_MODE_BOTH, ESP_CODEC_DEV_TYPE_IN);
     }
     return s_mic;
 }
@@ -299,9 +298,107 @@ esp_codec_dev_handle_t board_codec_speaker(void)
         /* The DAC only, but registered as an IN_OUT device, as Waveshare's
          * reference code does; this is the configuration the board is known
          * to work in alongside the microphone. */
-        s_spk = new_es8311("speaker", ESP_CODEC_DEV_WORK_MODE_DAC, ESP_CODEC_DEV_TYPE_IN_OUT, &s_spk_if);
+        s_spk = new_es8311("speaker", ESP_CODEC_DEV_WORK_MODE_DAC, ESP_CODEC_DEV_TYPE_IN_OUT);
     }
     return s_spk;
+}
+
+/* ---- The audio path asleep and awake (board.h) ----
+ *
+ * The ES8311 is put in standby and brought back register by register from
+ * here, with every transfer's result looked at, and not through its driver's
+ * enable(), which cannot be relied on once a transfer fails
+ * (espressif/esp_codec_dev 1.5.11, device/es8311/es8311.c):
+ *   - a standby that fails leaves the driver taking the chip for enabled, and
+ *     its next enable does nothing;
+ *   - a start that fails and is tried again leaves the driver's table of
+ *     which half is in use wrong for good, and the chip is never powered
+ *     down again;
+ *   - the start drops the result of its first two writes (the state machine
+ *     and the clocks), and of the write that takes the DAC's mute off;
+ *   - esp_codec_dev_set_out_vol() and esp_codec_dev_set_in_gain() return OK
+ *     whatever became of their write.
+ * The I2C bus is shared and a transfer on it does fail now and then (pmic.c
+ * and Halo both retry theirs). So the driver's bookkeeping is left alone, as
+ * it is from boot (both halves enabled), and the chip's registers are this
+ * file's while the path sleeps. */
+
+/* The standby, write for write as the driver's es8311_suspend(): the two
+ * volumes down, the ADC, the DAC and the microphone's input off, the analog
+ * side and its references off, the state machine and the clocks stopped. */
+static const struct {
+    uint8_t reg, val;
+} CODEC_STANDBY[] = {
+    {0x32, 0x00}, {0x17, 0x00}, {0x0E, 0xFF}, {0x12, 0x02}, {0x14, 0x00}, {0x0D, 0xFA}, {0x15, 0x00}, {0x02, 0x10},
+    {0x00, 0x00}, {0x00, 0x1F}, {0x01, 0x30}, {0x01, 0x00}, {0x45, 0x00}, {0x0D, 0xFC}, {0x02, 0x00},
+};
+
+/* Every register the standby changes, and two more, in the order they are
+ * written back: the driver's own order of starting the chip (es8311_start()),
+ * behind the clock divider it sets when a handle is opened. They are read
+ * before the standby and written back after it, so what comes back is what
+ * the driver had set up: this file does not know the values.
+ *   0x02 clock divider    0x00 state machine    0x01 clocks
+ *   0x17 ADC volume       0x0E ADC and its amplifier    0x12 DAC
+ *   0x14 microphone input 0x0D analog side      0x15, 0x45 as the driver's start
+ *   0x16 the microphone's gain: the standby leaves it alone, but it has been
+ *        lost without a word before (audio_capture.h), so it is written again
+ *   0x32 DAC volume       0x31 DAC mute: last, behind the amplifier's enable */
+#define CODEC_ANALOG   0x0D
+#define CODEC_DAC_MUTE 0x31
+static const uint8_t CODEC_KEPT[] = {0x02, 0x00, 0x01, 0x17, 0x0E, 0x12, 0x14, CODEC_ANALOG, 0x15, 0x45,
+                                     0x16, 0x32, CODEC_DAC_MUTE};
+#define CODEC_KEPT_N (sizeof(CODEC_KEPT) / sizeof(CODEC_KEPT[0]))
+static uint8_t s_codec_was[CODEC_KEPT_N]; /* their values under the last standby */
+
+/* A transfer that fails is tried again, as pmic.c tries its own: the bus is
+ * shared, and a glitch on it is not the chip gone. Three failures in a row
+ * are. (Each failure is in the log: the codec's I2C layer says so.) */
+#define CODEC_TRIES 3
+
+static bool codec_write(uint8_t reg, uint8_t val)
+{
+    for (int i = 0; i < CODEC_TRIES; i++) {
+        if (esp_codec_dev_write_reg(s_mic, reg, val) == ESP_CODEC_DEV_OK) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool codec_read(uint8_t reg, uint8_t *val)
+{
+    for (int i = 0; i < CODEC_TRIES; i++) {
+        int v = 0;
+        if (esp_codec_dev_read_reg(s_mic, reg, &v) == ESP_CODEC_DEV_OK) {
+            *val = (uint8_t)v;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* True if the chip took all of it. It gives up at the first write the chip
+ * does not take: a dead bus costs three timeouts, not forty-five. */
+static bool codec_standby(void)
+{
+    for (size_t i = 0; i < sizeof(CODEC_STANDBY) / sizeof(CODEC_STANDBY[0]); i++) {
+        if (!codec_write(CODEC_STANDBY[i].reg, CODEC_STANDBY[i].val)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void amp_enable(bool on)
+{
+    (void)gpio_set_level(PA_ENABLE_GPIO, on ? 1 : 0);
+    if (on) {
+        const int64_t ready_us = esp_timer_get_time() + AMP_START_US;
+        portENTER_CRITICAL(&s_rx_lock);
+        s_amp_ready_us = ready_us;
+        portEXIT_CRITICAL(&s_rx_lock);
+    }
 }
 
 esp_err_t board_audio_sleep(void)
@@ -309,34 +406,44 @@ esp_err_t board_audio_sleep(void)
     if (s_asleep) {
         return ESP_OK;
     }
-    ESP_RETURN_ON_FALSE(s_mic_if != NULL && s_tx_on && s_rx_on, ESP_ERR_INVALID_STATE, TAG,
+    ESP_RETURN_ON_FALSE(s_mic != NULL && s_tx_on && s_rx_on, ESP_ERR_INVALID_STATE, TAG,
                         "the audio path is not up");
-    /* The chip, by its driver: each half is disabled as closing its handle
-     * would (the speaker's is muted and the amplifier's enable taken low),
-     * and with the second of the two the driver powers the chip down. The
-     * handles stay open, so that waking is the driver's own start and no
-     * more. A write that fails leaves a half the next wake sets up again. */
-    int err = ESP_CODEC_DEV_OK;
-    if (s_spk_if != NULL) {
-        err |= s_spk_if->enable(s_spk_if, false);
+    /* What the standby is about to change, first, and all of it: if one
+     * register cannot be read nothing has been touched yet, the path stays
+     * up, and the caller may try again. */
+    uint8_t was[CODEC_KEPT_N];
+    uint8_t unmuted = 0;
+    for (size_t i = 0; i < CODEC_KEPT_N; i++) {
+        ESP_RETURN_ON_FALSE(codec_read(CODEC_KEPT[i], &was[i]), ESP_FAIL, TAG,
+                            "codec register 0x%02X did not read: not asleep", CODEC_KEPT[i]);
+        if (CODEC_KEPT[i] == CODEC_DAC_MUTE) {
+            unmuted = was[i];
+        }
     }
-    err |= s_mic_if->enable(s_mic_if, false);
-    if (err != ESP_CODEC_DEV_OK) {
-        ESP_LOGW(TAG, "the codec did not take its standby (%d)", err);
+    memcpy(s_codec_was, was, sizeof(was));
+
+    /* As the driver closes the DAC: muted, the amplifier's enable low, then
+     * the chip down. From here on the path ends asleep whatever the chip
+     * takes: board_audio_wake() writes every one of these registers again, so
+     * a standby that stopped half way costs power until then, and nothing
+     * else. */
+    bool down = codec_write(CODEC_DAC_MUTE, unmuted | 0x60);
+    amp_enable(false);
+    down = codec_standby() && down;
+    if (!down) {
+        ESP_LOGW(TAG, "the codec did not take all of its standby; the next wake sets it up again");
     }
-    /* Then its clocks. The channels directly: through the handles the driver
-     * would set I2S up again on the way back (25 ms a handle, measured). */
+    /* Then its clocks. */
     (void)i2s_channel_disable(s_rx);
     (void)i2s_channel_disable(s_tx);
     s_rx_on = s_tx_on = false;
 #if !CONFIG_VOCAKEY_DARK_AMP_OFF
-    /* The amplifier back on, behind the driver. Off, the first tone after a
-     * wake could not sound for AMP_START_US: a press out of the dark would get
-     * its tone, and its recording its start, that much later. It went down
-     * with the DAC, which hides whatever the DAC's power-down puts on its
-     * output, and it starts again now, with nothing to play. */
-    (void)gpio_set_level(PA_ENABLE_GPIO, 1);
-    s_amp_ready_us = esp_timer_get_time() + AMP_START_US;
+    /* The amplifier back on. Off, the first tone after a wake could not sound
+     * for AMP_START_US: a press out of the dark would get its tone, and its
+     * recording its start, that much later. It went down with the DAC, which
+     * hides whatever the DAC's power-down puts on its output, and it starts
+     * again now, with nothing to play. */
+    amp_enable(true);
 #endif
     s_asleep = true;
     return ESP_OK;
@@ -347,7 +454,8 @@ esp_err_t board_audio_wake(void)
     if (!s_asleep) {
         return ESP_OK;
     }
-    /* I2S first: the codec's state machine runs from MCLK.
+    /* I2S's transmit side first: the codec's state machine runs from MCLK,
+     * and the pair's clocks are this channel's.
      *
      * A started TX channel plays its 18 DMA buffers round and round, and
      * hands a writer the buffers it has finished, oldest first. Running, the
@@ -358,61 +466,71 @@ esp_err_t board_audio_wake(void)
      * did. Loading one sample of silence before the start puts the driver's
      * queue in order from the first buffer on (i2s_channel_preload_data()),
      * and a tone written at once then starts as it always does. */
-    esp_err_t err = ESP_OK;
-    if (!s_tx_on) {
-        static const int16_t silence[1];
-        size_t loaded = 0;
-        err = i2s_channel_preload_data(s_tx, silence, sizeof(silence), &loaded);
-        if (err == ESP_OK) {
-            err = i2s_channel_enable(s_tx);
-        }
-        s_tx_on = err == ESP_OK;
-    }
-    if (err == ESP_OK && !s_rx_on) {
-        err = i2s_channel_enable(s_rx);
-        s_rx_on = err == ESP_OK;
-        /* Starting the channel emptied its queue, and the reader stopped
-         * before it did: the microphone's clock starts anew
-         * (core/tonegate.h). */
-        portENTER_CRITICAL(&s_rx_lock);
-        s_miclock       = (miclock_t){0};
-        s_rx_started_us = esp_timer_get_time();
-        portEXIT_CRITICAL(&s_rx_lock);
+    static const int16_t silence[1];
+    size_t loaded = 0;
+    esp_err_t err = i2s_channel_preload_data(s_tx, silence, sizeof(silence), &loaded);
+    if (err == ESP_OK) {
+        err = i2s_channel_enable(s_tx);
     }
     ESP_RETURN_ON_ERROR(err, TAG, "I2S%d did not start again", (int)I2S_PORT);
+    s_tx_on = true;
 
-    /* The chip, microphone first as at boot: the driver's start powers the
-     * analog side, the ADC and the DAC up again, and raises the amplifier's
-     * enable, which is up already. */
-    int cerr = s_mic_if->enable(s_mic_if, true);
-    if (cerr == ESP_CODEC_DEV_OK && s_spk_if != NULL) {
-        cerr = s_spk_if->enable(s_spk_if, true);
+    /* The chip as it was (CODEC_KEPT). */
+    bool up = true;
+    int64_t adc_on_us = 0;
+    for (size_t i = 0; i < CODEC_KEPT_N && up; i++) {
+#if CONFIG_VOCAKEY_DARK_AMP_OFF
+        if (CODEC_KEPT[i] == CODEC_DAC_MUTE) {
+            amp_enable(true); /* it slept too: as the driver starts the DAC, enabled before the mute comes off */
+        }
+#endif
+        up = codec_write(CODEC_KEPT[i], s_codec_was[i]);
+        if (CODEC_KEPT[i] == CODEC_ANALOG) {
+            adc_on_us = esp_timer_get_time();
+        }
     }
-    /* Its standby set the DAC's volume register to nothing; the handle knows
-     * what it was. The microphone's gain is the recorder's to pin again. */
-    int volume = 0;
-    if (cerr == ESP_CODEC_DEV_OK && s_spk != NULL && esp_codec_dev_get_out_vol(s_spk, &volume) == ESP_CODEC_DEV_OK) {
-        cerr = esp_codec_dev_set_out_vol(s_spk, volume);
+    /* The microphone's side last, with the ADC already running: its queue
+     * then holds nothing from before the chip was up, and its clock is told
+     * where the count stands (nothing finished while the channel was
+     * stopped), so that every buffer is timed exactly however late the
+     * capture task comes to read (core/tonegate.h). */
+    if (up) {
+        portENTER_CRITICAL(&s_rx_lock);
+        miclock_restart(&s_miclock, s_rx_done, s_rx_dropped);
+        s_adc_on_us = adc_on_us;
+        portEXIT_CRITICAL(&s_rx_lock);
+        up = i2s_channel_enable(s_rx) == ESP_OK;
     }
-    if (cerr != ESP_CODEC_DEV_OK) {
-        /* Clocked, but not known to be set up: asleep still, for the next try. */
-        ESP_LOGE(TAG, "the codec did not start again (%d)", cerr);
+    if (!up) {
+        /* Not up, then nothing of it is left running: the chip back down as
+         * far as it will go, the clocks stopped, asleep as before. A later
+         * call starts from the beginning. */
+        ESP_LOGE(TAG, "the audio path did not wake: the codec or I2S%d did not answer", (int)I2S_PORT);
+        (void)codec_standby();
+#if CONFIG_VOCAKEY_DARK_AMP_OFF
+        amp_enable(false);
+#endif
+        (void)i2s_channel_disable(s_tx);
+        s_tx_on = false;
         return ESP_FAIL;
     }
-#if CONFIG_VOCAKEY_DARK_AMP_OFF
-    /* The amplifier slept too, and the driver's start has just enabled it. */
-    s_amp_ready_us = esp_timer_get_time() + AMP_START_US;
-#endif
+    s_rx_on  = true;
     s_asleep = false;
     return ESP_OK;
 }
 
-int64_t board_amp_ready_us(void) { return s_amp_ready_us; }
-
-int64_t board_mic_started_us(void)
+int64_t board_amp_ready_us(void)
 {
     portENTER_CRITICAL(&s_rx_lock);
-    const int64_t at = s_rx_started_us;
+    const int64_t at = s_amp_ready_us;
+    portEXIT_CRITICAL(&s_rx_lock);
+    return at;
+}
+
+int64_t board_adc_on_us(void)
+{
+    portENTER_CRITICAL(&s_rx_lock);
+    const int64_t at = s_adc_on_us;
     portEXIT_CRITICAL(&s_rx_lock);
     return at;
 }

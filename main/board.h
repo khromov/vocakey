@@ -81,26 +81,36 @@ esp_codec_dev_handle_t board_codec_speaker(void);
  * amplifier stays enabled too, unless CONFIG_VOCAKEY_DARK_AMP_OFF says
  * otherwise: it takes 160 ms to start (board.c).
  *
- * board_audio_wake() takes about 15 ms, nearly all of it the codec driver's
- * register writes at 100 kHz. The speaker plays a tone written right behind
- * it in full. The microphone's first 25 ms are the ADC coming up (clicks of a
- * fifth of full scale), and its level then sits about 1100 counts low and
- * comes back over 130 ms: within 600 after 60 ms, 130 after 100 ms, 50 after
- * 120 ms. Returns ESP_OK, or what failed (the path is then still asleep, and
- * a later call tries again). Both are harmless when there is nothing to do. */
+ * board_audio_sleep() returns ESP_OK with the path asleep. If the chip did
+ * not take all of its standby it is asleep all the same, its clocks stopped,
+ * and the log says so. An error means the path is still up and untouched: the
+ * chip's registers could not be read to be kept.
+ *
+ * board_audio_wake() takes about 5 ms, nearly all of it thirteen register
+ * writes to the codec at 100 kHz, and returns ESP_OK with the path up: the
+ * chip as it was before the sleep, register for register. The speaker plays a
+ * tone written right behind it in full. The microphone's first 20 ms are the
+ * ADC coming up (clicks of a fifth of full scale), and its level then sits
+ * about 1200 counts low and comes back over 130 ms: within 600 after 60 ms,
+ * 120 after 100 ms, 40 after 120 ms. An error means the path is asleep still,
+ * with nothing of it left running, and a later call starts again from the
+ * beginning.
+ *
+ * Every transfer to the chip is tried three times before it counts as
+ * failed. Both calls are harmless when there is nothing to do. */
 esp_err_t board_audio_sleep(void);
 esp_err_t board_audio_wake(void);
 
 /* When the speaker's amplifier passes sound, on the esp_timer clock: in the
  * past, except for a moment after board_audio_sleep(), which starts it again
  * (with CONFIG_VOCAKEY_DARK_AMP_OFF: after board_audio_wake(), which then
- * does). A tone written before it would not be heard. For whoever holds the
- * path (audio_path_take()). */
+ * does). A tone written before it would not be heard. Safe from any task. */
 int64_t board_amp_ready_us(void);
 
-/* When board_audio_wake() last started the microphone's channel, on the
- * esp_timer clock; 0 if it has run since boot. */
-int64_t board_mic_started_us(void);
+/* When board_audio_wake() last powered the ADC up, on the esp_timer clock; 0
+ * if it has been up since boot. What it gives for a while after that is
+ * itself coming up, not sound (audio_capture.h). Safe from any task. */
+int64_t board_adc_on_us(void);
 
 /* Reads one DMA buffer, BOARD_AUDIO_DMA_FRAMES samples, from the opened
  * microphone, and says when the last of them was taken: when the I2S driver

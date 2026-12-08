@@ -5,6 +5,7 @@
 
 #include "app_sm.h"
 #include "board.h"
+#include "core/audiopath.h"
 #include "core/cleanup.h"
 #include "core/tonegate.h"
 #include "core/wav.h"
@@ -102,12 +103,8 @@ static bool path_wake(void)
         return true;
     }
     const int64_t t0 = esp_timer_get_time();
-    /* The gain again, as after the speaker's open at boot (the header): the
-     * chip keeps the register through its standby, and this does not count
-     * on it. Either failure is the codec not answering; board.c says so. */
-    if (board_audio_wake() != ESP_OK ||
-        esp_codec_dev_set_in_gain(s_mic, AUDIO_MIC_GAIN_DB) != ESP_CODEC_DEV_OK) {
-        return false;
+    if (board_audio_wake() != ESP_OK) {
+        return false; /* asleep still, nothing running; board.c has said why */
     }
     s_path_up = true;
     s_woke_us = (int)(esp_timer_get_time() - t0);
@@ -257,10 +254,7 @@ static void capture_task(void *arg)
             /* Out of the dark, the path was woken for this recording: not
              * the ADC coming up (the header). Under a tone's window, which
              * ends long after it, this changes nothing. */
-            const int64_t settled_us = board_mic_started_us() + AUDIO_WAKE_SETTLE_MS * 1000;
-            if (gate.open_us < settled_us) {
-                gate.open_us = settled_us;
-            }
+            gate.open_us = audiopath_keep_from_us(gate.open_us, board_adc_on_us(), AUDIO_WAKE_SETTLE_MS * 1000);
             int64_t last_kept_us;
             const size_t kept = tonegate_keep(&gate, s_chunk, CHUNK_SAMPLES, last_us, SAMPLE_NS,
                                               s_kept, &last_kept_us);
