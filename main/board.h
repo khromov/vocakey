@@ -58,7 +58,9 @@ esp_err_t board_i2c_create(void);
  * exactly what it has awake, and nothing on the board sees the chip sleep.
  * The lines the IO expander drives (the panel's reset and power, the touch
  * chip's reset) are its own outputs, and hold whatever the chip does.
- * Once, at start; pins configured later keep the setting. */
+ * Once, at start, after ui_init() (app_main.c says why); pins configured
+ * later keep the setting, and whoever calls gpio_wakeup_disable() on one
+ * (it undoes this) sets it again. */
 void board_sleep_pins(void);
 
 /* I2S_NUM_1 as one duplex channel pair (16 kHz, 16-bit, mono, Philips) and the

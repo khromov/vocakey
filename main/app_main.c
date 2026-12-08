@@ -57,10 +57,8 @@ void app_main(void)
 
     /* Before any driver starts: ESP-IDF's power management, configured so
      * that all it ever does is put the chip to sleep, and only once the gate
-     * lets it (sleep_gate.h: the screen dark, no computer on USB). And what
-     * each wired pin does in that sleep: stay as it is (board.h). Not fatal:
-     * without it the chip never sleeps, as before. */
-    board_sleep_pins();
+     * lets it (sleep_gate.h: the screen dark, no computer on USB). Not
+     * fatal: without it the chip never sleeps, as before. */
     if (sleep_gate_init() != ESP_OK) {
         ESP_LOGE(TAG, "no light sleep: the chip stays awake while the screen is dark");
     }
@@ -88,6 +86,12 @@ void app_main(void)
     }
     ESP_LOGI(TAG, "internal heap after display: %u KB",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+
+    /* What each wired pin does in a light sleep: stay as it is (board.h).
+     * After the screen: on its way up Halo clears any wake-up left on BOOT
+     * and the touch chip's interrupt by a crash (gpio_wakeup_disable()),
+     * which also hands those two pins back to ESP-IDF's "not connected". */
+    board_sleep_pins();
 
     /* Asserts ALDO1, the codec's analog rail, which the display engine has
      * just switched off. Idempotent: the state machine calls it again as its
