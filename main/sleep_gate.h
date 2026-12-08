@@ -73,9 +73,9 @@ void sleep_gate_stats(uint32_t *naps, uint64_t *asleep_us);
 #if !CONFIG_VOCAKEY_ENABLE_HID
 /* A bring-up build's console (`sleep`, ui.cpp): what the gate says and why,
  * the counters, ESP-IDF's own lock table, and a window in which the console's
- * own cable is taken for a charger's, to measure the sleep with it attached.
- * Outside that window a bring-up build on a cable never sleeps
- * (hid_kbd_usb_host()). */
+ * own cable is taken for a charger's, to measure the sleep with it attached
+ * (the console's port is silent for that long). Outside that window a
+ * bring-up build on a cable never sleeps (hid_kbd_usb_host()). */
 void sleep_gate_command(const char *args);
 #endif
 

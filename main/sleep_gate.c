@@ -143,17 +143,49 @@ void sleep_gate_dark(bool dark)
     apply();
 }
 
+/* A bring-up build's measuring window (`sleep window`, below) switches the
+ * console's USB pad off for as long as it lasts, and this switches it on
+ * again. Light sleep switches that pad off for every sleep by itself and on
+ * after it, tens of times a second, and a computer that gets an answer from
+ * a port only now and then ends up with a device it neither has nor lets go
+ * of: after a window of minutes the port did not come back until the
+ * computer was made to enumerate it again. Off for the whole window, the
+ * port is silent and nothing else: the computer keeps it (macOS showed the
+ * same device at the same address during a window of 25 minutes and after
+ * it) and finds it answering again when the window is over and the chip is
+ * awake. */
+#if !CONFIG_VOCAKEY_ENABLE_HID
+#include "hal/usb_serial_jtag_ll.h"
+static void window_begin(void) { usb_serial_jtag_ll_phy_enable_pad(false); }
+static void window_end(void)
+{
+    usb_serial_jtag_ll_phy_enable_pad(true);
+    ESP_LOGI(TAG, "the window is over: the console's port answers again");
+}
+#else
+static void window_end(void) {}
+#endif
+
 void sleep_gate_usb(bool power, bool host)
 {
+    bool window_over = false;
     portENTER_CRITICAL(&s_mux);
+    const int64_t now = esp_timer_get_time();
     if (power && !s.usb_power) {
-        s.usb_since_us = esp_timer_get_time();
+        s.usb_since_us = now;
         s.reset_spent  = false;
     }
     s.usb_power = power;
     s.usb_host  = host;
+    if (s.ignore_until_us != 0 && now >= s.ignore_until_us) {
+        s.ignore_until_us = 0;
+        window_over       = true;
+    }
     portEXIT_CRITICAL(&s_mux);
     apply();
+    if (window_over) {
+        window_end(); /* after apply(): awake again before the port answers */
+    }
 }
 
 /* From TinyUSB's interrupt handler or its task (hid_kbd.c): the lock at
@@ -286,9 +318,9 @@ esp_err_t sleep_gate_init(void)
 /* Console: `sleep ...`
  *   sleep            what the gate says and why, and since the last `sleep`: the naps, the share of the time asleep, and
  *                    how far the tick count ran ahead of the clock; the levels of the pins a sleep depends on
- *   sleep window S   for S seconds (0: no longer) the console's own cable is taken for a charger's, so that the chip
- *                    sleeps with it attached, if the screen is dark. The console may be dead meanwhile: USB does not
- *                    run in the sleep. Then `sleep` for what happened
+ *   sleep window S   for S seconds the console's own cable is taken for a charger's, so that the chip sleeps with it
+ *                    attached, if the screen is dark. The console's port is silent for that long (its pad is off) and
+ *                    answers again when the window is over, which nothing can hurry. Then `sleep` for what happened
  *   sleep locks      ESP-IDF's table of power-management locks and the time spent in each mode */
 void sleep_gate_command(const char *a)
 {
@@ -300,11 +332,17 @@ void sleep_gate_command(const char *a)
     }
     if (!strncmp(a, "window", 6)) {
         const int secs = atoi(a + 6);
-        const int64_t now = esp_timer_get_time();
+        if (secs <= 0) {
+            printf("sleep: window S, for S seconds\n");
+            return;
+        }
+        printf("sleep: for %d s the console's port is silent and its cable taken for a charger's\n", secs);
+        fflush(stdout);
+        vTaskDelay(pdMS_TO_TICKS(100)); /* that line out to the computer first */
+        window_begin();
         portENTER_CRITICAL(&s_mux);
-        s.ignore_until_us = secs > 0 ? now + (int64_t)secs * 1000000 : 0;
+        s.ignore_until_us = esp_timer_get_time() + (int64_t)secs * 1000000;
         portEXIT_CRITICAL(&s_mux);
-        printf("sleep: the console's cable is taken for a charger's for %d s\n", secs > 0 ? secs : 0);
         apply();
         return;
     }
