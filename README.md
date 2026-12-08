@@ -456,6 +456,8 @@ components/core/   pure C, no esp_* headers, host-testable
   phrases.c        the settings page's phrase fields: tidied, gaps closed
   menukey.c        BOOT and PWR in a menu: which is on top, whose press it is, what it does
   devname.c        the device's name, VocaKey-A1B2: the hotspot's and the Bluetooth keyboard's
+  audiopath.c      whether the codec and I2S should be up: asleep under a dark screen
+                   until a recording or a tone wants them
   dnsreply.c       captive-portal DNS; untrusted input, fuzzed
   wav.c  multipart.c  jsonesc.c
 
