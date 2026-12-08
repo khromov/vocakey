@@ -70,8 +70,8 @@ menu "VocaKey"
 
             With this on it goes off with the codec. The first tone after the
             dark then waits for it: measured, a press out of the dark gets
-            its tone about 210 ms after the press instead of 25, and its
-            recording begins 302 ms after the press instead of 122. Under a
+            its tone about 195 ms after the press instead of 15, and its
+            recording begins 292 ms after the press instead of 112. Under a
             lit or dimmed screen nothing changes either way.
 
     config VOCAKEY_AUDIO_LEVEL

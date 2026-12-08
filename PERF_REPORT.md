@@ -85,7 +85,7 @@ out to be worth doing there, and one thing it never had:
 
 | Item | Result |
 |---|---|
-| **X10**, the capture task at idle | Done while the screen is dark, with what the item did not count: I²S and the codec sleep with the task (`board_audio_sleep()`), 8 mA by the codec's datasheet. A press out of the dark wakes them in 15 ms; its tone and its recording come that much later (the clip starts 122 ms after the press instead of 108) |
+| **X10**, the capture task at idle | Done while the screen is dark, with what the item did not count: I²S and the codec sleep with the task (`board_audio_sleep()`), 8 mA by the codec's datasheet. A press out of the dark wakes them in 5 ms; its tone and its recording come that much later (the clip starts 112 ms after the press instead of 108) |
 | **X11**, the touch chip's low-power scan | Done while the screen is dark (the item asked about dimmed, where a touch presses what it lands on): 1.6–2.5 mA by the datasheets of the chip's family |
 | Bluetooth modem sleep (new) | Done, always: the controller lets go of the radio's front end between its events. It is held awake while keys go out: asleep between them, typing slowed from 16.75 to 18.2 ms per character |
 
