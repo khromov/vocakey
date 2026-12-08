@@ -64,6 +64,41 @@ esp_err_t board_audio_init(void);
 esp_codec_dev_handle_t board_codec_microphone(void);
 esp_codec_dev_handle_t board_codec_speaker(void);
 
+/* The whole audio path asleep, and back: for the dark screen. audio_capture.c
+ * decides when, and keeps the capture task and the beeper off the path
+ * meanwhile; nothing else calls these, and never two tasks at once.
+ *
+ * Asleep, both I2S channels are stopped (no clocks, no DMA interrupts) and
+ * the ES8311 is in the standby its driver gives it when both of its halves
+ * are closed: the ADC, the DAC, the microphone's amplifier and bias and the
+ * references are powered down, and the chip keeps its registers. Its datasheet
+ * gives 8 mA running and microamps in that standby. The two handles stay
+ * open. ALDO1, the chip's analog rail and the microphone's supply, stays up:
+ * with it cut for a minute, the microphone came back 700 counts off its level
+ * 100 ms after the wake and 370 off at 120 ms, against 130 and 45 with it
+ * left on (the capsule and its coupling settle again), for a rail that
+ * carries next to nothing while the chip is in standby. The speaker's
+ * amplifier stays enabled too: it takes 160 ms to start (board.c).
+ *
+ * board_audio_wake() takes about 15 ms, nearly all of it the codec driver's
+ * register writes at 100 kHz. The speaker plays a tone written right behind
+ * it in full. The microphone's first 25 ms are the ADC coming up (clicks of a
+ * fifth of full scale), and its level then sits about 1100 counts low and
+ * comes back over 130 ms: within 600 after 60 ms, 130 after 100 ms, 50 after
+ * 120 ms. Returns ESP_OK, or what failed (the path is then still asleep, and
+ * a later call tries again). Both are harmless when there is nothing to do. */
+esp_err_t board_audio_sleep(void);
+esp_err_t board_audio_wake(void);
+
+/* When the speaker's amplifier passes sound, on the esp_timer clock: in the
+ * past, except for a moment after board_audio_sleep(), which starts it again.
+ * A tone written before it would not be heard. */
+int64_t board_amp_ready_us(void);
+
+/* When board_audio_wake() last started the microphone's channel, on the
+ * esp_timer clock; 0 if it has run since boot. */
+int64_t board_mic_started_us(void);
+
 /* Reads one DMA buffer, BOARD_AUDIO_DMA_FRAMES samples, from the opened
  * microphone, and says when the last of them was taken: when the I2S driver
  * finished that buffer, on the esp_timer clock. That is what lets the

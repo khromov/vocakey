@@ -220,6 +220,8 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
   On switched off, the screen goes black instead, and the touch that lights it
   presses nothing. The panel then sleeps rather than go on scanning a black
   picture; it lights about a tenth of a second later than a dimmed one does.
+  The microphone and the speaker's codec rest with it. BOOT still starts a
+  dictation at once, with its tone.
 - **Orientation:** upright by default, with both buttons under your right
   thumb. Display → Rotation also offers upside down, and Automatic, which uses
   the board's accelerometer to pick between the two.
@@ -457,7 +459,8 @@ components/core/   pure C, no esp_* headers, host-testable
 
 main/              hardware. app_sm.c runs the actions sm.c returns.
   app_main.c       the boot order, and why it is that order
-  board.c          I2S and the ES8311 codec: the microphone and the speaker
+  board.c          I2S and the ES8311 codec: the microphone and the speaker, and
+                   their sleep while the screen is dark
   pmic.c           AXP2101: the microphone's rail, which Halo switches off
   ui.h             the screen's C interface: setters any task may call
   ui/              the screens, C++ on Halo: ui.cpp (the model, the frame, the
@@ -475,7 +478,8 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   config_store.c   settings and phrases in NVS, plaintext (see docs/security.md)
   provisioning.c   the settings page: SoftAP + captive portal, and on the LAN
   audio_capture.c  16 kHz mono into one static PSRAM clip, high-passed as it is
-                   recorded; levelled at the release (core/cleanup.c)
+                   recorded; levelled at the release (core/cleanup.c). Decides
+                   when the audio path sleeps (a dark screen) and wakes
   stt_client.c     streams multipart straight out of PSRAM; never copies the WAV;
                    resumes the last upload's TLS session
   hid_kbd.c        composite CDC + HID, so installing HID does not blind the console

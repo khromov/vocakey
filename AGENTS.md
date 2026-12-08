@@ -132,7 +132,10 @@ root. A patch that stops applying fails the build and names itself.
    each chunk and measures its frames as the capture task keeps it; the release does the rest
    (`audio_clip_level()`, while the request connects), byte for byte what levelling the whole clip would. The
    device's own tones are kept out of the clip by timing, not by listening: `core/tonegate.c` takes when
-   `beeper.c` played each tone and when I2S finished each microphone buffer.
+   `beeper.c` played each tone and when I2S finished each microphone buffer. While the screen is dark the codec
+   and I2S are off (`audio_capture_dark()`, `board_audio_sleep()`); a tone or a recording wakes them in about
+   15 ms, on the beeper's or the capture task, never on Halo's frame task. `docs/hardware.md` has what stays on
+   and why, measured.
 2. `stt_client.c` streams a multipart body (`core/wav.c`, `core/multipart.c`) straight from PSRAM without copying.
    It asks for `response_format=json` (OpenAI's gpt-4o transcribe models accept nothing else), and
    `core/sttresp.c` takes the `text` member out of the answer; a plain-text answer is taken as is.

@@ -1,9 +1,12 @@
 /* ES8311 microphone capture at 16 kHz / 16-bit / mono.
  *
- * The task runs continuously once started, so the on-screen level meter is
- * live even when idle — that is what tells us the AXP2101's ALDO1 rail is
- * actually powering the microphone. Recording merely decides whether the
- * samples are also appended to the clip. */
+ * While the screen is lit or dimmed the task reads all the time, so the
+ * on-screen level meter is live even when idle — that is what tells us the
+ * AXP2101's ALDO1 rail is actually powering the microphone. Recording merely
+ * decides whether the samples are also appended to the clip.
+ *
+ * While the screen is dark nobody sees the meter, and the task, the codec and
+ * I2S are off until something needs them (audio_capture_dark()). */
 #pragma once
 
 #include <stdbool.h>
@@ -51,6 +54,42 @@ esp_err_t audio_capture_start(void);
  * (board.c), so opening it applies that handle's own microphone gain, 0 dB, to
  * the same chip. Whatever the microphone set before is gone after that. */
 esp_err_t audio_capture_apply_gain(void);
+
+/* The screen went dark (the panel asleep, ui/ui_power.h), or is dark no
+ * longer. From the frame task; returns at once.
+ *
+ * Dark, with nothing recording and no tone waiting or sounding, the audio
+ * path sleeps (board_audio_sleep(): the codec in standby, I2S stopped) and
+ * the capture task waits instead of reading every 5 ms. It is woken
+ * (board_audio_wake(), about 15 ms, never on the frame task) for whichever
+ * comes first: the screen lighting, a recording, or a tone, which wakes it on
+ * the beeper task and plays the moment it is up (audio_path_take()).
+ *
+ * So a BOOT press out of the dark still gets its tone and its recording, both
+ * 15 ms later than under a lit screen: the tone gate (core/tonegate.h) starts
+ * the clip when the tone that was really played has died away, about 122 ms
+ * after the press instead of 108, by when the microphone is within 50 counts
+ * of its level. With the tones muted there is no tone to wait for, and the
+ * clip starts once the ADC is up, AUDIO_WAKE_SETTLE_MS after the wake began:
+ * about 30 ms after the press instead of at it. */
+void audio_capture_dark(bool dark);
+
+/* For the beeper task, around a tone's write: the audio path up, woken here
+ * if it was asleep, and kept up until audio_path_give(). False if it could
+ * not be woken: nothing can play. audio_path_give() after either. */
+bool audio_path_take(void);
+void audio_path_give(void);
+
+/* The path is asleep: the capture task is not reading, and is not meant to
+ * be (diagnostics.c). */
+bool audio_capture_asleep(void);
+
+/* After a wake, the microphone's first samples are the ADC coming up, clicks
+ * of up to a fifth of full scale for 25 ms (measured, board.h). Nothing from
+ * before this long after the wake goes into a clip. What is left then is the
+ * level settling, slowly enough for the level stage's 100 Hz high-pass and
+ * 50 ms fade-in to take out. */
+#define AUDIO_WAKE_SETTLE_MS 30
 
 void audio_record_begin(void); /* reset cursor, start appending */
 void audio_record_end(void);   /* stop appending, backfill the WAV header */

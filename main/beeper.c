@@ -147,6 +147,25 @@ static void beep_task(void *arg)
             portEXIT_CRITICAL(&s_win_lock);
             continue; /* muted since it was queued: drop it */
         }
+        /* With the screen dark the audio path is asleep (audio_capture.h):
+         * awake first, here, so that the tone goes out the moment it is, and
+         * held awake while it is written. The recorder is told when the tone
+         * really went to I2S, below, as ever: a clip started by this press
+         * begins when this tone has died away, however late it played. */
+        if (!audio_path_take()) {
+            audio_path_give();
+            portENTER_CRITICAL(&s_win_lock);
+            tonegate_dropped(&s_win);
+            portEXIT_CRITICAL(&s_win_lock);
+            ESP_LOGW(TAG, "the audio path did not wake; tone dropped");
+            continue;
+        }
+        /* Going to sleep starts the amplifier again (board.c). A tone asked
+         * for in the moment after would not be heard: not before it is up. */
+        const int64_t amp_us = board_amp_ready_us() - esp_timer_get_time();
+        if (amp_us > 0) {
+            vTaskDelay(pdMS_TO_TICKS(amp_us / 1000 + 1));
+        }
         apply_volume();
         const int bytes      = (int)(s_len[tone] * sizeof(int16_t));
         const int64_t now    = esp_timer_get_time();
@@ -155,6 +174,7 @@ static void beep_task(void *arg)
         portENTER_CRITICAL(&s_win_lock);
         tonegate_played(&s_win, now, length, BOARD_AUDIO_DMA_US, RING_US);
         portEXIT_CRITICAL(&s_win_lock);
+        audio_path_give();
         if (written != ESP_CODEC_DEV_OK) {
             ESP_LOGW(TAG, "write failed (%d)", written);
         }
@@ -178,6 +198,14 @@ void beeper_play(beep_t tone)
         tonegate_dropped(&s_win);
         portEXIT_CRITICAL(&s_win_lock);
     }
+}
+
+bool beeper_quiet(void)
+{
+    portENTER_CRITICAL(&s_win_lock);
+    const bool quiet = tonegate_silent(&s_win, esp_timer_get_time());
+    portEXIT_CRITICAL(&s_win_lock);
+    return quiet;
 }
 
 void beeper_window(int64_t *from_us, int64_t *until_us)
@@ -228,6 +256,8 @@ esp_err_t beeper_init(void)
      * state machine, the recorder), so the tone goes out the moment it is
      * asked for. Writing it takes microseconds: there are free DMA buffers for
      * a whole tone, and esp_codec_dev_write blocks only if tones queue up.
+     * Out of a dark screen it wakes the audio path first (I2C writes to the
+     * codec, about 15 ms).
      * Its stack is in PSRAM (psram_task.h): never start a flash operation
      * (NVS...) from this task. */
     task_create_psram_stack(beep_task, "beeper", 3072, NULL, 7, NULL, 1);

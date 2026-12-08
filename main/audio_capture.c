@@ -14,6 +14,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "beeper.h"
 #include "diagnostics.h"
@@ -74,6 +75,123 @@ static void level_begin(void)
 }
 #endif
 
+/* The audio path's power (audio_capture_dark()).
+ *
+ * s_path_lock is held by whoever switches the path or plays through it: the
+ * capture task to put it to sleep or wake it, the beeper task from before a
+ * tone's write until after it, having woken the path itself if the tone found
+ * it asleep. Reading takes no lock: only the capture task puts the path to
+ * sleep, and never in the middle of a read. */
+static TaskHandle_t s_task;
+static SemaphoreHandle_t s_path_lock;
+static bool s_path_up = true; /* under s_path_lock; read bare by the capture task, the only one to clear it */
+static volatile bool s_dark;
+static volatile int s_woke_us = -1; /* what the last wake took, until the capture task has logged it */
+
+/* Nothing needs the path: the screen is dark, nothing records, and no tone is
+ * waiting to play or still sounding. */
+static bool path_idle(void)
+{
+    return s_dark && !s_recording && beeper_quiet();
+}
+
+/* Under s_path_lock. True with the path up. */
+static bool path_wake(void)
+{
+    if (s_path_up) {
+        return true;
+    }
+    const int64_t t0 = esp_timer_get_time();
+    /* The gain again, as after the speaker's open at boot (the header): the
+     * chip keeps the register through its standby, and this does not count
+     * on it. Either failure is the codec not answering; board.c says so. */
+    if (board_audio_wake() != ESP_OK ||
+        esp_codec_dev_set_in_gain(s_mic, AUDIO_MIC_GAIN_DB) != ESP_CODEC_DEV_OK) {
+        return false;
+    }
+    s_path_up = true;
+    s_woke_us = (int)(esp_timer_get_time() - t0);
+    diag_beat_audio(); /* alive: five seconds that end in a wake are not a dead microphone (diagnostics.c) */
+    return true;
+}
+
+/* The capture task, before every read. True: the path is up, read. False: it
+ * is asleep, and the task has waited here until something may want it. */
+static bool path_ready(void)
+{
+    if (s_path_up && !path_idle()) {
+        return true; /* lit or dimmed: two flags */
+    }
+    /* Under the lock, and looked at again: a tone asked for meanwhile holds
+     * the path up, and the beeper task may have just woken it. */
+    xSemaphoreTake(s_path_lock, portMAX_DELAY);
+    const bool idle = path_idle();
+    bool failed = false;
+    if (idle && s_path_up) {
+        if (board_audio_sleep() == ESP_OK) {
+            s_path_up   = false;
+            s_live_peak = 0;
+            ui_set_level(0);
+            ESP_LOGD(TAG, "the screen is dark: codec and I2S off");
+        }
+    } else if (!idle && !s_path_up) {
+        failed = !path_wake();
+    }
+    const bool up = s_path_up;
+    xSemaphoreGive(s_path_lock);
+    if (up) {
+        /* Said here, not where it happened: a tone was waiting for that. */
+        const int woke_us = s_woke_us;
+        if (woke_us >= 0) {
+            s_woke_us = -1;
+            ESP_LOGD(TAG, "codec and I2S back on in %d.%d ms", woke_us / 1000, woke_us % 1000 / 100);
+        }
+        return true;
+    }
+    if (failed) {
+        vTaskDelay(pdMS_TO_TICKS(200)); /* the codec did not answer: again shortly */
+    } else {
+        /* audio_capture_dark(false), audio_record_begin() or a tone's audio_path_take() */
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    }
+    return false;
+}
+
+void audio_capture_dark(bool dark)
+{
+    s_dark = dark;
+    /* Lit: the capture task is waiting for this. Dark: it sees the flag at
+     * its next read, 5 ms on at most. */
+    if (!dark && s_task != NULL) {
+        xTaskNotifyGive(s_task);
+    }
+}
+
+bool audio_path_take(void)
+{
+    if (s_path_lock == NULL) {
+        return true; /* the recorder never started: nothing puts the path to sleep */
+    }
+    xSemaphoreTake(s_path_lock, portMAX_DELAY);
+    if (s_path_up) {
+        return true;
+    }
+    const bool up = path_wake();
+    if (s_task != NULL) {
+        xTaskNotifyGive(s_task); /* the capture task reads again while the path is up */
+    }
+    return up;
+}
+
+void audio_path_give(void)
+{
+    if (s_path_lock != NULL) {
+        xSemaphoreGive(s_path_lock);
+    }
+}
+
+bool audio_capture_asleep(void) { return !s_path_up; }
+
 static int peak_of(const int16_t *s, size_t n)
 {
     int peak = 0;
@@ -91,6 +209,9 @@ static void capture_task(void *arg)
 {
     (void)arg;
     for (;;) {
+        if (!path_ready()) {
+            continue;
+        }
         int64_t last_us;
         if (board_mic_read(s_chunk, &last_us) != 0) {
             ESP_LOGW(TAG, "codec read failed");
@@ -133,6 +254,13 @@ static void capture_task(void *arg)
             gate.close_us = s_close_us;
             portEXIT_CRITICAL(&s_gate_lock);
             beeper_window(&gate.mute_from_us, &gate.mute_until_us);
+            /* Out of the dark, the path was woken for this recording: not
+             * the ADC coming up (the header). Under a tone's window, which
+             * ends long after it, this changes nothing. */
+            const int64_t settled_us = board_mic_started_us() + AUDIO_WAKE_SETTLE_MS * 1000;
+            if (gate.open_us < settled_us) {
+                gate.open_us = settled_us;
+            }
             int64_t last_kept_us;
             const size_t kept = tonegate_keep(&gate, s_chunk, CHUNK_SAMPLES, last_us, SAMPLE_NS,
                                               s_kept, &last_kept_us);
@@ -210,8 +338,11 @@ esp_err_t audio_capture_start(void)
     ESP_RETURN_ON_FALSE(esp_codec_dev_open(s_mic, &fs) == 0, ESP_FAIL, TAG, "codec open");
     ESP_RETURN_ON_ERROR(audio_capture_apply_gain(), TAG, "set gain");
 
+    s_path_lock = xSemaphoreCreateMutex();
+    ESP_RETURN_ON_FALSE(s_path_lock != NULL, ESP_ERR_NO_MEM, TAG, "no memory for the path's lock");
+
     /* Core 1: I2S DMA has hard deadlines and core 0 carries Wi-Fi. */
-    BaseType_t ok = xTaskCreatePinnedToCore(capture_task, "audio_cap", 4096, NULL, 6, NULL, 1);
+    BaseType_t ok = xTaskCreatePinnedToCore(capture_task, "audio_cap", 4096, NULL, 6, &s_task, 1);
     ESP_RETURN_ON_FALSE(ok == pdPASS, ESP_FAIL, TAG, "task create");
 
     ESP_LOGI(TAG, "capture up: %d Hz, %d-bit, mono, clip cap %u s", AUDIO_SAMPLE_RATE, AUDIO_BITS,
@@ -284,6 +415,9 @@ void audio_record_begin(void)
     s_close_us = TONEGATE_NEVER;
     portEXIT_CRITICAL(&s_gate_lock);
     s_recording = true;
+    if (s_task != NULL) {
+        xTaskNotifyGive(s_task); /* the path may be asleep (the screen dark): awake for this */
+    }
 #if PERF_HARNESS
     portENTER_CRITICAL(&s_gate_lock);
     s_press_waiting = false;

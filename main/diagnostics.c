@@ -3,6 +3,7 @@
 #include <inttypes.h>
 
 #include "app_sm.h"
+#include "audio_capture.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -24,7 +25,8 @@ void diag_beat_sm(void) { s_sm++; }
 /* The UI beats once a frame (60 a second, 15 in Always On) and the audio task
  * every 5 ms, so over a 5 s window they should tick ~300 (~75) and ~1000
  * times. Zero means wedged, and wedged is the failure that hides behind a
- * healthy-looking log. */
+ * healthy-looking log. Except the audio task's while the screen is dark: the
+ * audio path is asleep then, and its task with it (audio_capture.h). */
 static void report_task(void *arg)
 {
     (void)arg;
@@ -60,7 +62,7 @@ static void report_task(void *arg)
             ESP_LOGE(TAG, "THE UI HAS NOT RUN A FRAME FOR %d ms -- touch is dead, the screen is frozen",
                      REPORT_MS);
         }
-        if (d_audio == 0) {
+        if (d_audio == 0 && !audio_capture_asleep()) {
             ESP_LOGE(TAG, "audio capture task has not run for %d ms -- the microphone is dead",
                      REPORT_MS);
         }

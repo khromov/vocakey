@@ -13,8 +13,12 @@
 // first picture is the new one, whole — about a tenth of a second later than lighting a scanning panel took (its
 // boosters). Asleep, Halo shows the screens no finger, so a touch is taken from the touch chip's reports directly.
 //
-// Only the picture dims. Wi-Fi, the Bluetooth link and USB stay up and BOOT starts a recording at once, so the chip
-// never sleeps and Halo's own sleep (halo_sleep) is not used.
+// Dimmed, only the picture dims. Dark, what nobody can use until the screen lights goes quiet with the panel, and comes
+// back with it (power_tick, where the panel is put to sleep):
+//   - The audio path: the codec in standby, I2S stopped, the capture task waiting instead of reading every 5 ms
+//     (audio_capture_dark). A tone or a recording wakes it without waiting for the screen, in about 15 ms, so BOOT
+//     still starts a recording at once, with its tone.
+// Wi-Fi, the Bluetooth link and USB stay up, so the chip never sleeps and Halo's own sleep (halo_sleep) is not used.
 //
 // A screen that shows the same picture for hours wears its pixels unevenly, so while dimmed the whole picture sits a
 // few pixels off its place, somewhere else every minute (pw_shift_x / pw_shift_y, which every screen's layout applies
@@ -161,9 +165,13 @@ static void power_tick(float dt) {
   int level = (int)lroundf(low + (pw_shown - low) * k * k);  // the eye: the fade's end is the slow part
   if (pw_mode == PW_DARK) level = 0;
   if (level != pw_sent) halo_brightness(level), pw_sent = level;
-  // Dark: the panel asleep. Whatever ends the dark wakes it, demo mode too
+  // Dark: the panel asleep, and with it the audio path (the header). Whatever ends the dark wakes them, demo mode too,
+  // and this frame does not wait for the audio path: it is woken on its own tasks
   const bool awake = pw_mode != PW_DARK;
-  if (awake != pw_awake) halo_display_on(awake), pw_awake = awake;
+  if (awake != pw_awake) {
+    halo_display_on(awake), pw_awake = awake;
+    audio_capture_dark(!awake);
+  }
   halo_frame_every(pw_mode == PW_DIM || pw_mode == PW_DARK ? PW_STILL_EVERY : 1);
 }
 
