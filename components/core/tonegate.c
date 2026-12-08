@@ -90,3 +90,11 @@ uint32_t miclock_next(miclock_t *c, uint32_t done_before, uint32_t done_after, u
     c->started = true;
     return idx;
 }
+
+void miclock_restart(miclock_t *c, uint32_t done, uint32_t dropped)
+{
+    c->last     = done - 1; /* the one before the first: miclock_next() counts on from it */
+    c->dropped  = dropped;
+    c->disagree = 0;
+    c->started  = true;
+}
