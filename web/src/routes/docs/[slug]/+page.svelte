@@ -39,9 +39,21 @@
 		// Again for each doc: client-side navigation swaps the HTML under the same component
 		void doc.slug;
 		const heads = [...article.querySelectorAll<HTMLElement>('h2[id], h3[id]')];
+		// A code block or table too wide for the page scrolls in its own box. Such a box takes the keyboard's focus, to
+		// be scrolled with the arrow keys: Chrome and Firefox make it a stop themselves, Safari does not.
+		const boxes = [...article.querySelectorAll<HTMLElement>('.prose pre, .prose .table-scroll')];
 		let frame = 0;
+		let sized = false;
+		let live = true;
 		const update = () => {
 			frame = 0;
+			if (!sized) {
+				sized = true;
+				for (const box of boxes) {
+					if (box.scrollWidth > box.clientWidth) box.tabIndex = 0;
+					else box.removeAttribute('tabindex');
+				}
+			}
 			// A heading counts as reached once it is in the top fifth of the window, and always once a jump to it has
 			// landed (just under the header)
 			const offset = heads.length ? parseFloat(getComputedStyle(heads[0]).scrollMarginTop) || 0 : 0;
@@ -51,15 +63,26 @@
 				if (h.getBoundingClientRect().top > line) break;
 				id = h.id;
 			}
+			// The last sections can be too short to scroll up that far: at the end of the page, the last one is read
+			if (heads.length && scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 2) {
+				id = heads[heads.length - 1].id;
+			}
 			active = id;
 		};
 		const onScroll = () => (frame ||= requestAnimationFrame(update));
+		const onResize = () => {
+			sized = false;
+			onScroll();
+		};
 		addEventListener('scroll', onScroll, { passive: true });
-		addEventListener('resize', onScroll, { passive: true });
+		addEventListener('resize', onResize, { passive: true });
+		// The code face arriving changes how wide a block is
+		document.fonts?.ready.then(() => live && onResize());
 		update();
 		return () => {
+			live = false;
 			removeEventListener('scroll', onScroll);
-			removeEventListener('resize', onScroll);
+			removeEventListener('resize', onResize);
 			cancelAnimationFrame(frame);
 		};
 	});
@@ -80,10 +103,11 @@
 
 <SiteHeader solid />
 
-<div class="docs" class:has-toc={toc.length > 0}>
+<main class="docs" class:has-toc={toc.length > 0}>
 	<!-- Phones and tablets: the doc's name, and a menu of the docs and its sections -->
 	<details class="bar" bind:open={menuOpen} bind:this={bar}>
-		<summary>
+		<!-- Named as read aloud: the crumb's parts run together without the separator, which is drawn, not spoken -->
+		<summary aria-label="{t.title}: {t.pages[doc.slug].label}">
 			<span class="crumb"><span class="muted">{t.title}</span><span class="sep" aria-hidden="true">/</span>{t.pages[doc.slug].label}</span>
 			<svg class="chevron" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
 				<path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
@@ -144,7 +168,7 @@
 			</div>
 		</nav>
 	{/if}
-</div>
+</main>
 
 <SiteFooter />
 
@@ -317,7 +341,10 @@
 			top: calc(var(--header-h) + 40px);
 			max-height: calc(100vh - var(--header-h) - 64px);
 			overflow-y: auto;
-			padding: 4px 0 16px;
+			/* Its scrolling clips at its edges, so room all round for a focused link's ring (base.css: 2px, 3px out),
+			   which the margin takes back */
+			margin: -2px -6px 0;
+			padding: 6px 6px 16px;
 		}
 		.side,
 		.toc {

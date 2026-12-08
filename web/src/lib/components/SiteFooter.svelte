@@ -80,11 +80,12 @@
 			justify-content: center;
 		}
 	}
-	/* With room for equal side columns (the credit needs ~310px), the links sit at the column's true centre rather
-	   than pushed left by the credit being wider than the wordmark */
+	/* With room for equal side columns, the links sit at the column's true centre rather than pushed left by the
+	   credit being wider than the wordmark. Each side keeps at least its own width, so with less room (the links take
+	   ~505px, the credit ~310px) the links move off centre before the credit breaks onto a second line. */
 	@media (min-width: 1200px) {
 		.wrap {
-			grid-template-columns: 1fr auto 1fr;
+			grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
 		}
 		.credit {
 			justify-self: end;

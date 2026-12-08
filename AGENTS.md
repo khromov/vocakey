@@ -222,11 +222,12 @@ by `tools/site_screens.py` from captures of `tools/video/scenes/site-*.scene`, `
 committed.
 
 The docs pages (`/docs/<slug>/`) render `docs/*.md` at build time (`web/src/lib/server/docs.ts`, with `marked`), so
-the Markdown stays the one source and reads the same on GitHub. Headings get GitHub's ids; links to another published
-doc go to its page, anything else in the repo to GitHub, and a link or anchor that does not resolve fails the build.
-`npm run check:links` (in CI after the build) checks every link in the built site. To publish a doc: add it to `DOCS`
-in `web/src/lib/docs.ts` and its name and one-line description to `docs.pages` in `copy.ts`; an image it shows must be
-in `IMAGES` in `server/docs.ts`. `docs/streaming-transcription.md` is deliberately not published.
+the Markdown stays the one source and reads the same on GitHub. Headings get GitHub's ids (`server/headings.js`, which
+the link check shares); links to another published doc go to its page, anything else in the repo to GitHub, and a link
+or anchor that does not resolve fails the build. Raw HTML shows as text, and a link may leave the repo only by http(s)
+or mailto. `npm run check:links` (in CI after the build) checks every link in the built site. To publish a doc: add it
+to `DOCS` in `web/src/lib/docs.ts` and its name and one-line description to `docs.pages` in `copy.ts`; an image it
+shows must be in `IMAGES` in `server/docs.ts`. `docs/streaming-transcription.md` is deliberately not published.
 
 ## Working with the physical board
 

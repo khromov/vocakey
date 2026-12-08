@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { beforeNavigate, afterNavigate } from '$app/navigation';
+	import { onNavigate, afterNavigate } from '$app/navigation';
 	// Inter for the body, Geist Mono for labels, Instrument Serif (upright and italic) for the display face
 	import '@fontsource-variable/inter/wght.css';
 	import '@fontsource-variable/geist-mono';
@@ -29,8 +29,10 @@
 		return () => root.classList.remove('smooth');
 	});
 	// A move to another page jumps, as a page load would: to its top, or straight to its anchor (Install, from the
-	// docs). Only a jump within the page glides.
-	beforeNavigate(({ from, to }) => {
+	// docs). Only a jump within the page glides. onNavigate rather than beforeNavigate, which also runs for a link that
+	// unloads the page (another site): Back can bring the page from the browser's cache as it was, and nothing would
+	// put the class back. And after such a return SvelteKit skips beforeNavigate for the next move, not onNavigate.
+	onNavigate(({ from, to }) => {
 		if (to && from?.url.pathname !== to.url.pathname) document.documentElement.classList.remove('smooth');
 	});
 	afterNavigate(() => {

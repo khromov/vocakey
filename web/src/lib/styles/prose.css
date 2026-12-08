@@ -59,7 +59,8 @@
 	font-size: 0.8em;
 }
 
-/* Each heading's link to itself: shown when the heading is pointed at or focused, faintly always on touch screens */
+/* Each heading's link to itself, for the pointer: shown when the heading is pointed at, faintly always on touch
+   screens. It is hidden from assistive technology and the Tab key (docs.ts), so a heading's name is its text alone. */
 .prose .anchor {
 	margin-left: 0.3em;
 	padding: 0 0.15em;
@@ -70,8 +71,7 @@
 	opacity: 0;
 	transition: opacity 0.15s ease;
 }
-.prose :is(h2, h3, h4):hover .anchor,
-.prose .anchor:focus-visible {
+.prose :is(h2, h3, h4):hover .anchor {
 	opacity: 1;
 }
 .prose .anchor:hover {

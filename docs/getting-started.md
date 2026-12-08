@@ -30,7 +30,8 @@ download mode and try again: switch it off (hold PWR until the screen goes
 dark), then hold BOOT, tap PWR, and let go of BOOT.
 
 If the screen stays dark once the install is done, switch the board off and on:
-hold PWR for four seconds, then tap it.
+hold PWR for six seconds, then tap it. Without a battery, unplugging the cable
+and plugging it in again does the same.
 
 ## 2. Set it up
 
@@ -54,7 +55,9 @@ hotspot of its own and shows how to join it:
    - **Keyboard:** pick the layout your *computer* is set to. The two must
      match, or accented letters and symbols come out wrong.
 4. Tap **Save and connect**. The device saves your settings and joins your
-   Wi-Fi. When its screen says **Ready**, it's set up.
+   Wi-Fi. When its screen says **Ready**, it's set up. If it isn't plugged
+   into a computer, it says **Not ready** and **No computer connected** until
+   step 3.
 
 **Your API key is stored unencrypted on the device.** Anyone who has it and a
 USB cable can read the key. Use a key made just for VocaKey, with a spending
@@ -71,8 +74,8 @@ nothing to install.
 `VocaKey-` and its four characters, the same name as the hotspot. A computer
 can pair while nothing is paired yet, in the first three minutes after the
 device is switched on, and for three minutes after you tap **Pair a computer**
-in Settings → Bluetooth. Once a computer is paired, VocaKey types over
-Bluetooth only, even with a USB cable plugged in.
+in Settings → Bluetooth. Once a computer is paired, and while Bluetooth is on,
+VocaKey types over Bluetooth only, even with a USB cable plugged in.
 
 The line under **Ready** says where it types: **USB keyboard** or **Bluetooth
 keyboard**.
@@ -133,7 +136,8 @@ the browser replaces everything on the device, your settings included, so:
 2. Switch the device off (hold PWR until the screen goes dark). Then hold
    BOOT, tap PWR, and let go of BOOT.
 3. Click **Install VocaKey**, and pick the board.
-4. The device starts with its setup screen again. On the setup page,
+4. The device starts with its setup screen again. If the screen stays dark,
+   switch it off and on as in [Install](#1-install-vocakey). On the setup page,
    **Import settings** fills everything in from your file. Then tap **Save and
    connect**. If your phone can't open the file there, **Paste a file's text
    instead** takes its text.
