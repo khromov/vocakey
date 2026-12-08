@@ -219,7 +219,10 @@ prerendered page. Imports use the `#lib` alias with the file extension (`'#lib/s
 `web/src/lib/story.ts` drive the copy, the three.js stage and the screen player. The device's screen plays frames cut
 by `tools/site_screens.py` from captures of `tools/video/scenes/site-*.scene`, `dictation` and `undo`.
 `web/static/manifest.json` points at `firmware/<image>`, which CI (or `tools/release.sh`) supplies; it is never
-committed.
+committed. The share image `web/static/og.png` and the share video `web/static/og.mp4` (its first frame is the image,
+which is also its poster) are rendered from the `/og/` page by `web/scripts/og.mjs` and `web/scripts/og-video.mjs`
+(Playwright installed with `--no-save`; the video also needs ffmpeg). Whenever `og.png` changes, run `og-video.mjs`
+too, and commit both.
 
 The docs pages (`/docs/<slug>/`) render `docs/*.md` at build time (`web/src/lib/server/docs.ts`, with `marked`), so
 the Markdown stays the one source and reads the same on GitHub. Headings get GitHub's ids (`server/headings.js`, which

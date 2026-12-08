@@ -6,7 +6,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import type { ScreenPlayer } from '#lib/screen/types.ts';
-	import { createStage, type StageHandle } from '#lib/stage/stage.ts';
+	import { createStage, type StageHandle, type Sway } from '#lib/stage/stage.ts';
 	import { runFallback } from '#lib/stage/fallback.ts';
 
 	interface Props {
@@ -16,8 +16,10 @@
 		reducedMotion: boolean;
 		/** Once the device has come to rest after its intro (at once for the flat fallback, which has none). */
 		onsettled?: () => void;
+		/** The share video's sway (routes/og/ only; StageOptions.sway). */
+		sway?: Sway;
 	}
-	let { player, getChapter, reducedMotion, onsettled }: Props = $props();
+	let { player, getChapter, reducedMotion, onsettled, sway }: Props = $props();
 
 	let host: HTMLDivElement;
 	let screenSlot: HTMLDivElement | undefined = $state();
@@ -28,7 +30,7 @@
 		// A stage that fails to start (createStage has given its context back) costs only the 3D: thrown out of
 		// onMount, the error would replace the whole page with SvelteKit's error page.
 		try {
-			stage = createStage(host, { player, getChapter, reducedMotion, onSettled: () => onsettled?.() });
+			stage = createStage(host, { player, getChapter, reducedMotion, onSettled: () => onsettled?.(), sway });
 		} catch (err) {
 			console.error('The 3D stage did not start', err);
 			stage = null;
@@ -51,6 +53,11 @@
 	$effect(() => {
 		stage?.setReducedMotion(reducedMotion);
 	});
+
+	/** Renders a frame now (StageHandle.draw), for the share video's capture; nothing without the 3D stage. */
+	export function draw(): void {
+		stage?.draw();
+	}
 </script>
 
 <div class="stage" bind:this={host} aria-hidden="true">

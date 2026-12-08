@@ -71,6 +71,13 @@
 	<meta property="og:image:width" content="1200" />
 	<meta property="og:image:height" content="630" />
 	<meta property="og:image:alt" content={IMAGE_ALT} />
+	<!-- The share video: the same card, the device swaying, the image its poster (scripts/og-video.mjs). After the image,
+	     which stays the card wherever video is not played. No Twitter player card: that would need a player page. -->
+	<meta property="og:video" content="{SITE}og.mp4" />
+	<meta property="og:video:secure_url" content="{SITE}og.mp4" />
+	<meta property="og:video:type" content="video/mp4" />
+	<meta property="og:video:width" content="1200" />
+	<meta property="og:video:height" content="630" />
 	<meta name="twitter:card" content="summary_large_image" />
 	<meta name="twitter:title" content={title} />
 	<meta name="twitter:description" content={description} />

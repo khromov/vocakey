@@ -40,10 +40,26 @@ export interface StageOptions {
 	 * (the price sticker) lands on a still device. Timed by the stage's own clock, which pauses with the stage.
 	 */
 	onSettled?: () => void;
+	/**
+	 * Only the share video passes this (routes/og/ with ?video, for scripts/og-video.mjs): a sway its owner writes and
+	 * the stage adds to the pose every frame, on top of everything else.
+	 */
+	sway?: Sway;
+}
+
+/** An offset to the pose: turn, tilt and roll in degrees, as in poses.ts, and a lift in millimetres. */
+export interface Sway {
+	rx: number;
+	ry: number;
+	rz: number;
+	y: number;
 }
 
 export interface StageHandle {
 	setReducedMotion(reduced: boolean): void;
+	/** Steps and renders a frame now, with no time passing, instead of waiting for the loop: a capture that has just
+	 * written the sway photographs exactly that pose. */
+	draw(): void;
 	destroy(): void;
 }
 
@@ -117,7 +133,7 @@ function startStage(
 	renderer: WebGLRenderer,
 	opts: StageOptions
 ): StageHandle {
-	const { player, getChapter } = opts;
+	const { player, getChapter, sway } = opts;
 	let reduced = opts.reducedMotion;
 
 	canvas.setAttribute('aria-hidden', 'true');
@@ -351,6 +367,12 @@ function startStage(
 			rz += Math.sin(clock * 0.55 + 1) * 0.5;
 			rx += Math.sin(clock * 0.7) * 0.4;
 		}
+		if (sway) {
+			rx += sway.rx;
+			ry += sway.ry;
+			rz += sway.rz;
+			y += sway.y;
+		}
 
 		// The device makes room for the laptop as it comes in.
 		const rigX = cur.x + pair.deviceX * cur.laptop;
@@ -427,6 +449,11 @@ function startStage(
 			if (r === reduced) return;
 			reduced = r;
 			if (r) introT = INTRO;
+		},
+		draw() {
+			if (destroyed) return;
+			step(0);
+			render();
 		},
 		destroy() {
 			destroyed = true;

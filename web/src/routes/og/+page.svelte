@@ -3,6 +3,10 @@
 	price sticker and the real 3D device, powered on and resting on its Ready screen. scripts/og.mjs photographs it into
 	static/og.png as soon as the artboard has data-ready, which this page sets once the screen shows Ready.
 
+	With ?video it is also the share video's set (static/og.mp4, scripts/og-video.mjs): the same artboard, and a hook,
+	window.__ogVideo, that poses the device for any moment of the loop and renders that frame at once, so the capture
+	is frame-exact however slow the renderer is. Without ?video there is no hook and no sway: the still is as it was.
+
 	Laid out for this one size only, not responsive: it is a picture, and the page is not for visitors.
 -->
 <script lang="ts">
@@ -11,6 +15,7 @@
 	import type { ScreenPlayer } from '#lib/screen/types.ts';
 	import { createScreenPlayer } from '#lib/screen/player.ts';
 	import { framing } from '#lib/stage/framing.ts';
+	import type { Sway } from '#lib/stage/stage.ts';
 	import DeviceStage from '#lib/components/DeviceStage.svelte';
 	import Headline from '#lib/components/Headline.svelte';
 	import PriceBadge, { ON_DEVICE } from '#lib/components/PriceBadge.svelte';
@@ -54,11 +59,62 @@
 	/** After the screen has started at rest: its cross-fade from black (0.2 s), and a frame or two to show it. */
 	const SETTLE_MS = 600;
 
+	/** The share video's loop, s: one sway each way and back. */
+	const LOOP = 6;
+	/**
+	 * How far the device sways from the still's pose, at most: turn, tilt and roll in degrees, float in mm (the case is
+	 * 45.2 mm tall). Small enough that the sticker, which stays where the still has it, keeps clear of the screen
+	 * throughout: by 16 px at the closest, when the device turns to face the viewer, against 30 px in the still.
+	 */
+	const SWAY = { ry: 10, rx: 2, rz: 1.5, y: 0.8 } as const;
+
+	/**
+	 * The sway at time t, s. A slow turn either way (a sine, so it eases at both ends), the tilt and roll going with it
+	 * as a hand's would, and a float at twice the rate that lifts it on each way out and lowers it on each way back.
+	 * Every term repeats within LOOP, so the last frame flows into the first, and every term is 0 at t = 0, so the first
+	 * frame is the still pose: the poster (og.png) gives way to the video without a jump.
+	 */
+	function swayAt(t: number, out: Sway): void {
+		const a = (2 * Math.PI * t) / LOOP;
+		out.ry = SWAY.ry * Math.sin(a);
+		out.rx = SWAY.rx * Math.sin(a);
+		out.rz = SWAY.rz * Math.sin(a);
+		out.y = SWAY.y * Math.sin(2 * a);
+	}
+
+	/** What ?video puts on window for scripts/og-video.mjs. */
+	interface OgVideoHook {
+		/** The loop's length, s. */
+		loop: number;
+		/** Poses the device for time t (s, any value: the loop repeats) and renders that frame before it returns. */
+		frame(t: number): void;
+	}
+	type OgVideoWindow = Window & { __ogVideo?: OgVideoHook };
+
 	// The player is an outside object with getters: kept raw, never proxied
 	let player = $state.raw<ScreenPlayer>();
 	let ready = $state(false);
+	/** The share video's capture only (?video): the sway the stage adds to the pose, written by the hook. */
+	let sway = $state.raw<Sway>();
+	let stage = $state.raw<ReturnType<typeof DeviceStage>>();
 
 	onMount(() => {
+		// The share video's hook: pose the device for time t and render it now, for scripts/og-video.mjs to photograph.
+		// Read from the address here, not from page.url: the page is prerendered, without a query.
+		const video = new URLSearchParams(location.search).has('video');
+		if (video) {
+			const s: Sway = { rx: 0, ry: 0, rz: 0, y: 0 };
+			sway = s;
+			const hook: OgVideoHook = {
+				loop: LOOP,
+				frame(t: number) {
+					swayAt(t, s);
+					stage?.draw();
+				}
+			};
+			(window as OgVideoWindow).__ogVideo = hook;
+		}
+
 		// Reduced motion: the screen goes straight to each scene's resting picture, which for boot is Ready, and the
 		// stage skips its intro spin and idle float, so every run photographs the same pose.
 		const screen = createScreenPlayer({ reducedMotion: true });
@@ -80,9 +136,11 @@
 			cancelAnimationFrame(raf);
 			clearTimeout(timer);
 			screen.dispose();
+			if (video) delete (window as OgVideoWindow).__ogVideo;
 		};
 	});
 </script>
+
 
 <svelte:head>
 	<meta name="robots" content="noindex" />
@@ -98,7 +156,7 @@
 			style:height="{box.height}px"
 		>
 			{#if player}
-				<DeviceStage {player} getChapter={() => 0} reducedMotion />
+				<DeviceStage bind:this={stage} {player} getChapter={() => 0} reducedMotion {sway} />
 			{/if}
 		</div>
 
