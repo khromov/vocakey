@@ -80,6 +80,14 @@ bool ble_kbd_bonded(void);
  * task" above. */
 bool ble_kbd_send_report(uint8_t mod, uint8_t key);
 
+/* An operation is about to key over Bluetooth (true), or has ended (false).
+ * Between its events the controller sleeps (modem sleep, sdkconfig.defaults),
+ * and a report handed to a sleeping controller waits for it to wake, which
+ * can cost it the next connection event: measured, the typing bench took
+ * 18.2 ms a character that way instead of 16.8. So it stays awake while keys
+ * go out. From the typing task, around each operation. */
+void ble_kbd_keying(bool on);
+
 /* Opens the pairing window for BLE_PAIR_WINDOW_S from now, even with hosts
  * already paired, and advertises as discoverable straight away -- or, if a host
  * is connected, as soon as it disconnects, if the window is still open then.
