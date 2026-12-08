@@ -45,6 +45,12 @@ void tonegate_played(tonegate_window_t *w, int64_t write_us, int64_t tone_us, in
 /* A tone that was asked for will not play after all (muted while it waited). */
 void tonegate_dropped(tonegate_window_t *w);
 
+/* Nothing sounds at now_us and nothing is about to: no tone is waiting to
+ * play, and the last one played has died away. What the audio path's power
+ * goes by: while the screen is dark the codec and I2S are switched off, but
+ * never under a tone (audio_capture.c). */
+bool tonegate_silent(const tonegate_window_t *w, int64_t now_us);
+
 /* Which samples a recording keeps: those taken at or after open_us, before
  * close_us, and outside [mute_from_us, mute_until_us). */
 typedef struct {
@@ -73,7 +79,14 @@ size_t tonegate_keep(const tonegate_t *g, const int16_t *in, size_t n, int64_t l
  *   - a read that had to wait got the first buffer to finish after it began
  *     (once MICLOCK_RESYNC reads in a row say so: a reader held up mid-read
  *     with a backlog also looks as if it waited, but only for a read or two).
- * In steady use the reader keeps up and waits on every read, so it is exact. */
+ * In steady use the reader keeps up and waits on every read, so it is exact.
+ *
+ * A channel that is stopped for a while and started again (the audio path is
+ * off while the screen is dark) throws away what it had queued, and its
+ * reader had stopped before it: the reader starts again from a zeroed
+ * miclock_t, whose first read is of the newest buffer. Counting on from the
+ * read before the stop would name buffers from before it for the reads it
+ * takes to resync. */
 #define MICLOCK_RESYNC 3
 
 typedef struct {

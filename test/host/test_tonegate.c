@@ -57,6 +57,32 @@ TEST_MAIN("tonegate", {
     tonegate_dropped(&w); /* an extra settle does not go negative */
     CHECK_EQ_INT(w.waiting, 0);
 
+    /* --- silent: nothing waiting, and the last tone has died away --- */
+    {
+        tonegate_window_t s = {0};
+        CHECK(tonegate_silent(&s, 0)); /* there has never been a tone */
+        tonegate_asked(&s, 1000);
+        CHECK(!tonegate_silent(&s, 1000));
+        CHECK(!tonegate_silent(&s, 900000000)); /* however long it waits to play */
+        tonegate_played(&s, 1100, 34000, 5000, 10000);
+        CHECK(!tonegate_silent(&s, 1100 + 5000 + 34000)); /* played out, still ringing */
+        CHECK(!tonegate_silent(&s, 1100 + 5000 + 34000 + 10000 - 1));
+        CHECK(tonegate_silent(&s, 1100 + 5000 + 34000 + 10000));
+        /* A second tone asked for behind the first: not silent until it is settled too. */
+        tonegate_asked(&s, 60000);
+        tonegate_asked(&s, 60010);
+        tonegate_played(&s, 60020, 34000, 5000, 10000);
+        CHECK(!tonegate_silent(&s, 900000000));
+        tonegate_dropped(&s);
+        CHECK(!tonegate_silent(&s, 60020 + 5000 + 34000 + 10000 - 1));
+        CHECK(tonegate_silent(&s, 60020 + 5000 + 34000 + 10000));
+        /* A tone that was dropped without playing leaves it as silent as it was. */
+        tonegate_asked(&s, 200000);
+        CHECK(!tonegate_silent(&s, 200000));
+        tonegate_dropped(&s);
+        CHECK(tonegate_silent(&s, 200000));
+    }
+
     /* --- keep: the recording's start --- */
     int16_t in[10], out[10];
     for (int i = 0; i < 10; i++) in[i] = (int16_t)(i + 1);
@@ -144,6 +170,25 @@ TEST_MAIN("tonegate", {
     CHECK_EQ_INT(miclock_next(&q, 6, 7, 0, true), 2);
     CHECK_EQ_INT(miclock_next(&q, 7, 8, 0, true), 7);
     CHECK_EQ_INT(miclock_next(&q, 8, 9, 0, true), 8);
+
+    /* --- miclock: the channel stopped and started again (the audio path asleep while the screen was dark) --- */
+    /* The reader's last read was buffer 99. 100 and 101 finished after it and were thrown away at the stop; 102 is
+     * the first after the start. Zeroed, the first read is the newest buffer, and the count goes on from there. */
+    miclock_t fresh = {0};
+    CHECK_EQ_INT(miclock_next(&fresh, 102, 103, 0, true), 102);
+    CHECK_EQ_INT(miclock_next(&fresh, 103, 104, 0, true), 103);
+    /* Counting on instead would time the first reads by buffers from before the stop, until it resyncs. */
+    miclock_t stale = {.last = 99, .started = true};
+    CHECK_EQ_INT(miclock_next(&stale, 102, 103, 0, true), 100);
+    CHECK_EQ_INT(miclock_next(&stale, 103, 104, 0, true), 101);
+    CHECK_EQ_INT(miclock_next(&stale, 104, 105, 0, true), 104);
+    /* A reader that comes to a started channel late (another task started it) finds buffers waiting: they are timed
+     * as the newest, late by at most what waited, never early, and exactly once it has caught up. */
+    miclock_t late = {0};
+    CHECK_EQ_INT(miclock_next(&late, 105, 105, 0, false), 104); /* was 102 */
+    CHECK_EQ_INT(miclock_next(&late, 105, 105, 0, false), 104); /* was 103 */
+    CHECK_EQ_INT(miclock_next(&late, 105, 105, 0, false), 104); /* was 104 */
+    CHECK_EQ_INT(miclock_next(&late, 105, 106, 0, true), 105);
 
     /* --- miclock: a reader held up mid-read with a backlog is not drift --- */
     /* It had 96..99 queued; the read took long because it was preempted, not because it waited. The count is
