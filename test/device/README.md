@@ -130,6 +130,25 @@ over Bluetooth instead of 16.8 (a test build with every report zeroed). For T1/T
 scratch editor focused; check the typed text character for character. The USB numbers need a shipping build, which
 has no console input: there, use M4 in `PERF_REPORT.md` (a real dictation's log), as below.
 
+### `sleep`, `sleep window S`, `sleep locks` (bring-up builds)
+
+The chip's light sleep while the screen is dark (`main/sleep_gate.h`). A computer on the USB cable keeps the chip
+awake, and a bring-up build takes any cable with power for its console's computer, so by itself a board on the bench
+never sleeps.
+
+- `sleep` prints what the gate holds and why (`a computer on USB`, `the screen is lit`, `may sleep`), and since the
+  last `sleep`: the naps, their mean length, the share of the time asleep, how many a pin ended, how far the tick
+  count ran ahead of the clock, and the levels of BOOT, the panel's TE and the touch chip's interrupt.
+- `sleep window S` takes the console's own cable for a charger's for S seconds (`sleep window 0` ends it): with the
+  screen dark (`ui dim`, or its own time) the chip then sleeps. USB does not run in the sleep, so close the port,
+  wait out the window, open it again and ask `sleep`. Nothing typed during the window is sure to arrive. After a
+  window of minutes macOS may have dropped the port and not take it up again by itself: replug the cable, or have
+  it enumerate the device again (IOKit's `USBDeviceReEnumerate`).
+- `sleep locks` prints ESP-IDF's table of power-management locks (who held the chip awake, for how long) and the
+  time spent in each mode. The `awake` lock is the gate's own. `CONFIG_PM_PROFILING`, bring-up builds only.
+
+Every build's `diag` line ends with `asleep P% in N naps, S s in all`: the last 5 s, and the sum since the start.
+
 ### USB typing (T1): shipping builds, in the acceptance session
 
 A dictation typed over USB, timed by the device's clock in its console log. It needs the owner: the board's buttons

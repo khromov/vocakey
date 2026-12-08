@@ -223,6 +223,10 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
   The microphone and the speaker's codec rest with it, and the touch screen
   looks for a finger less often: a very light, quick tap on the black screen
   may take a second one. BOOT still starts a dictation at once, with its tone.
+  On its battery or a charger, with no computer on the USB cable, the
+  processor itself then sleeps between the moments Wi-Fi and Bluetooth need
+  it: both stay connected, and BOOT, a touch or PWR wake everything as before
+  (PWR within a fifth of a second).
 - **Orientation:** upright by default, with both buttons under your right
   thumb. Display → Rotation also offers upside down, and Automatic, which uses
   the board's accelerometer to pick between the two.
@@ -326,6 +330,7 @@ the build stops and names the patch. The patches:
 | `0011-panel-sleep-wake` | With the panel asleep (`halo_display_on(false)`), runs the frames by the clock instead of waiting for a TE that never comes, so a wake goes straight to Sleep Out; keeps Display Off until the whole new picture is in the panel's memory, so the stale one from before the sleep is never shown |
 | `0013-nav-closing` | Says when the one screen over the main one is closing for good (`halo_nav_closing`): a back let go, or the back command. A top-button press is then the main screen's at once (upright, BOOT dictates) instead of waiting out the animation |
 | `0014-touch-low-power-scan` | Lets the app put the touch chip in its own low-power scan while the panel sleeps and the board stays awake (`halo_touch_low_power`), and bring it back as Halo's own sleep does: after its next report if a finger woke it, by its reset pin if not |
+| `0015-light-sleep` | What ESP-IDF's automatic light sleep needs of Halo while the panel sleeps. The display's SPI bus goes back to the driver from Sleep In to Sleep Out (held, it holds a power-management lock for good). The app can space out what Halo does by the clock: the sleeping panel's frames (`halo_frame_asleep_ms`), the looks at the power chip (`halo_pwr_poll_ms`), and its own loop (`halo_loop_step`, without the 5 ms wait), and be told of a PWR press instead of asking (`halo_pwr_notify`). The touch pin can wake the chip (`halo_touch_wake`: its interrupt then goes by level, taken once per report; `halo_touch_woke` reads the report whose pulse the sleeping chip missed). With the panel asleep the clock drops to 80 MHz at the first frame, not the thirtieth |
 
 ### Build
 
@@ -455,6 +460,7 @@ components/core/   pure C, no esp_* headers, host-testable
   formdec.c        setup-portal form parsing; untrusted input
   phrases.c        the settings page's phrase fields: tidied, gaps closed
   menukey.c        BOOT and PWR in a menu: which is on top, whose press it is, what it does
+  sleepgate.c      when the chip may sleep: the screen dark, no computer on USB
   devname.c        the device's name, VocaKey-A1B2: the hotspot's and the Bluetooth keyboard's
   audiopath.c      whether the codec and I2S should be up: asleep under a dark screen
                    until a recording or a tone wants them
@@ -478,6 +484,9 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   linker.lf        puts the statics of the screens and four other files in PSRAM
   hw_button.c      BOOT: hold to talk, tap to Send; PWR (read by Halo): tap to Undo;
                    in a menu, the menu's (core/menukey.c)
+  sleep_gate.c     light sleep while the screen is dark (core/sleepgate.c says
+                   when): the lock that keeps the chip awake otherwise, and
+                   what goes quiet so that it can sleep
   orient.c         upright, upside down, or picked by the QMI8658 accelerometer
   config_store.c   settings and phrases in NVS, plaintext (see docs/security.md)
   provisioning.c   the settings page: SoftAP + captive portal, and on the LAN

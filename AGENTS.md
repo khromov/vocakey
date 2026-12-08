@@ -154,6 +154,31 @@ root. A patch that stops applying fails the build and names itself.
    `app_sm_phrase(k)`; `app_sm.c` reads phrase k from NVS, and `hid_kbd_phrase()` types it and then the Send chord,
    in `ST_SENDING`. It needs a host, not Wi-Fi, and leaves nothing for Undo.
 
+### Light sleep while the screen is dark
+
+- With the screen dark and no computer on the USB cable the chip sleeps between the moments the radios need it
+  (ESP-IDF's automatic light sleep). `core/sleepgate.c` decides (pure, `test_sleepgate.c`); `main/sleep_gate.c`
+  gathers what it asks and holds the one power-management lock, `awake`, that keeps the chip up the rest of the time:
+  the screen lit or dimmed, a computer on the cable (or, for 5 s, new power on it), a button being dealt with.
+  `docs/hardware.md` has the measurements.
+- ESP-IDF's power management is on for the sleep alone. It is given one CPU frequency for every mode, so it never
+  switches the clock, which stays Halo's (`components/halo/shim/arduino_shim.cpp`). Never give `esp_pm_configure()`
+  a range of frequencies.
+- "Quiet" is the state in which a sleep can happen. A task that wakes by the clock more often than every 8 ms stops
+  the sleep altogether, and every other periodic wake-up costs one: periodic work waits for an event while quiet
+  (`ui_quiet()`, `hw_button_quiet()`, `orient_quiet()` are told when), or its comment says what it costs.
+- An enabled driver holds a lock of its own (I2S, the display's SPI bus, I2C during a transfer, the radios while
+  on). `sleep locks` on a bring-up console says who holds what. USB does not run in the sleep, and nothing on USB
+  can wake the chip: that is why a computer on the cable keeps it awake.
+- A pin that must end a sleep is armed with `gpio_wakeup_enable()`, by level, and its interrupt then goes by the
+  level too: taken once and re-armed by its task (`hw_button.c`; the touch pin in Halo patch 0015). Every wired pin
+  keeps in the sleep what it has awake (`board_sleep_pins()`): a new one goes on that list.
+- While the chip sleeps the tick count runs up to 3 % fast; `esp_timer` stays exact. Time that matters is counted
+  with `esp_timer`.
+- A bring-up build's console keeps the chip awake as any computer does. `sleep window S` on that console takes the
+  cable for a charger's for S seconds, to measure the sleep (the console is dead meanwhile); `sleep` says what the
+  gate holds and how much the chip slept.
+
 ### Keyboard layouts are generated, never written from memory
 
 - Windows/Linux tables come from `tools/gen_keymap.py` (Microsoft `.klc` files, which are not committed).
@@ -222,3 +247,5 @@ root. A patch that stops applying fails the build and names itself.
   request yourself outside a flash the owner expects.
 - `main/ui/ui_debug.h` lists the `ui` console overrides for showing screens in states the hardware is not in
   (bring-up builds only).
+- The shipping build's `diag` line (every 5 s on its console) ends with how much the chip has slept, in the last 5 s
+  and since the start: with a computer on the cable, never; the sum is what a night on a charger left behind.

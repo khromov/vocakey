@@ -187,7 +187,8 @@ the two rates match at compile time.
 
 With Always On off the screen goes black after its time (`main/ui/ui_power.h`,
 `PW_DARK`), and three things rest with it. Wi-Fi, the Bluetooth link and USB
-stay up, and the chip itself does not sleep.
+stay up. With no computer on the USB cable the chip itself sleeps as well:
+the next section.
 
 - **The panel** is in Sleep In, and Halo computes a frame only 15 times a
   second.
@@ -269,6 +270,208 @@ While keys go out it is held awake (`ble_kbd_keying()`): a report handed to a
 sleeping controller can miss its connection event, and the typing bench then
 took 18.2 ms a character instead of 16.8.
 
+## The chip asleep while the screen is dark
+
+Dark, and with no computer on the USB cable, the ESP32-S3 itself sleeps
+between the moments something needs it: ESP-IDF's automatic light sleep
+(`CONFIG_PM_ENABLE`, tickless idle). The CPUs and most clocks stop, memory
+stays, Wi-Fi and Bluetooth stay connected (each wakes the chip for its own
+beacons and events), and a wake takes about a millisecond. `main/sleep_gate.c`
+holds the one lock, `awake`, that keeps the chip up the rest of the time;
+`core/sleepgate.c` decides, and `test_sleepgate.c` holds it to that.
+
+**When the chip may sleep.** All of:
+
+- **The screen is dark.** Lit or dimmed, never: nothing about those changes.
+- **No computer has the keyboard on the USB cable**, awake or asleep. USB
+  does not run in light sleep (its controller has no clock), and on this chip
+  nothing on the bus can end a sleep, so a computer that talked to a sleeping
+  keyboard would get no answer. Power on the cable also runs the board, so
+  there is no battery to save.
+- **Power on the cable is not new.** For 5 s after it arrives the chip stays
+  up, for a computer to enumerate the keyboard. A charger never does, and
+  after that the cable is taken for a charger's: power alone does not keep
+  the chip awake. The state machine asks the power chip twice a second, so a
+  cable plugged into a computer while the chip sleeps is noticed within half
+  a second; the computer's first try may fall into that and be repeated.
+  A computer that lets go of the keyboard with the cable in gets the same
+  5 s: one that resets the bus as it wakes up (or a KVM switching) configures
+  the keyboard again a moment later.
+- **No button is being dealt with.** BOOT's interrupt takes the lock back in
+  the handler itself.
+
+"A computer has the keyboard" is: one enumerated it, and the cable has had
+power since. A cable pulled out leaves the USB stack saying "mounted", so
+that alone is not believed. A bring-up build has no USB keyboard and takes
+any cable with power for its console's computer: light sleep switches the
+console's USB pad off, and a computer that saw the port come and go for
+seven minutes gave up on it (`sleep window`, `test/device/README.md`, is how
+to measure the sleep on one all the same).
+
+**A limit.** With power on the cable all along and a computer that only turns
+up later (a hub whose computer was off, a computer that powers its ports
+while shut down), the chip is asleep when that computer tries to enumerate
+the keyboard, and it may not appear until the cable is plugged again.
+Bluetooth typing is not affected. The fix would be a wake-up from the USB
+lines, which the S3 does not have in light sleep; waking on D+ as a GPIO was
+not tried.
+
+**What had to change for a sleep to happen at all.** ESP-IDF sleeps only when
+no task is due for 8 ms and nobody holds a power-management lock:
+
+- **The display's SPI bus** was held by Halo for good, and with it the
+  driver's lock. Halo patch `0015` gives it back from the panel's Sleep In to
+  its Sleep Out.
+- **I2S** holds a lock per enabled channel: both are stopped in the dark
+  already (above).
+- **The Bluetooth controller** sleeps between its events (above); its sleep
+  clock, the main crystal, stays powered through the chip's sleep
+  (`CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP`), or the controller would
+  hold the chip awake itself.
+- **The loops that polled.** While it is quiet (dark, no computer on USB):
+
+  | What | Lit, dimmed, or a computer on USB | Quiet |
+  |---|---|---|
+  | BOOT (`hw_button.c`) | polled every 5 ms | its interrupt, which also wakes the chip; polled again from there until the press is over |
+  | The UI worker (`ui.cpp`) | every 5 ms | waits for a job; looks round once a second |
+  | The dark screen's frames (Halo) | 15 a second | 1 a second, and at once for whatever lights the screen |
+  | The power chip, for PWR and the battery (Halo) | every 120 ms | every 200 ms |
+  | Automatic rotation (`orient.c`) | 5 reads a second | 1 a second |
+  | The state machine's tick | twice a second | the same: it is what watches the cable |
+
+  The capture task already waits while the path sleeps, and the `diag` line
+  comes every 5 s as ever. Nothing else in the firmware wakes by the clock.
+
+**What wakes it.**
+
+- **BOOT** (GPIO0), by its level: the press is counted 4.8–6.3 ms after the
+  contact closes, where polling counts it after 5–10 ms. Measured with the
+  pin driven low by a timer that runs through the sleep, twelve times, seven
+  of them out of a sleep. A press's tone and recording, begun out of a sleep,
+  come as out of the dark before: the tone 30–55 ms after the press, the clip
+  from 124 ms on.
+- **A touch**, by the touch chip's interrupt line (GPIO21). ESP-IDF wakes on a
+  level only, and a pin's interrupt then goes by that level too: taken once
+  per report, in Halo, and re-armed by its touch task. The chip's pulse is
+  about a millisecond and can be over before the sleeping chip can take the
+  interrupt, so every wake by a pin that is not BOOT reads a report anyway.
+  Not tried with a finger: nobody was at the board.
+- **PWR** has no line to the chip (the power chip's interrupt ends at the IO
+  expander). It is asked every 200 ms while quiet: a press is noticed up to
+  200 ms after the power chip latches it, where it was 150.
+- **Wi-Fi and Bluetooth**, each for its own beacons and connection events,
+  and **every timer**: a sleep ends when the next one is due.
+
+**The pins.** ESP-IDF gives every pin of the S3 a second configuration for
+the sleep and sets it to "not connected" (its guard against a floating input
+resetting the chip, `CONFIG_ESP_SLEEP_GPIO_RESET_WORKAROUND`). On a wired pin
+that would let go of the line at every sleep, thirty times a second. So every
+wired pin keeps in the sleep what it has awake (`board_sleep_pins()`):
+
+| Pins | In the sleep |
+|---|---|
+| 46, the amplifier's enable | driven, as `board_audio_sleep()` left it: high, or low with `CONFIG_VOCAKEY_DARK_AMP_OFF` |
+| 14, 15, I²C | high, on the board's pull-ups and the chip's |
+| 4–7, 11, 12, the panel's bus and chip select | driven: chip select high, the panel not selected |
+| 13, the panel's TE | an input; the sleeping panel holds it low |
+| 16, 9, 45, 8, the codec's clocks and data | driven, still (the channels are stopped) |
+| 10, the codec's data out | an input, driven by the codec |
+| 0, BOOT, and 21, the touch chip's interrupt | inputs, pulled up; they end the sleep |
+| the IO expander's lines (the panel's reset and power, the touch chip's reset) | the expander's own outputs: they do not know the chip sleeps |
+| every other pin | not connected, ESP-IDF's default |
+
+**The clock stays Halo's.** Halo switches the CPU between 240 and 80 MHz
+itself (under Internal RAM, below), and ESP-IDF's power management would
+normally do its own switching: 240 at every interrupt, down again whenever
+both cores idle. Two masters would fight. It
+is therefore configured with one frequency for every mode, and then never
+writes the clock (it compares its own table's entries, all the same); the
+sleep itself reads the clock on the way in and puts it back on the way out.
+The other way, ESP-IDF's scaling with a lock held while the screen is lit,
+was built and measured for one dark leg of seven minutes: the same share
+asleep (73 % of its window against 73 and 70.5), but 13.6 % of the time at
+240 MHz where the fixed clock spends 11.5 % at 80, switching up and down
+hundreds of times a second (a core came out of its idle 870 times a second),
+and it would have changed the dimmed screen too, which keeps the panel's
+interrupts coming: 240 MHz at each of them instead of 80 all along.
+
+**The tick count runs fast in the sleep**, 2.0 % ahead of the clock over
+seven minutes asleep 71 % of the time: each sleep steps it forward by its own
+length, and a little of that is counted twice.
+`esp_timer` stays exact. What is counted in ticks while the chip sleeps is
+only the firmware's own waits in the dark (a frame a second, the power chip
+every 200 ms, the state machine's tick and what it counts with it: the
+error screen's four seconds, the wait before the next Wi-Fi attempt): each
+comes that much early. The dim timer, the tone gate and the microphone's
+clock are `esp_timer`'s. Typing is paced in ticks, but always under a lit
+screen.
+
+**What it costs.**
+
+- **Internal RAM:** 2 KB. The shipping build has 151 KB free at Ready, the
+  largest block 78 KB, where it had 153 and 80. 1.3 KB of that is static (the
+  heap begins that much later). The CPU stays powered in the sleep
+  (`CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP` off): powering it down, ESP-IDF's
+  default, takes 16 KB more for the registers and cache tags it puts back
+  (137 KB free at Ready instead of 153, the largest block 64 KB instead of
+  80, measured), for 0.65 mA of sleep current by ESP-IDF's own figure.
+- **Flash:** 11.1 KB of image.
+- **PWR:** noticed up to 200 ms after the power chip latches it, where it
+  was 150.
+- **The settings page while the device sleeps:** nothing measurable. Its
+  first page (106 KB) came in 0.49 s asleep, 0.52 s dark and awake, 0.45 s
+  lit (medians of 15 fetches each, back to back; the first byte after 0.12 s
+  in all three). Wi-Fi wakes the chip for the request as for any packet.
+- **Lit and dimmed:** nothing. Frame times, uploads, typing and boot measured
+  the same with and without (below).
+
+**Measured** (8 December 2026; no current: there was no meter). Bring-up
+builds of the change before this one and of this, interleaved, two legs each
+of seven minutes, dark, on Wi-Fi with a computer connected over Bluetooth
+(medians). A bring-up build's console is a computer on the cable, so this
+build's legs ran in a `sleep window` (`test/device/README.md`):
+
+| Dark, 7 minutes | Before | Now |
+|---|---|---|
+| Asleep (ESP-IDF's count) | never | 71 % (71.6, 70.5) |
+| Sleeps a second, and their length | – | 22, of 31 ms |
+| Awake for a radio (Wi-Fi's or Bluetooth's lock held) | – | 14 % |
+| Awake with a core running | – | 12 % |
+| Radio front end (PHY) held, by either radio | 11.4 % | 12.2 % |
+| Chip temperature, the last 3 minutes | 34.4 °C (34.8, 34.0) | 31.2 °C (31.1, 31.3) |
+| I²C transactions a second (all to the power chip) | 12.8 | 9.6 |
+| The UI worker / the frames / the button task, % of a core | 1.1 / 0.9 / 0.6 | 0.2 / 0.1 / 0.0 |
+| Wi-Fi and Bluetooth | connected throughout | connected throughout |
+
+**An hour of it** (65 minutes dark in one window, the same build and
+board): 90,139 sleeps and 339 refused, asleep 70.8 % of the time; Wi-Fi
+associated throughout with no disconnection, the same Bluetooth connection at
+the end as at the start, no reset, the heap where it was (150 KB free, the
+largest block 76 KB), and the screen lit at 60 frames a second afterwards.
+The settings page was fetched from the LAN every 30 s meanwhile, with 10 s
+for each: 74 of 108 came in time. For the first 51 minutes the network was
+slow (3–9 s a fetch or more, and as slow in the minutes before the window,
+awake); for the last 13 every fetch took 0.3–0.6 s, the chip asleep as
+before.
+
+**The shipping build** has no console command to open a window with, and
+with a computer on the cable it does not sleep: dark on the Mac's cable its
+`diag` line reads `asleep 0% in 0 naps`. So a test build of it left the bus
+by itself for two minutes, three times, as a pulled cable would have it
+(`tud_disconnect()`, and the gate told there is no computer). It slept 85,
+83 and 84 s of the 120, and the Mac had the keyboard and its console again
+within seconds each time: also the two times the keyboard came back onto the
+bus with the chip still sleeping and the cable's power "noticed" only 500 and
+100 ms later, which is what plugging a sleeping board into a computer does.
+
+The time not asleep is the radios' own (a Wi-Fi beacon every 102 ms,
+Bluetooth's connection events a few times a second) and what each wake costs
+around them. ESP-IDF sleeps only
+when nothing is due for 8 ms (`CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP`, its
+default at this tick rate without its sleep code in RAM); a prototype with 3
+slept 76 % on this board. Not changed here: Wi-Fi's own power saving, which
+is what the 14 % is.
+
 ## Internal RAM
 
 Internal RAM is the pool this board runs out of first. The display's DMA
@@ -325,8 +528,8 @@ after the display comes up, and what Bluetooth took.
 
 The CPU runs at 240 MHz while the screen is lit and at 80 MHz while it is
 dimmed or dark (`main/ui/ui_power.h`): Halo's own clock scaling, which writes
-the clock registers directly, lowers it after 30 frames with nothing drawn and
-raises it before any frame it draws; whatever lights the screen raises it
+the clock registers directly, lowers it after 30 frames with nothing drawn
+(with the panel asleep, at the first) and raises it before any frame it draws; whatever lights the screen raises it
 first, and BOOT and PWR raise it before their tone (`ui_full_speed()`). Lit,
 Halo never touches it, so an upload or typing under a lit screen runs at full
 speed. Both clocks come from the PLL, so the switch moves nothing else: the
@@ -352,9 +555,10 @@ Not seen: 72 forced switches in a review and a 190-minute soak (uploads,
 Bluetooth, the settings page, NVS writes) went without a fault. Making it safe
 would take switching at a moment no such wait is under way, which nothing here
 can know.
-ESP-IDF power management stays off, because Halo switches the CPU clock itself
-and drives the display's SPI and DMA registers directly, and FreeRTOS ticks at
-1 kHz, because Halo's frame pacing and DMA timeouts are a few ticks long.
+ESP-IDF's power management is on for the light sleep alone (above), and
+configured so that it never switches the clock: Halo switches the CPU clock
+itself and drives the display's SPI and DMA registers directly. FreeRTOS ticks
+at 1 kHz, because Halo's frame pacing and DMA timeouts are a few ticks long.
 
 ## The vector unit (PIE)
 
@@ -402,6 +606,9 @@ stays as it was.
 sensors are off (CTRL7 = 0: about 15 µA instead of 133 µA at 62.5 Hz, the
 configuration kept) and nothing reads it. Switched on, its first good sample
 takes 3 ms plus three samples (51 ms); the first read comes a 200 ms poll later.
+While the board is quiet (the screen dark, the chip free to sleep) it is read
+once a second instead of five times: a turn is then followed after three
+seconds, and from the moment the screen lights as fast as ever (0.6 s).
 
 ## USB, the console, and reflashing
 
