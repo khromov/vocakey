@@ -251,11 +251,15 @@ static esp_err_t on_wake(int64_t slept_us, void *arg)
 
 esp_err_t sleep_gate_init(void)
 {
-    s_apply = xSemaphoreCreateMutex();
-    ESP_RETURN_ON_FALSE(s_apply != NULL, ESP_ERR_NO_MEM, TAG, "no memory for the gate's lock");
     ESP_RETURN_ON_ERROR(esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "awake", &s_lock), TAG, "lock");
     ESP_RETURN_ON_ERROR(esp_pm_lock_acquire(s_lock), TAG, "lock");
     s.usb_since_us = esp_timer_get_time();
+
+    /* What a sleep needs to be ended and counted, before anything can sleep.
+     * The pins themselves are armed when it goes quiet (quiet_set()). */
+    ESP_RETURN_ON_ERROR(esp_sleep_enable_gpio_wakeup(), TAG, "gpio wakeup");
+    esp_pm_sleep_cbs_register_config_t cbs = {.exit_cb = on_wake};
+    ESP_RETURN_ON_ERROR(esp_pm_light_sleep_register_cbs(&cbs), TAG, "sleep callback");
 
     /* One frequency for every mode: ESP-IDF then never switches the clock,
      * which stays Halo's (240 MHz lit, 80 dimmed or dark; the shim says why
@@ -268,10 +272,11 @@ esp_err_t sleep_gate_init(void)
         .light_sleep_enable = true,
     };
     ESP_RETURN_ON_ERROR(esp_pm_configure(&pm), TAG, "esp_pm_configure");
-    /* The pins themselves are armed when it goes quiet (quiet_set()). */
-    ESP_RETURN_ON_ERROR(esp_sleep_enable_gpio_wakeup(), TAG, "gpio wakeup");
-    esp_pm_sleep_cbs_register_config_t cbs = {.exit_cb = on_wake};
-    ESP_RETURN_ON_ERROR(esp_pm_light_sleep_register_cbs(&cbs), TAG, "sleep callback");
+
+    /* Last: without it apply() does nothing, and the lock taken above is
+     * never let go. So whichever step fails, the chip stays awake. */
+    s_apply = xSemaphoreCreateMutex();
+    ESP_RETURN_ON_FALSE(s_apply != NULL, ESP_ERR_NO_MEM, TAG, "no memory for the gate's lock");
     ESP_LOGI(TAG, "light sleep while the screen is dark and no computer is on USB; awake until then");
     return ESP_OK;
 }
