@@ -207,9 +207,9 @@ path is woken by whichever needs it first, the screen lighting, a recording or
 a tone, on the capture task or the beeper's and never on Halo's frame task:
 about 15 ms, nearly all of it the codec driver's register writes over I²C at
 100 kHz. A BOOT press out of the dark therefore gets its tone and starts its
-recording 15 ms later than under a lit screen (the clip begins about 123 ms
-after the press instead of 108: when the tone that was really played has died
-away, `core/tonegate.h`). The touch chip, if no finger woke it, is brought out
+recording 15 ms later than under a lit screen (the clip begins 122 ms after
+the press instead of 108: when the tone that was really played has died away,
+`core/tonegate.h`). The touch chip, if no finger woke it, is brought out
 of its scan by its reset pin, 170 ms during which the screen is already lit.
 
 **What stays on, and why** (all measured on the board with its own
@@ -221,29 +221,37 @@ microphone, 8 December 2026):
   enable goes low while the codec powers down and straight back up. About
   3–4 mA by its datasheet: the price of a tone that is on time.
   `CONFIG_VOCAKEY_DARK_AMP_OFF` switches it off with the codec instead, for
-  whoever prefers the milliamps: the first tone out of the dark then comes
-  about 190 ms after its press, and the recording as much later.
+  whoever prefers the milliamps: the tone of a press out of the dark then
+  comes about 210 ms after the press instead of 25, and its recording begins
+  302 ms after it instead of 122.
 - **ALDO1**, the codec's analog rail and the microphone's supply. With the
   rail cut for a minute, the microphone came back 700 counts off its level
   100 ms after the wake and still 370 off at 120 ms; with it left on, 130 and
   45. Standby already takes the chip to microamps, so the rail has next to
   nothing left to save.
-- **I2S's transmit queue is primed at the wake.** A just-started channel
-  plays a tone written at once a whole turn of its DMA buffers late, 88 ms
-  measured, and later than the tone gate takes it to be. One sample of silence
-  loaded before the start (`i2s_channel_preload_data()`) puts the queue in
-  order.
 
-The microphone after a wake: 25 ms of the ADC coming up (clicks of up to a
-fifth of full scale), then its level about 1100 counts low, back within 600
-after 60 ms, 130 after 100 ms and 50 after 120 ms. A clip never starts inside
-the first 30 ms (`AUDIO_WAKE_SETTLE_MS`); with the press tone it starts at
-about 123 ms anyway.
+**What the wake has to get right** (measured the same way):
 
-The Bluetooth controller's modem sleep (`CONFIG_BT_CTRL_MODEM_SLEEP`, with the
-main crystal as its sleep clock: the board has no 32 kHz crystal) is on all
+- **I2S's transmit queue is primed.** A just-started channel plays a tone
+  written at once a whole turn of its DMA buffers late, 88 ms measured, and
+  later than the tone gate takes it to be: the tone would be in the clip. One
+  sample of silence loaded before the start (`i2s_channel_preload_data()`)
+  puts the queue in order.
+- **The microphone's first 30 ms are not kept.** After a wake come 25 ms of
+  the ADC coming up (clicks of up to a fifth of full scale), then its level
+  about 1100 counts low, back within 600 after 60 ms, 130 after 100 ms and 50
+  after 120 ms. With the press tone a clip starts at about 122 ms anyway.
+  With the tones muted it starts 30 ms after the wake began
+  (`AUDIO_WAKE_SETTLE_MS`), and the level stage's high-pass and fade-in take
+  out what is left of the settling: under 6 counts, below the noise.
+
+**The Bluetooth controller's modem sleep** (`CONFIG_BT_CTRL_MODEM_SLEEP`, with
+the main crystal as its sleep clock: the board has no 32 kHz crystal) is on all
 the time, not only in the dark: the controller lets go of the radio's front
 end between its events instead of holding it for as long as Bluetooth is on.
+While keys go out it is held awake (`ble_kbd_keying()`): a report handed to a
+sleeping controller can miss its connection event, and the typing bench then
+took 18.2 ms a character instead of 16.8.
 
 ## Internal RAM
 

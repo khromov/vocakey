@@ -79,6 +79,31 @@ In the acceptance session, every text typed matched exactly. Recordings still st
 - With the 64 KB send buffer, a TCP retransmission timeout resends up to 64 KB of unacknowledged data instead of 32,
   so on a congested network the gain could shrink. Untested.
 
+**The dark screen (8 December 2026, PR #18).** A power investigation of the black screen (Always On off) found the
+chip and its radios awake all the time, and three chips never switched off. Two of this report's deferred items turned
+out to be worth doing there, and one thing it never had:
+
+| Item | Result |
+|---|---|
+| **X10**, the capture task at idle | Done while the screen is dark, with what the item did not count: I²S and the codec sleep with the task (`board_audio_sleep()`), 8 mA by the codec's datasheet. A press out of the dark wakes them in 15 ms; its tone and its recording come that much later (the clip starts 122 ms after the press instead of 108) |
+| **X11**, the touch chip's low-power scan | Done while the screen is dark (the item asked about dimmed, where a touch presses what it lands on): 1.6–2.5 mA by the datasheets of the chip's family |
+| Bluetooth modem sleep (new) | Done, always: the controller lets go of the radio's front end between its events. It is held awake while keys go out: asleep between them, typing slowed from 16.75 to 18.2 ms per character |
+
+Measured on the board, dark, on its Wi-Fi network with a computer connected over Bluetooth: bring-up builds of
+`b080764` and of the branch, interleaved, two legs each of seven minutes (medians):
+
+| Dark | Before | After |
+|---|---|---|
+| Radio front end (PHY) held by Bluetooth / by either radio | 100 % / 100 % | 4.6 % / 14.3 % |
+| Wake-ups a second, core 0 / core 1 | 1,428 / 1,209 | 1,040 / 1,018 |
+| `audio_cap` | 1.9 % of core 1 | asleep |
+| Chip temperature, the last 3 minutes of 7 | 42.8 °C | 36.3 °C |
+| Touch chip answers I²C (in its low-power scan it does not) | every look | 1 look in 8 |
+
+No current was measured: there was still no meter (M8). The speaker's amplifier (3–4 mA by its datasheet) and ALDO1
+stay on in the dark; `docs/hardware.md` says why, with the measurements. Internal heap, upload rates and lit frame
+times did not move (three `perf_run.py run`s of each).
+
 ## How this was made
 
 Six reviewers covered three areas, each area reviewed by one Claude Opus 5.5 agent and one Gemini 4 Neon agent
@@ -993,8 +1018,8 @@ The image is 2.08 MB in a 4 MB slot, 51% free, so these are tidying, not needs.
 | **X7. Idle-path trimming** | `worker_task` wakes 200/s for `halo_loop()`; `info_refresh` bumps `info_gen` when nothing changed; `touch_task` wakes 16.7/s idle; the BOOT button is polled at 200 Hz; `update()` recomputes ring trig and `text_fit` every frame (Gemini adds an ASCII fast path for `glyph()`) | The reviewers disagree on size: Gemini estimates 1.5–5% of core 1, Opus about 0.1–0.5%. Core 1 at Ready is 8% in total [measured]. Measure `sys` CPU per task first; worth doing only where it shows |
 | **X8. `shot` and `bench ring` keep 11.8 KB internal forever** (`halo_frame.cpp:237,630`) | Bring-up only | Fix it before the A/Bs (M2's pitfall): borrow the idle DMA band instead of allocating |
 | **X9. Busy-arc partial damage** (`ui_record.h:377-382`) | 12.6× fewer pixels per frame while transcribing and typing, pixel-identical [host] | About 2 s per dictation and not on the latency path |
-| **X10. The capture task at idle** | Gemini: sleep `capture_task` when not recording (it wakes 200/s; the UI ignores the level outside recording, `ui_record.h:125`) | Opus: stopping the reads risks the tone gate's and miclock's timing, and I²S is duplex with the beeper; the meter maths alone is 0.1–0.3%. Measure `audio_cap` in `sys` (1.1–1.3% measured) and M8 first |
-| **X11. Touch controller low-power scan while dimmed** (`ht_touch_low_power`) | About 1–2 mA [estimate] | A light tap might not wake the screen |
+| **X10. The capture task at idle** | Gemini: sleep `capture_task` when not recording (it wakes 200/s; the UI ignores the level outside recording, `ui_record.h:125`) | Opus: stopping the reads risks the tone gate's and miclock's timing, and I²S is duplex with the beeper; the meter maths alone is 0.1–0.3%. Measure `audio_cap` in `sys` (1.1–1.3% measured) and M8 first. **Done while the screen is dark** (Status, "The dark screen"): the task, I²S and the codec sleep together, and the tone gate and miclock were measured across a wake |
+| **X11. Touch controller low-power scan while dimmed** (`ht_touch_low_power`) | About 1–2 mA [estimate] | A light tap might not wake the screen. **Done while the screen is dark** (Status, "The dark screen"), where the first touch only wakes it; dimmed, where a touch presses what it lands on, the chip still scans at full rate |
 | **X12. The settings server** | `max_open_sockets = 3` (about 0.7 KB); its stack is S4 | It cannot move to PSRAM: its handlers write NVS |
 | **X13. `tonegate_keep`'s 64-bit division per sample** (`tonegate.c:44`) | About 0.4% of core 1 while recording | 32-bit arithmetic when `(n-1)*period_ns < 2³²` is identical. Trivial; add a boundary case to `test_tonegate` |
 
