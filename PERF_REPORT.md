@@ -132,7 +132,7 @@ computer on the cable, so the branch's legs ran in a `sleep window` (`test/devic
 An hour of it in one window: 90,139 sleeps, asleep 70.8 % of the time, Wi-Fi and the same Bluetooth connection up
 throughout, no reset. No current was measured: there was still no meter (M8). Lit frame times, upload rates, the typing
 pace and boot did not move (two `perf_run.py run`s of each, and four zeroed `kbd type`s), and the internal heap is
-2 KB lower (151 KB free at Ready on the shipping build, the largest block 78 KB): `docs/hardware.md` has the numbers, what the sleep costs, and what was left alone (Wi-Fi's own power
+2 KB lower (151 KB free at Ready on the shipping build, the largest block 76 KB): `docs/hardware.md` has the numbers, what the sleep costs, and what was left alone (Wi-Fi's own power
 saving, which is most of the time still awake).
 
 ## How this was made

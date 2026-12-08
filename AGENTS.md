@@ -159,8 +159,12 @@ root. A patch that stops applying fails the build and names itself.
 - With the screen dark and no computer on the USB cable the chip sleeps between the moments the radios need it
   (ESP-IDF's automatic light sleep). `core/sleepgate.c` decides (pure, `test_sleepgate.c`); `main/sleep_gate.c`
   gathers what it asks and holds the one power-management lock, `awake`, that keeps the chip up the rest of the time:
-  the screen lit or dimmed, a computer on the cable (or, for 5 s, new power on it), a button being dealt with.
-  `docs/hardware.md` has the measurements.
+  the screen lit or dimmed, a computer on the cable (or, for 5 s, new power on it or a sign of a computer on the bus),
+  a button being dealt with. `docs/hardware.md` has the measurements.
+- A computer on the cable is known two ways. TinyUSB tells the gate from its interrupt handler
+  (`tud_event_hook_cb()`, `sleep_gate_usb_seen()`): a request and a configuration always count, a reset of the bus
+  once. The state machine's tick reads the power chip twice a second; "a computer has the keyboard"
+  (`hid_kbd_usb_host()`) ends only at two readings in a row without power, never at one.
 - ESP-IDF's power management is on for the sleep alone. It is given one CPU frequency for every mode, so it never
   switches the clock, which stays Halo's (`components/halo/shim/arduino_shim.cpp`). Never give `esp_pm_configure()`
   a range of frequencies.
@@ -176,8 +180,8 @@ root. A patch that stops applying fails the build and names itself.
 - While the chip sleeps the tick count runs up to 3 % fast; `esp_timer` stays exact. Time that matters is counted
   with `esp_timer`.
 - A bring-up build's console keeps the chip awake as any computer does. `sleep window S` on that console takes the
-  cable for a charger's for S seconds, to measure the sleep (the console is dead meanwhile); `sleep` says what the
-  gate holds and how much the chip slept.
+  cable for a charger's for S seconds, to measure the sleep. The console's port is silent for that long (its USB pad
+  is off) and answers again by itself: wait it out. `sleep` says what the gate holds and how much the chip slept.
 
 ### Keyboard layouts are generated, never written from memory
 

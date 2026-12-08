@@ -291,30 +291,56 @@ holds the one lock, `awake`, that keeps the chip up the rest of the time;
 - **Power on the cable is not new.** For 5 s after it arrives the chip stays
   up, for a computer to enumerate the keyboard. A charger never does, and
   after that the cable is taken for a charger's: power alone does not keep
-  the chip awake. The state machine asks the power chip twice a second, so a
-  cable plugged into a computer while the chip sleeps is noticed within half
-  a second; the computer's first try may fall into that and be repeated.
-  A computer that lets go of the keyboard with the cable in gets the same
-  5 s: one that resets the bus as it wakes up (or a KVM switching) configures
-  the keyboard again a moment later.
+  the chip awake. The power chip has no interrupt line to the ESP32, so the
+  state machine asks it twice a second, and new power is noticed up to half
+  a second late.
+- **No computer has just shown on the bus.** A request (SETUP), the keyboard
+  configured or let go of, a reset of the bus: each keeps the chip up for the
+  same 5 s, and the next renews them. TinyUSB says so from its interrupt
+  handler (`tud_event_hook_cb()` in `hid_kbd.c`), which takes the lock in
+  that call: a computer that is enumerating the keyboard has the chip awake
+  from its first word that arrives, not from the state machine's next look.
+  One that resets the bus as it wakes up (or a KVM switching) and configures
+  the keyboard again a moment later finds it awake throughout.
+  A request is only ever a computer's. A reset is both data lines low, and
+  what a charger's or a power-only cable's lines look like to a controller
+  that sleeps and wakes twenty times a second was not measured: so a reset
+  is believed once, and the next are not until a computer has talked or the
+  cable has had its power anew (`sleepgate_bus()`). A cable that only looks
+  like a computer costs one wait of 5 s a plug.
 - **No button is being dealt with.** BOOT's interrupt takes the lock back in
   the handler itself.
 
-"A computer has the keyboard" is: one enumerated it, and the cable has had
-power since. A cable pulled out leaves the USB stack saying "mounted", so
-that alone is not believed. A bring-up build has no USB keyboard and takes
-any cable with power for its console's computer: light sleep switches the
-console's USB pad off, and a computer that saw the port come and go for
-seven minutes gave up on it (`sleep window`, `test/device/README.md`, is how
-to measure the sleep on one all the same).
+"A computer has the keyboard" is: one configured it, and the cable has not
+been without power since. A cable pulled out leaves the USB stack saying
+"mounted", so that alone is not believed. One reading of the power chip that
+finds no power is not believed either: a host configures a keyboard once, so
+a flag cleared by a reading that was wrong (a dip, a read that failed, a
+reading from the moment before the plug) would stay cleared, and the chip
+would sleep under a computer that is polling it. Two readings in a row, half
+a second apart, are an unplug. So a cable moved from a computer to a charger
+has to be out for a second or more, or the charger is taken for the computer
+until it is.
+
+A bring-up build has no USB keyboard and takes any cable with power for its
+console's computer. Light sleep switches the console's USB pad off and on
+around every sleep, and a computer whose port answered only now and then for
+seven minutes gave up on it; `sleep window` (`test/device/README.md`), which
+is how to measure the sleep on such a build all the same, keeps that pad off
+for as long as it lasts.
 
 **A limit.** With power on the cable all along and a computer that only turns
 up later (a hub whose computer was off, a computer that powers its ports
-while shut down), the chip is asleep when that computer tries to enumerate
-the keyboard, and it may not appear until the cable is plugged again.
-Bluetooth typing is not affected. The fix would be a wake-up from the USB
-lines, which the S3 does not have in light sleep; waking on D+ as a GPIO was
-not tried.
+while shut down), nothing announces that computer but its own reset of the
+bus and its requests, and the chip is asleep for seven tenths of them. One
+that is caught is enough, and a computer tries more than once: macOS, which
+resets the bus about 0.3 s and again about 1.45 s after the keyboard shows,
+had it configured 0.4 to 1.6 s after it showed, four times of four (below).
+A computer that tries once, or a hub whose reset is shorter than a sleep
+(10 ms against 31), may still miss it, and then the keyboard does not appear
+until the cable is plugged again. Bluetooth typing is not affected. The
+whole fix would be a wake-up from the USB lines, which the S3 does not have
+in light sleep; waking on D+ as a GPIO was not tried.
 
 **What had to change for a sleep to happen at all.** ESP-IDF sleeps only when
 no task is due for 8 ms and nobody holds a power-management lock:
@@ -347,14 +373,30 @@ no task is due for 8 ms and nobody holds a power-management lock:
 - **BOOT** (GPIO0), by its level: the press is counted 4.8–6.3 ms after the
   contact closes, where polling counts it after 5–10 ms. Measured with the
   pin driven low by a timer that runs through the sleep, twelve times, seven
-  of them out of a sleep. A press's tone and recording, begun out of a sleep,
-  come as out of the dark before: the tone 30–55 ms after the press, the clip
-  from 124 ms on.
+  of them out of a sleep (and three more after the review's fixes, all out
+  of a sleep: 5.6–6.1 ms). A press's tone and recording, begun out of a
+  sleep, come as out of the dark before: the tone 20–45 ms after the press,
+  the clip as long to a sample as one begun awake, which starts 112 ms after
+  the press, and no microphone buffer dropped. With the amplifier set to
+  sleep too (`CONFIG_VOCAKEY_DARK_AMP_OFF`) its pin is low through the
+  sleeps, the tone comes at 205–230 ms and the clip 180 ms later than
+  without, at 292 ms, as that setting has them awake.
 - **A touch**, by the touch chip's interrupt line (GPIO21). ESP-IDF wakes on a
   level only, and a pin's interrupt then goes by that level too: taken once
   per report, in Halo, and re-armed by its touch task. The chip's pulse is
   about a millisecond and can be over before the sleeping chip can take the
-  interrupt, so every wake by a pin that is not BOOT reads a report anyway.
+  interrupt, so the report is read anyway after every sleep that a pin
+  ended, unless BOOT is what is down. And after every sleep the chip refused:
+  a pulse on the way into a sleep makes it refuse, the refusal takes a
+  millisecond or more with interrupts off, and it names no cause. A refusal
+  for another reason costs one read that finds no finger (one every ten
+  seconds, measured). What is left: a pulse that begins and ends inside the
+  way into a sleep before the chip can refuse. The touch chip reports for as
+  long as the finger is down, so the next pulse, some milliseconds later,
+  does it. Halo's touch task no longer arms the interrupt again at once
+  while the pin is still low: it waits 2 ms first, and twice as long each
+  time the pin is still low after the wait, up to 128 ms, so a line held low
+  cannot take the core.
   Not tried with a finger: nobody was at the board.
 - **PWR** has no line to the chip (the power chip's interrupt ends at the IO
   expander). It is asked every 200 ms while quiet: a press is noticed up to
@@ -409,13 +451,13 @@ screen.
 **What it costs.**
 
 - **Internal RAM:** 2 KB. The shipping build has 151 KB free at Ready, the
-  largest block 78 KB, where it had 153 and 80. 1.3 KB of that is static (the
+  largest block 76 KB, where it had 153 and 78. 1.3 KB of that is static (the
   heap begins that much later). The CPU stays powered in the sleep
   (`CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP` off): powering it down, ESP-IDF's
   default, takes 16 KB more for the registers and cache tags it puts back
   (137 KB free at Ready instead of 153, the largest block 64 KB instead of
   80, measured), for 0.65 mA of sleep current by ESP-IDF's own figure.
-- **Flash:** 11.1 KB of image.
+- **Flash:** 11.4 KB of image.
 - **PWR:** noticed up to 200 ms after the power chip latches it, where it
   was 150.
 - **The settings page while the device sleeps:** nothing measurable. Its
@@ -454,23 +496,49 @@ slow (3–9 s a fetch or more, and as slow in the minutes before the window,
 awake); for the last 13 every fetch took 0.3–0.6 s, the chip asleep as
 before.
 
+**Again after the review's fixes** (the branch on the change before it as it
+is now): a dark leg of 4 minutes slept 72 % of its window (22.5 sleeps a
+second of 30.9 ms, 25 refused), and 25 minutes in one window 70 % (34,189
+sleeps, 113 refused), with Wi-Fi associated throughout, the same Bluetooth
+connection, no reset and the heap where it was. Once in those 25 minutes a
+pin woke the chip and the screen was lit for 15 s (the display's and the
+audio path's locks were taken once more, for 15.5 s), then went dark and the
+chip slept on: a report from the touch chip, as far as the counters can
+tell, with nobody known to have been at the board. Nothing was uploaded (the
+heap's lowest mark did not move).
+
 **The shipping build** has no console command to open a window with, and
 with a computer on the cable it does not sleep: dark on the Mac's cable its
 `diag` line reads `asleep 0% in 0 naps`. So a test build of it left the bus
-by itself for two minutes, three times, as a pulled cable would have it
-(`tud_disconnect()`, and the gate told there is no computer). It slept 85,
-83 and 84 s of the 120, and the Mac had the keyboard and its console again
-within seconds each time: also the two times the keyboard came back onto the
-bus with the chip still sleeping and the cable's power "noticed" only 500 and
-100 ms later, which is what plugging a sleeping board into a computer does.
+by itself, as a pulled cable would have it (`tud_disconnect()`, and its
+computer let go of as two readings without power do), with the cable's power
+still there, as a charger's. Before the review, three times for two minutes:
+it slept 85, 83 and 84 s of the 120. After it, four times for 75 s: it slept
+46, 48, 48 and 42 s of the 67 that were counted, and the bus reported
+nothing meanwhile (no reset, no request).
+
+Each time it then came back onto the bus with the chip still sleeping, which
+is what a computer turning up on that cable finds. Three times nothing else
+was told to the gate: the Mac's reset of the bus was caught 0.31, 1.47 and
+0.34 s later, the chip stayed awake from there, and the keyboard was
+configured at 0.40, 1.57 and 0.40 s. (The second time the Mac's first try
+fell into a sleep, and its next, a second later, was the one.) The fourth
+time the cable's power was "noticed" half a second later as well, as for a
+cable just plugged in: 1.46 and 1.59 s, the first try missed again before
+that. The Mac had the keyboard and its console again every time. After each
+round one reading of "no power" was fed in with the computer on: it kept the
+keyboard.
 
 The time not asleep is the radios' own (a Wi-Fi beacon every 102 ms,
 Bluetooth's connection events a few times a second) and what each wake costs
 around them. ESP-IDF sleeps only
 when nothing is due for 8 ms (`CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP`, its
 default at this tick rate without its sleep code in RAM); a prototype with 3
-slept 76 % on this board. Not changed here: Wi-Fi's own power saving, which
-is what the 14 % is.
+slept 76 % on this board. Whoever goes there by putting that code in RAM
+(`CONFIG_PM_SLP_IRAM_OPT`): the sleep's callback and what it calls are in
+flash (`on_wake()` in `sleep_gate.c`, `ui_touch_woke()`), which is right only
+while that option is off, and would have to move too. They read nothing in
+PSRAM. Not changed here: Wi-Fi's own power saving, which is what the 14 % is.
 
 ## Internal RAM
 
