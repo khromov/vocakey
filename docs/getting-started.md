@@ -41,15 +41,15 @@ hotspot of its own and shows how to join it:
 ![The setup screen: a QR code, the hotspot's name, VocaKey-5E1A, and its password](../web/src/lib/screen/frames/still-setup.webp)
 
 1. Scan the QR code with your phone's camera to join the hotspot. Or join it
-   by hand: its name and password are under the code. The name, `VocaKey-`
-   and four characters, is the device's own and never changes. The password
-   is new every time the device starts.
+   by hand: its name and password are under the code. The name is `VocaKey-`
+   and four characters. It belongs to this device and never changes. The
+   password is new every time the device starts.
 2. A setup page opens by itself. If it doesn't, open `http://192.168.4.1`, as
    the screen says.
 3. Fill in the page:
    - **Wi-Fi:** pick your network from the list (or type its name), and
      enter its password.
-   - **Transcription:** paste your **API key**. It's set up for OpenAI. For
+   - **Transcription:** paste your **API key**. The defaults are for OpenAI. For
      another service, or a server of your own, change the endpoint and the
      model too ([custom endpoints](custom-endpoints.md)).
    - **Keyboard:** pick the layout your *computer* is set to. The two must
@@ -57,10 +57,10 @@ hotspot of its own and shows how to join it:
 4. Tap **Save and connect**. The device saves your settings and joins your
    Wi-Fi. When its screen says **Ready**, it's set up. If it isn't plugged
    into a computer, it says **Not ready** and **No computer connected** until
-   step 3.
+   you [connect it](#3-connect-it-to-your-computer).
 
-**Your API key is stored unencrypted on the device.** Anyone who has it and a
-USB cable can read the key. Use a key made just for VocaKey, with a spending
+**Your API key is stored unencrypted on the device.** Anyone who has the
+device and a USB cable can read the key. Use a key made just for VocaKey, with a spending
 limit if your provider offers one, and erase the device (**Erase stored
 credentials** on the settings page) before it leaves your hands.
 [Security](security.md) explains why.
@@ -72,10 +72,14 @@ nothing to install.
 
 **Over Bluetooth:** open your computer's Bluetooth settings and pair with
 `VocaKey-` and its four characters, the same name as the hotspot. A computer
-can pair while nothing is paired yet, in the first three minutes after the
-device is switched on, and for three minutes after you tap **Pair a computer**
-in Settings → Bluetooth. Once a computer is paired, and while Bluetooth is on,
-VocaKey types over Bluetooth only, even with a USB cable plugged in.
+can pair:
+
+- while nothing is paired yet;
+- in the first three minutes after the device is switched on;
+- for three minutes after you tap **Pair a computer** in Settings → Bluetooth.
+
+Once a computer is paired, and while Bluetooth is on, VocaKey types over
+Bluetooth only, even with a USB cable plugged in.
 
 The line under **Ready** says where it types: **USB keyboard** or **Bluetooth
 keyboard**.
@@ -130,7 +134,7 @@ in from a file.
 
 New versions install from the same
 [install page](https://khromov.github.io/vocakey/#install). An install from
-the browser replaces everything on the device, your settings included, so:
+the browser replaces everything on the device, including your settings. So:
 
 1. Save your settings to a file first: **Export settings**, as above.
 2. Switch the device off (hold PWR until the screen goes dark). Then hold
@@ -139,8 +143,8 @@ the browser replaces everything on the device, your settings included, so:
 4. The device starts with its setup screen again. If the screen stays dark,
    switch it off and on as in [Install](#1-install-vocakey). On the setup page,
    **Import settings** fills everything in from your file. Then tap **Save and
-   connect**. If your phone can't open the file there, **Paste a file's text
-   instead** takes its text.
+   connect**. If your phone can't open the file there, use **Paste a file's
+   text instead** and paste the file's text.
 5. If you use Bluetooth, remove VocaKey from your computer's Bluetooth
    settings and pair it again. The pairing is never in the file.
 

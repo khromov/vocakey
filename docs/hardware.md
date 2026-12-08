@@ -17,7 +17,7 @@ board in the boot log, on the port you flashed from:
 board: AMOLED-1.8 V2 (CO5300, CST820)
 ```
 
-## What is actually on the board
+## What is on the board
 
 From the sticker and the [schematic](https://files.waveshare.com/wiki/ESP32-S3-Touch-AMOLED-1.8/ESP32-S3-Touch-AMOLED-1.8.pdf):
 
@@ -44,16 +44,17 @@ Everything on I²C shares one bus.
 | I²S MCLK | 16 |
 | I²S BCLK (SCLK) | 9 |
 | I²S LRCK (WS) | 45 |
-| I²S DOUT (S3→codec) | 8 |
-| I²S DSIN (codec→S3) | 10 |
-| Speaker amp enable | 46 |
+| I²S DOUT (ESP32-S3 → codec) | 8 |
+| I²S DSIN (codec → ESP32-S3) | 10 |
+| Speaker amplifier enable | 46 |
 | BOOT | 0 |
 | USB D− / D+ | 19 / 20 |
 
 The TCA9554 (`0x20`) carries the panel's reset (P0) and power (P1), the touch
-reset (P2), and the SD card's CS (P7) as outputs; the RTC interrupt, the PWR
-key, the AXP2101's IRQ and the IMU's INT1 come in on the rest. The expander's
-own interrupt line reaches no ESP32 pin, so those inputs can only be polled.
+reset (P2), and the SD card's CS (P7) as outputs. The RTC interrupt, the PWR
+key, the AXP2101's IRQ and the IMU's INT1 are inputs on the other pins. The
+expander's own interrupt line reaches no ESP32 pin, so those inputs can only be
+polled.
 
 The I²C devices: CST820 `0x15`, ES8311 `0x18`, TCA9554 `0x20`, AXP2101 `0x34`,
 PCF85063 `0x51`, QMI8658 `0x6B` (`orient.c` also tries `0x6A`).
@@ -106,10 +107,10 @@ load-bearing:
 
 If Halo does not start, the rest carries on without a screen.
 
-**The panel needs powering up at every start.** A chip reset — the one esptool
-does after flashing — leaves the panel and the expander in whatever state the
-previous firmware left them, and from there a panel can stay black. Halo
-therefore drives the expander's reset and power lines low, then high, on every
+**The panel needs powering up at every start.** A chip reset, such as the one
+esptool does after flashing, leaves the panel and the expander in whatever
+state the previous firmware left them, and from there a panel can stay black.
+So Halo drives the expander's reset and power lines low, then high, on every
 start, and waits 150 ms before it looks for the touch chip.
 
 **The CO5300's columns start 16 pixels in**; Halo offsets for it.
@@ -118,8 +119,8 @@ start, and waits 150 ms before it looks for the touch chip.
 
 Per the schematic, **ALDO1 supplies the ES8311's analog rail and the
 microphone**. With ALDO1 off, the codec still enumerates on I²C and
-`esp_codec_dev_read()` still succeeds — it just returns silence, with nothing in
-any log to explain why.
+`esp_codec_dev_read()` still succeeds. It just returns silence, and nothing in
+any log explains why.
 
 The AXP2101 powers up with every rail on: read on a board before anything had
 written to it, `0x90 = 0xFF` (ALDO1–4 all on) and `0x92 = 0x1C` (ALDO1 at
@@ -129,9 +130,9 @@ Halo's bring-up switches off the rails that have nothing on them — DCDC2–4, 
 the whole of register `0x90`, which includes ALDO1. On the watch it was written
 for, the audio module switches ALDO1 back on around each sound it plays; that
 module is never started here. So `pmic_init()` runs after `ui_init()` and before
-the codec is opened, and puts ALDO1 back at 3.3 V itself: probe chip ID `0x03`
-(expect `0x4A`; some dies report `0x47`), set `0x92[4:0] = 0x1C` (3.3 V), set
-`0x90` bit 0. It dumps the rails before and after, so the log shows ALDO1 off
+the codec is opened, and puts ALDO1 back at 3.3 V itself: read the chip ID from
+register `0x03` (expect `0x4A`; some dies report `0x47`), set
+`0x92[4:0] = 0x1C` (3.3 V), set `0x90` bit 0. It dumps the rails before and after, so the log shows ALDO1 off
 and then on, at every boot.
 
 **Registers that must never be blind-written:**
@@ -156,21 +157,24 @@ Two more things live on this chip:
   how long it takes, in register `0x27`: the hold is 4 s (`OFFLEVEL`; the chip
   comes up with 6), and a press counts as long after 1 s (`IRQLEVEL`; 1.5 by
   default). It reads the register back, and the screen goes by what it read.
+  The press that powers the board on (`ONLEVEL`, 128 ms) is left alone.
+
   From the long press on, the screen shows a ring that closes as the four
-  seconds run out (`main/ui/ui_off.h`). The chip never says "released"; it
+  seconds run out (`main/ui/ui_off.h`). The chip never says "released": it
   reports the key's edges without saying which, and after a long press the
-  next edge can only be the release, which takes the ring down. The press that
-  powers the board on (`ONLEVEL`, 128 ms) is left alone. A finger still on PWR
-  from switching on counts as a hold like any other, so the ring is held back
-  for the first 2.5 s after start: a press that only started the board is over
-  by then, and one that is still going really is about to switch it off again.
-  Half a second before the end the board leaves the Wi-Fi network: otherwise
+  next edge can only be the release, which takes the ring down. A finger still
+  on PWR from switching on counts as a hold like any other, so the ring is held
+  back for the first 2.5 s after start. A press that only started the board is
+  over by then, and one that is still going really is about to switch it off
+  again.
+
+  Half a second before the end, the board leaves the Wi-Fi network. Otherwise
   the access point keeps the association for minutes, and with Protected
   Management Frames refuses the next power-on's at first (`main/net_wifi.c`).
-  Let go after that, and it rejoins.
+  If you let go after that, it rejoins.
 - **USB power.** TinyUSB is configured bus-powered, so it assumes VBUS is
-  present whenever the firmware runs — and this board keeps running on battery
-  after the cable is pulled. The USB icon therefore follows the AXP2101's
+  present whenever the firmware runs. But this board keeps running on battery
+  after the cable is pulled, so the USB icon follows the AXP2101's
   VBUS-good bit (`0x00` bit 5) instead, and `hid_kbd.c` believes "a host has
   enumerated us" only while that bit is set.
 
@@ -178,7 +182,7 @@ Two more things live on this chip:
 
 `main/board.c` runs I2S1 as one duplex pair at **16 kHz**, 16-bit mono, with
 two `esp_codec_dev` handles on the one ES8311: the microphone, and the speaker.
-The pair shares its clocks, so the speaker plays at the microphone's rate: a
+The pair shares its clocks, so the speaker plays at the microphone's rate. A
 tone rendered at any other rate plays at the wrong pitch, and a recording
 clocked at any other rate transcribes as gibberish. `audio_capture.c` checks
 the two rates match at compile time.
@@ -192,9 +196,9 @@ SRAM. What keeps it in hand:
 
 - **Statics in PSRAM.** `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY` lets
   zero-initialised statics live in PSRAM, which moves the `.bss` of lwIP and
-  the Wi-Fi libraries there by itself; `main/linker.lf` sends those of the
+  the Wi-Fi libraries there by itself. `main/linker.lf` moves those of the
   screens, the beeper's tones, the settings page, the settings store and the
-  state machine after them (about 28 KB; the file says why each is safe there).
+  state machine there too (about 28 KB; the file says why each is safe there).
   Only `.bss` moves, so the screens declare their drawing items as `Item`, whose
   constructor keeps them out of `.data` (`main/ui/ui.cpp`). The Settings lists'
   items, some 15 KB each, are allocated in PSRAM too.
@@ -210,13 +214,13 @@ SRAM. What keeps it in hand:
   and touch tasks (`components/halo/patches/0008`), and `hid_type`, `button`,
   `orient`, `diag` and `beeper` (`main/psram_task.h`): 25.5 KB. A flash operation
   turns the cache off, and PSRAM with it, so a task with its stack there must
-  never start one (NVS reads included); one on another task is safe, as both
-  cores' schedulers are held while it runs. The state machine, the UI worker,
+  never start one (NVS reads included). One started by another task is safe,
+  as both cores' schedulers are held while it runs. The state machine, the UI worker,
   the NimBLE host and the settings page write NVS, and the recorder is the
   5 ms loop: their stacks stay internal.
 - **A lean display engine.** Halo draws on one core, with two 11.8 KB DMA band
   buffers rather than three: one being drawn while the other goes out. A second
-  drawing core would be a helper task on core 0, the radio's core, and the frame
+  drawing core would mean a helper task on core 0, the radio's core. The frame
   task waits for its half of every band with no timeout, so a busy Wi-Fi or
   Bluetooth stack would freeze the screen.
 - **Code out of IRAM:** the BLE controller (`CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY`)
@@ -238,43 +242,53 @@ internal heap free, largest block 31 KB. The boot log prints the internal heap
 after the display comes up, and what Bluetooth took.
 
 The CPU runs at 240 MHz while the screen is lit and at 80 MHz while it is
-dimmed or dark (`main/ui/ui_power.h`): Halo's own clock scaling, which writes
+dimmed or dark (`main/ui/ui_power.h`). Halo's own clock scaling, which writes
 the clock registers directly, lowers it after 30 frames with nothing drawn and
-raises it before any frame it draws; whatever lights the screen raises it
-first, and BOOT and PWR raise it before their tone (`ui_full_speed()`). Lit,
-Halo never touches it, so an upload or typing under a lit screen runs at full
-speed. Both clocks come from the PLL, so the switch moves nothing else: the
-APB clock stays at 80 MHz (SPI, UART, the watchdogs), I2C counts the crystal,
-I2S the PLL's 160 MHz, the FreeRTOS tick and `esp_timer` the systimer
-(crystal), flash and PSRAM keep their speed (the S3 changes it only for a
-crystal CPU clock), and `esp_rom_delay_us()` is rescaled with the switch. Those
-are the registers ESP-IDF's own frequency scaling writes when it moves between
-240 and 80 MHz (`esp_pm/pm_impl.c`, `do_switch()`), with the radios running,
-and 80 MHz is a CPU clock ESP-IDF supports with Wi-Fi and Bluetooth on
+raises it before any frame it draws. Whatever lights the screen raises it
+first, and BOOT and PWR raise it before their tone (`ui_full_speed()`). While
+the screen is lit, Halo never touches it, so an upload or typing under a lit
+screen runs at full speed.
+
+Both clocks come from the PLL, so the switch moves nothing else:
+
+- the APB clock stays at 80 MHz (SPI, UART, the watchdogs);
+- I2C counts the crystal, and I2S the PLL's 160 MHz;
+- the FreeRTOS tick and `esp_timer` count the systimer (crystal);
+- flash and PSRAM keep their speed (the S3 changes it only for a crystal CPU
+  clock);
+- `esp_rom_delay_us()` is rescaled with the switch.
+
+Those are the registers ESP-IDF's own frequency scaling writes when it moves
+between 240 and 80 MHz (`esp_pm/pm_impl.c`, `do_switch()`), with the radios
+running. And 80 MHz is a CPU clock ESP-IDF supports with Wi-Fi and Bluetooth on
 (`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_80`; its Wi-Fi power-save example's default
-maximum). When the switch comes is not ESP-IDF's, though. Its scaling holds
-the maximum while either core runs anything (it lowers the clock once both are
-idle, and raises it in the interrupt that ends an idle), so no busy-wait ever
-spans a switch. Here the clock moves when the screen dims or lights (on core
-1), whatever core 0 is doing, and a busy-wait that spans the switch and counts
-CPU cycles (`esp_rom_delay_us()`: the switch updates its rate, not the end a
-wait already counts to) ends early, up to three times on 80 → 240 MHz, or
-three times late on 240 → 80. **Residual risk:** a driver whose short
-busy-wait is a timing requirement (a radio's, on core 0, say) could have it
-cut short when the screen lights.
-Not seen: 72 forced switches in a review and a 190-minute soak (uploads,
+maximum).
+
+When the switch comes is not ESP-IDF's, though. Its scaling holds the maximum
+while either core runs anything (it lowers the clock once both are idle, and
+raises it in the interrupt that ends an idle), so no busy-wait ever spans a
+switch. Here the clock moves when the screen dims or lights (on core 1),
+whatever core 0 is doing. A busy-wait that spans the switch and counts CPU
+cycles (`esp_rom_delay_us()`: the switch updates its rate, not the end a wait
+already counts to) ends up to three times early on 80 → 240 MHz, or up to three
+times late on 240 → 80.
+
+**Residual risk:** a driver whose short busy-wait is a timing requirement (a
+radio's, on core 0, say) could have it cut short when the screen lights. It has
+not been seen: 72 forced switches in a review and a 190-minute soak (uploads,
 Bluetooth, the settings page, NVS writes) went without a fault. Making it safe
 would take switching at a moment no such wait is under way, which nothing here
 can know.
+
 ESP-IDF power management stays off, because Halo switches the CPU clock itself
-and drives the display's SPI and DMA registers directly, and FreeRTOS ticks at
+and drives the display's SPI and DMA registers directly. FreeRTOS ticks at
 1 kHz, because Halo's frame pacing and DMA timeouts are a few ticks long.
 
 ## The vector unit (PIE)
 
 The S3's cores have a SIMD extension, PIE: eight 128-bit registers (`q0`-`q7`),
 16-byte loads and stores, and lane-wise integer arithmetic (8- and 16-bit
-multiplies, no 32-bit multiply, no float lanes). Nothing reaches it by itself:
+multiplies, no 32-bit multiply, no float lanes). Nothing uses it on its own:
 GCC (esp-15.2) never emits it, no ESP-IDF code in the image uses it, and
 `memcpy` and `memset` are the ROM's 32-bit loops. Halo uses it, in inline
 assembly, for two loops that only move memory (`components/halo/patches/0012`):
@@ -335,19 +349,22 @@ the new port. This is why TinyUSB is the *last* thing boot does.
 
 **Reflashing asks the device.** esptool can no longer reset the board into the
 ROM bootloader over USB, because the port it would talk to is a keyboard, and
-there is no RESET button — `CHIP_PU` is driven by the AXP2101's `PWROK`. So
+there is no RESET button (`CHIP_PU` is driven by the AXP2101's `PWROK`). So
 `tools/flash.sh` (through `tools/update_mode.py`) writes one line to the
 keyboard's console, `vocakey update` (`core/updreq.h`). The device asks on its
-screen (`main/ui/ui_update.h`), and only a tap on **Restart** acts on it: the
-UI worker leaves Wi-Fi, then `hid_kbd_restart_to_bootloader()` takes the
-keyboard off the bus, gives the USB PHY back to USB-Serial-JTAG (TinyUSB had
-switched it to USB-OTG with `sw_usb_phy_sel` and `sw_hw_usb_phy_sel` in
-`RTC_CNTL_USB_CONF_REG`, which a restart leaves as they are), sets
-`RTC_CNTL_FORCE_DOWNLOAD_BOOT` in `RTC_CNTL_OPTION1_REG` and restarts. The ROM
-bootloader then comes up as `303a:1001`, as if BOOT had been held. It waits
-there until something flashes it (`flash.sh` ends with a watchdog reset,
-which starts the new firmware) or the power goes: if you tap Restart and no
-flash follows, hold PWR until the board switches off, and switch it on again.
+screen (`main/ui/ui_update.h`), and only a tap on **Restart** acts on it.
+
+On that tap, the UI worker leaves Wi-Fi. Then
+`hid_kbd_restart_to_bootloader()` takes the keyboard off the bus, gives the USB
+PHY back to USB-Serial-JTAG (TinyUSB had switched it to USB-OTG with
+`sw_usb_phy_sel` and `sw_hw_usb_phy_sel` in `RTC_CNTL_USB_CONF_REG`, which a
+restart leaves as they are), sets `RTC_CNTL_FORCE_DOWNLOAD_BOOT` in
+`RTC_CNTL_OPTION1_REG` and restarts. The ROM bootloader then comes up as
+`303a:1001`, as if BOOT had been held.
+
+It waits there until something flashes it (`flash.sh` ends with a watchdog
+reset, which starts the new firmware) or the power goes. If you tap Restart and
+no flash follows, hold PWR until the board switches off, and switch it on again.
 The power chip does that whatever the chip is running, and a power cycle
 clears `RTC_CNTL_FORCE_DOWNLOAD_BOOT`.
 
@@ -358,8 +375,8 @@ it likes into the next computer it is plugged into. (Except at power-on: until
 chip into the bootloader, as esptool does with a bring-up build. Only an eFuse
 closes that, and it would close this way of flashing too.) The owner can switch the
 question off (**Update firmware without asking**: Settings → Updates, or the
-settings page), and the UI worker then restarts at once; it reads that setting
-from the store for each request, so switching it off is obeyed at once.
+settings page), and the UI worker then restarts at once. It reads that setting
+from the store for each request, so switching it off takes effect at once.
 
 With firmware from before the question, or a board that does not start, force
 the ROM bootloader with the buttons. They do not reset the board while the
@@ -396,15 +413,15 @@ connected.
 command (`main/ui/ui_debug.h`) shows the screens in states the hardware is not
 in.
 
-**A crash loop does not wedge the board.** Halo counts crash resets in RTC
-memory, and clears the count once the board has run for five seconds. After
-two in a row it starts once without the display and the touch screen, and the
-log names the start-up stage that crashed. The firmware then makes the I²C bus
-itself (`board_i2c_create`), so the power chip, the microphone, the tones, the
-BOOT button and the radios still work: BOOT still dictates, with no screen.
-The PWR key is read by Halo's touch task, so it does nothing in that start
-(holding it still powers the board off: that is the chip's own). The start
-after that is a normal one again
-(`0003-safe-mode-one-start.patch`: `tools/flash.sh` restarts the board with a
-watchdog reset, which Halo counts as a crash, so without it a fixed firmware
-would keep starting in safe mode until the power was cut).
+**A crash loop does not leave the board stuck.** Halo counts crash resets in
+RTC memory, and clears the count once the board has run for five seconds.
+After two in a row it starts once in safe mode, without the display and the
+touch screen, and the log names the start-up stage that crashed. The firmware
+then makes the I²C bus itself (`board_i2c_create`), so the power chip, the
+microphone, the tones, the BOOT button and the radios still work: BOOT still
+dictates, with no screen. The PWR key is read by Halo's touch task, so it does
+nothing in that start (holding it still powers the board off: that is the
+chip's own). The start after that is a normal one again
+(`0003-safe-mode-one-start.patch`). Without that patch, a fixed firmware would
+keep starting in safe mode until the power was cut, because `tools/flash.sh`
+restarts the board with a watchdog reset, which Halo counts as a crash.

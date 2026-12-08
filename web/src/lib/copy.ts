@@ -257,7 +257,7 @@ const text: SiteCopy = {
 			},
 			'custom-endpoints': {
 				label: 'Custom endpoints',
-				description: 'The request VocaKey sends, for pointing it at another service or a server of your own.'
+				description: 'How to use another speech service or a server of your own, and the exact request VocaKey sends.'
 			}
 		}
 	},

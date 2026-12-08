@@ -10,8 +10,9 @@ VocaKey sends a `multipart/form-data` request compatible with OpenAI's
   plain transcript works too.
 - `language`: only when configured
 
-The `Authorization: Bearer ...` header is omitted when the API-key field is
-empty. This makes a local server without authentication usable.
+When the API-key field is empty, VocaKey leaves out the
+`Authorization: Bearer ...` header, so a local server without authentication
+works.
 
 ## Setup examples
 
@@ -21,10 +22,10 @@ empty. This makes a local server without authentication usable.
 | Local OpenAI-compatible server | `http://192.168.1.50:8000/v1/audio/transcriptions` | server-specific | optional |
 | The same, with a self-signed certificate | `https://192.168.1.50:8443/v1/audio/transcriptions`, **Accept any certificate** on | server-specific | optional |
 
-Use HTTPS for every endpoint outside your trusted home or office network. HTTP
-reveals both the recorded audio and any configured bearer token to other
-devices on that network. VocaKey permits HTTP only to support local servers;
-it does not make an HTTP connection safe on a public network.
+Use HTTPS for every endpoint outside your trusted home or office network.
+Over HTTP, other devices on that network can see the recorded audio and any
+bearer token you set. VocaKey allows HTTP only for local servers; that does not
+make HTTP safe on a public network.
 
 ## HTTPS certificates
 
@@ -34,11 +35,13 @@ checked: the device keeps no clock, so it can neither refuse an expired
 certificate nor need the time of day before its first dictation. No endpoint
 needs internet access beyond the server itself.
 
-A server of your own with a self-signed certificate fails that check, and the
-device shows "Server certificate not trusted". For such a server, switch on
+If you run your own server with a self-signed certificate, it fails that
+check, and the device shows "Server certificate not trusted". For such a
+server, switch on
 **Accept any certificate**, under **Advanced options** in **Transcription**.
 The device then checks nothing about the server it reaches. Anyone who can
 come between the two can read your audio and API key, so this is no safer than
-plain HTTP, and belongs on the same trusted network. The switch is offered only for an
-`https://` endpoint, and it belongs to the server it was turned on for: an
-endpoint on another server, or the reset to the default, turns it off.
+plain HTTP, and belongs on the same trusted network. The switch is offered
+only for an `https://` endpoint, and applies only to the server it was turned
+on for: changing the endpoint to another server, or resetting it to the
+default, turns it off.
