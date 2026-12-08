@@ -9,7 +9,7 @@
 -->
 <script lang="ts">
 	import { REPO } from '#lib/site.ts';
-	import { copy, lines } from '#lib/copy.svelte.ts';
+	import { copy, lines } from '#lib/copy.ts';
 	type Shape = 'round' | 'watch' | 'square';
 
 	const SHAPES: { shape: Shape; label: string }[] = [

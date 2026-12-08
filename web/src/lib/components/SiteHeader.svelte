@@ -5,7 +5,7 @@
 -->
 <script lang="ts">
 	import { REPO } from '#lib/site.ts';
-	import { copy } from '#lib/copy.svelte.ts';
+	import { copy } from '#lib/copy.ts';
 	interface Props {
 		/** The story has scrolled out from under the header. */
 		solid: boolean;

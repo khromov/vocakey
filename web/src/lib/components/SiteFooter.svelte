@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { REPO } from '#lib/site.ts';
-	import { copy, around, LINKED } from '#lib/copy.svelte.ts';
+	import { copy, around, LINKED } from '#lib/copy.ts';
 
 	const t = $derived(copy.text.footer);
 	const LINKS = $derived([

@@ -9,7 +9,7 @@
 -->
 <script lang="ts">
 	import { REPO } from '#lib/site.ts';
-	import { copy, lines } from '#lib/copy.svelte.ts';
+	import { copy, lines } from '#lib/copy.ts';
 	import { onMount } from 'svelte';
 
 	const t = $derived(copy.text.speech);

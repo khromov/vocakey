@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import { asset } from '$app/paths';
-	import { copy } from '#lib/copy.svelte.ts';
+	import { copy } from '#lib/copy.ts';
 
 	/**
 	 * The grip's photo: put the file in web/static/media/ (4:3, about 1600 x 1200, a JPEG) and set its path here, e.g.

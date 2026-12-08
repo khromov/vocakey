@@ -7,7 +7,7 @@
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { copy } from '#lib/copy.svelte.ts';
+	import { copy } from '#lib/copy.ts';
 	import type { ScreenPlayer } from '#lib/screen/types.ts';
 	import { createScreenPlayer } from '#lib/screen/player.ts';
 	import { framing } from '#lib/stage/framing.ts';

@@ -9,9 +9,8 @@
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { dev } from '$app/env';
 	import { CHAPTERS } from '#lib/story.ts';
-	import { copy } from '#lib/copy.svelte.ts';
+	import { copy } from '#lib/copy.ts';
 	import type { ScreenPlayer } from '#lib/screen/types.ts';
 	import { createScreenPlayer } from '#lib/screen/player.ts';
 	import { trackChapter, snapToSteps, smoothstep, type ChapterTracker } from '#lib/scroll.ts';
@@ -23,7 +22,6 @@
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
 	import SiteFooter from '#lib/components/SiteFooter.svelte';
 	import PriceBadge, { ON_DEVICE } from '#lib/components/PriceBadge.svelte';
-	import CopyToggle from '#lib/components/CopyToggle.svelte';
 
 	// The player is an outside object with getters: kept raw, never proxied
 	let player = $state.raw<ScreenPlayer>();
@@ -157,8 +155,7 @@
 
 <SiteFooter />
 
-<!-- Development only: switches the copy between its two sets (#lib/copy.svelte.ts) -->
-{#if dev}<CopyToggle />{/if}
+<!-- Development only: switches the copy between its two sets (#lib/copy.ts) -->
 
 <style>
 	/*

@@ -1,6 +1,6 @@
 // The scroll story, one entry per chapter. The page lays out one step per chapter; the 3D stage and the device's
 // screen read the same list, so what a chapter's screen shows and what happens around the device stay together. Its
-// words (headline and body) live in copy.svelte.ts and its poses in stage/poses.ts, both keyed by chapter id.
+// words (headline and body) live in copy.ts and its poses in stage/poses.ts, both keyed by chapter id.
 //
 // Scroll position is a single number, `chapter`: 0 when the first step is centred in the viewport, 1 when the second
 // is, and so on up to CHAPTERS.length - 1. Fractions are in between. (See scroll.ts.)

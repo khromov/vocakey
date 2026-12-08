@@ -14,7 +14,7 @@
 	import serifItalicLatin from '@fontsource/instrument-serif/files/instrument-serif-latin-400-italic.woff2?url';
 	import interLatin from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url';
 	import type { LayoutProps } from './$types';
-	import { copy } from '#lib/copy.svelte.ts';
+	import { copy } from '#lib/copy.ts';
 
 	let { children }: LayoutProps = $props();
 

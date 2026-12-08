@@ -1,5 +1,5 @@
 <!--
-	A chapter headline: the copy (copy.svelte.ts) breaks its lines with '\n'. Each line is its own block, so a break
+	A chapter headline: the copy (copy.ts) breaks its lines with '\n'. Each line is its own block, so a break
 	falls where the copy says rather than where the column happens to end; a later line takes the theme's accent style
 	(the serif's italic).
 -->

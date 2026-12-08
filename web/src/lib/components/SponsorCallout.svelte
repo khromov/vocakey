@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import { SPONSORS } from '#lib/site.ts';
-	import { copy, lines } from '#lib/copy.svelte.ts';
+	import { copy, lines } from '#lib/copy.ts';
 
 	const t = $derived(copy.text.sponsor);
 	const title = $derived(lines(t.title));

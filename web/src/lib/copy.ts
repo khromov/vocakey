@@ -1,15 +1,12 @@
-// Every visible string on the site, in two complete sets: `simple`, the copy after a humanize-and-simplify pass by
-// Hemmingway 1.5 (the default, and what the server and the prerender render), and `original`, the copy before it.
-// `copy.text` is the active set; components and the page read their words through it, so switching sets (the dev-only
-// CopyToggle) re-renders them live. Alt texts and aria labels are not here: they stay in their components.
+// Every visible string on the site, in one place: `copy.text.<section>.<string>`. The copy went through a humanize-and-
+// simplify pass by Hemmingway 1.5, triaged (see `text` below). Alt texts and aria labels are not here: they stay in
+// their components.
 //
 // Headlines break their lines with '\n'; the second line takes the display face's accent (Headline.svelte, and the
 // callouts' <em>). A string that a component wraps a link or a price into must keep that part word for word: LINKED
-// below says which, and a set that loses one fails at import.
+// below says which, and a line that loses one fails at import.
 
 import type { ChapterId } from '#lib/story.ts';
-
-export type CopySetName = 'simple' | 'original';
 
 interface Words {
 	title: string;
@@ -81,7 +78,7 @@ export interface SiteCopy {
 	footer: { github: string; hardware: string; security: string; endpoints: string; credit: string };
 }
 
-/** Parts of a string that a component turns into a link or a price: kept word for word in every set. */
+/** Parts of a string that a component turns into a link or a price: they must stay in the string word for word. */
 export const LINKED = {
 	board: 'ESP32-S3-Touch-AMOLED-1.8',
 	price: '$30',
@@ -102,7 +99,7 @@ export function around(text: string, part: string): [string, string, string] {
 /** A headline's lines ('\n'), for the callouts that set the second in <em>. */
 export const lines = (text: string): string[] => text.split('\n');
 
-/** The owner's own lines and the button labels: the same in both sets. */
+/** The owner's own lines and the button labels, as written: the simplify pass left them alone. */
 const FIXED = {
 	hero: 'The open\nvoice keyboard.',
 	header: { github: 'GitHub', install: 'Install' },
@@ -115,120 +112,12 @@ const FIXED = {
 	phrase: 'Run the tests and fix what fails'
 } as const;
 
-const original: SiteCopy = {
-	meta: {
-		title: 'VocaKey: the open voice keyboard',
-		description:
-			'An open source device you talk to. Hold the button, speak, let go, and your words are typed into any app or AI agent, over USB or Bluetooth.',
-		shareLine: 'An open source device you talk to.'
-	},
-	header: FIXED.header,
-	scrollHint: '(Scroll)',
-	story: {
-		hello: {
-			headline: FIXED.hero,
-			body: 'An open source device you talk to. Hold the button, say it, let go, and the words land wherever your cursor is.'
-		},
-		talk: { headline: 'Hold\nto talk.', body: 'Hold the big button, or the one on the side, then just talk.' },
-		type: {
-			headline: 'Let go.\nIt types.',
-			body: 'Your words arrive as keystrokes, in any app, as if you had typed them yourself.'
-		},
-		send: { headline: 'Send it.', body: 'Send presses Enter, so your prompt goes straight to the agent.' },
-		undo: { headline: 'Made a\nmistake?', body: 'Undo deletes what you just said. Tap again to go further back.' },
-		usb: { headline: 'Plug it in.', body: 'Your computer sees an ordinary keyboard. No app, no driver.' },
-		pair: { headline: 'Or cut\nthe cord.', body: 'Pair it over Bluetooth once, and it reconnects by itself.' },
-		phrases: {
-			headline: 'Say it\nonce.',
-			body: 'Save up to ten phrases on the settings page. Open Phrases on the device, tap one, and it’s typed and sent.'
-		}
-	},
-	chat: {
-		caption: 'On your computer',
-		placeholder: 'Talk to your agent…',
-		working: 'Working…',
-		dictation: 'Fix the login bug and add a test for it.',
-		reply: 'Fixed. A test now covers it.',
-		mistake: 'Rewrite the whole thing in Rust.',
-		phrase: FIXED.phrase,
-		phraseReply: 'Two were failing. Both pass now.'
-	},
-	install: {
-		title: 'Set it up\nin a minute.',
-		board: {
-			title: 'Get the board',
-			// Waveshare lists it at $27.99 to $29.99
-			body: 'VocaKey runs on Waveshare’s ESP32-S3-Touch-AMOLED-1.8, V2 board (about $30).'
-		},
-		flash: {
-			title: 'Install it',
-			button: FIXED.installButton,
-			unsupported: 'Installing needs Chrome or Edge on a computer.',
-			notAllowed: 'Installing needs this page over https.',
-			noScript: 'Installing needs JavaScript, in Chrome or Edge on a computer.',
-			cable: 'You need a USB-C cable that carries data.',
-			updating:
-				'Updating? Switch it off (hold PWR until the screen goes dark), then hold BOOT, tap PWR, let go of BOOT, and install.'
-		},
-		setup: {
-			title: 'Scan the code',
-			body: 'Scan it with your phone to join its Wi-Fi, then choose your Wi-Fi and add your API key.'
-		}
-	},
-	clearVoice: {
-		body: "Every dictation is cleaned up on the device before it's sent, so your speech service hears you loud and clear.",
-		before: 'Before',
-		after: 'After'
-	},
-	smooth: {
-		title: FIXED.smoothTitle,
-		body: 'Every screen runs at 60 frames a second, so lists glide under your thumb the way they do on a phone.',
-		play: 'Play',
-		pause: 'Pause'
-	},
-	speech: {
-		title: 'Choose who\nlistens.',
-		body: 'OpenAI by default. Or a server on your own network, so your voice stays at home.',
-		cloud: 'In the cloud',
-		local: 'On your own network',
-		any: 'Any OpenAI-compatible transcription API'
-	},
-	grip: {
-		title: 'Accessorize.',
-		body: 'A 3D-printed grip makes it nicer to hold while you talk.',
-		photoSoon: '(Photo soon)'
-	},
-	devices: {
-		title: 'More devices\nsoon.',
-		body: 'VocaKey is coming to other boards. Tell us which one you’d like next.',
-		comingSoon: 'Coming soon',
-		suggest: FIXED.suggest
-	},
-	sponsor: {
-		title: 'Keep it\ngoing.',
-		body: 'The software is free. Sponsoring pays for the time it takes.',
-		button: FIXED.sponsorButton
-	},
-	points: {
-		// keymap_layouts[] in components/core/keymap.c
-		layouts: { title: 'Your keyboard layout', body: 'Fourteen layouts, so accents and symbols come out right.' },
-		openSource: { title: 'Open source', body: 'All of it is on GitHub. Change what you like.' }
-	},
-	footer: {
-		github: FIXED.footerGithub,
-		hardware: 'Hardware',
-		security: 'Security',
-		endpoints: 'Custom endpoints',
-		credit: 'Based on TapTalk Keyboard by João Ferreira'
-	}
-};
-
 /**
  * Hemmingway 1.5's humanize-and-simplify takes, triaged: a take that changed a fact, added or overclaimed, came out
- * longer or only reshuffled the words was turned down, and its line is the original's. Where it answered that a line
- * was already as simple as it gets, the line is the original's too.
+ * longer or only reshuffled the words was turned down, and the line stayed as it was; so did the lines it found as
+ * simple as they get. The owner chose these over the earlier copy (git history has that).
  */
-const simple: SiteCopy = {
+const text: SiteCopy = {
 	meta: {
 		title: 'VocaKey: the open voice keyboard',
 		description:
@@ -334,29 +223,15 @@ const simple: SiteCopy = {
 	}
 };
 
-export const COPY: Record<CopySetName, SiteCopy> = { simple, original };
-
-// A set that lost a part a component links (or prices) would drop the link without a word: fail here instead
-for (const [name, set] of Object.entries(COPY)) {
-	const need: [string, string][] = [
-		[set.install.board.body, LINKED.board],
-		[set.install.board.body, LINKED.price],
-		[set.points.openSource.body, LINKED.github],
-		[set.footer.credit, LINKED.taptalk]
-	];
-	for (const [text, part] of need) {
-		if (!text.includes(part)) throw new Error(`copy.svelte.ts: the ${name} set's "${text}" lost "${part}"`);
-	}
+// A line that lost a part a component links (or prices) would drop the link without a word: fail here instead
+for (const [line, part] of [
+	[text.install.board.body, LINKED.board],
+	[text.install.board.body, LINKED.price],
+	[text.points.openSource.body, LINKED.github],
+	[text.footer.credit, LINKED.taptalk]
+] as const) {
+	if (!line.includes(part)) throw new Error(`copy.ts: "${line}" lost "${part}"`);
 }
 
-class ActiveCopy {
-	/** Which set the page shows: `simple` unless the dev-only toggle says otherwise. */
-	set = $state<CopySetName>('simple');
-	/** The active set's strings. */
-	get text(): SiteCopy {
-		return COPY[this.set];
-	}
-}
-
-/** The active copy: `copy.text.<section>.<string>`, and `copy.set` to switch sets. */
-export const copy = new ActiveCopy();
+/** The site's words: `copy.text.<section>.<string>`. */
+export const copy = { text } as const;

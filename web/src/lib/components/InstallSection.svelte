@@ -6,7 +6,7 @@
 	import { onMount } from 'svelte';
 	import { stillUrl, SETUP_STILL_2X } from '#lib/screen/frames.ts';
 	import FlatDevice from '#lib/components/FlatDevice.svelte';
-	import { copy, around, lines, LINKED } from '#lib/copy.svelte.ts';
+	import { copy, around, lines, LINKED } from '#lib/copy.ts';
 
 	onMount(() => {
 		// Registers <esp-web-install-button>. Until then the element is inert and only its "activate" slot shows.

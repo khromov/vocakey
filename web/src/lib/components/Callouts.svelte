@@ -16,7 +16,7 @@
 	import { onMount } from 'svelte';
 	import { asset } from '$app/paths';
 	import { REPO } from '#lib/site.ts';
-	import { copy, around, LINKED } from '#lib/copy.svelte.ts';
+	import { copy, around, LINKED } from '#lib/copy.ts';
 	import SpeechServices from '#lib/components/SpeechServices.svelte';
 	import Accessorize from '#lib/components/Accessorize.svelte';
 	import NoiseCallout from '#lib/components/NoiseCallout.svelte';

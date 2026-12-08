@@ -8,7 +8,7 @@
 -->
 <script lang="ts" module>
 	import { CHAPTERS, type ComputerAct } from '#lib/story.ts';
-	import { COPY, copy, type CopySetName, type SiteCopy } from '#lib/copy.svelte.ts';
+	import { copy, type SiteCopy } from '#lib/copy.ts';
 
 	interface Message {
 		/** Stable per message, so a message already shown is not shown arriving again. */
@@ -52,7 +52,7 @@
 	 */
 	const OWN_CLOCK_WAIT = 0.5;
 
-	/** A copy set's conversation (#lib/copy.svelte.ts), with the typed messages already split into keys. */
+	/** The conversation (#lib/copy.ts), with the typed messages already split into keys. */
 	interface Chat {
 		text: SiteCopy['chat'];
 		dictation: string[];
@@ -60,13 +60,13 @@
 		phrase: string[];
 	}
 	const keys = (s: string) => Array.from(s);
-	/** Every copy set's, made once: the card reads the active one every frame. */
-	const CHATS = Object.fromEntries(
-		Object.entries(COPY).map(([name, { chat }]) => [
-			name,
-			{ text: chat, dictation: keys(chat.dictation), mistake: keys(chat.mistake), phrase: keys(chat.phrase) }
-		])
-	) as Record<CopySetName, Chat>;
+	/** Made once: the card reads it every frame. */
+	const CHAT: Chat = {
+		text: copy.text.chat,
+		dictation: keys(copy.text.chat.dictation),
+		mistake: keys(copy.text.chat.mistake),
+		phrase: keys(copy.text.chat.phrase)
+	};
 
 	/** `all` typed in proportion to how far t is from `from` to `to`. */
 	function typedBy(all: string[], t: number, from: number, to: number): string {
@@ -169,7 +169,7 @@
 		/** The act playing on the card's own clock, and that clock, s. */
 		let ownAct: ComputerAct | undefined;
 		let ownT = 0;
-		let shown = copy.set + look(card);
+		let shown = look(card);
 		const tick = (now: number) => {
 			raf = requestAnimationFrame(tick);
 			const dt = last ? Math.min(0.1, Math.max(0, (now - last) / 1000)) : 0;
@@ -205,9 +205,8 @@
 				} else ownAct = undefined;
 			}
 			if (!act) return;
-			// The copy set is part of the look: switching it (in development) shows the other set's messages at once
-			const next = cardAt(CHATS[copy.set], act, t, player?.marks[act], reducedMotion);
-			const key = copy.set + look(next);
+			const next = cardAt(CHAT, act, t, player?.marks[act], reducedMotion);
+			const key = look(next);
 			if (key !== shown) {
 				shown = key;
 				card = next;

@@ -290,7 +290,7 @@
 
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { copy } from '#lib/copy.svelte.ts';
+	import { copy } from '#lib/copy.ts';
 
 	let picture: HTMLDivElement;
 	let beforeCanvas: HTMLCanvasElement;
