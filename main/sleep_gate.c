@@ -1,0 +1,306 @@
+#include "sleep_gate.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/sleepgate.h"
+#include "driver/gpio.h"
+#include "esp_attr.h"
+#include "esp_check.h"
+#include "esp_log.h"
+#include "esp_pm.h"
+#include "esp_sleep.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "hw_button.h"
+#include "orient.h"
+#include "ui.h"
+
+static const char *TAG = "sleep";
+
+#define BOOT_GPIO GPIO_NUM_0
+
+/* Held whenever the chip may not sleep. ESP-IDF's drivers hold their own on
+ * top while they run: I2S, the display's SPI bus, I2C during a transfer,
+ * Wi-Fi and Bluetooth while their radio is on. */
+static esp_pm_lock_handle_t s_lock;
+
+/* What the gate has been told, and what it has done about it. Under s_mux,
+ * which BOOT's interrupt handler takes too. */
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
+static struct {
+    bool dark, held;
+    bool usb_power, usb_host;
+    int64_t usb_since_us;    /* when the cable got power, or the start */
+    int64_t usb_changed_us;  /* when a computer last took the keyboard or let go; 0: never */
+    int64_t ignore_until_us; /* a bring-up build's measuring window; 0: none */
+    bool quiet;              /* the loops are slowed and the pins armed */
+    bool locked;             /* s_lock is held */
+} s = {.locked = true};
+
+/* One task at a time through apply(): going quiet and coming out of it call
+ * into the screens, the button task and the orientation task. */
+static SemaphoreHandle_t s_apply;
+
+/* Since the start; written by the idle task as a sleep ends (interrupts off),
+ * read under s_mux. */
+static uint32_t s_naps, s_gpio_wakes;
+static uint64_t s_asleep_us;
+
+/* Under s_mux. */
+static void inputs(sleepgate_in_t *in, int64_t now)
+{
+    const int64_t ms = (now - s.usb_since_us) / 1000;
+    const int64_t bus_ms = s.usb_changed_us != 0 ? (now - s.usb_changed_us) / 1000 : UINT32_MAX;
+    *in = (sleepgate_in_t){
+        .dark         = s.dark,
+        .held         = s.held,
+        .usb_power    = s.usb_power,
+        .usb_host     = s.usb_host,
+        .usb_power_ms = ms > UINT32_MAX ? UINT32_MAX : (uint32_t)ms,
+        .usb_bus_ms   = bus_ms > UINT32_MAX ? UINT32_MAX : bus_ms < 0 ? 0 : (uint32_t)bus_ms,
+        .usb_ignored  = s.ignore_until_us != 0 && now < s.ignore_until_us,
+    };
+}
+
+/* Under s_mux, from a task: the lock as the gate has it now. Never let go
+ * before the loops are quiet and the pins armed: a sleep that BOOT could not
+ * end would be a dead button. */
+static void lock_sync(int64_t now)
+{
+    sleepgate_in_t in;
+    inputs(&in, now);
+    const bool sleep = s.quiet && sleepgate(&in) == SLEEPGATE_SLEEP;
+    if (sleep == !s.locked) {
+        return;
+    }
+    if (sleep) {
+        esp_pm_lock_release(s_lock);
+    } else {
+        esp_pm_lock_acquire(s_lock);
+    }
+    s.locked = !sleep;
+}
+
+/* Quiet, or no longer: the loops that poll, and the pins that wake. */
+static void quiet_set(bool quiet)
+{
+    ui_quiet(quiet);        /* Halo's frames and its looks at the power chip, the touch pin, the UI worker */
+    hw_button_quiet(quiet); /* BOOT: by its interrupt instead of every 5 ms */
+    orient_quiet(quiet);    /* Automatic rotation: the accelerometer once a second */
+}
+
+/* From a task: the quiet follows what the gate was told, and the lock
+ * follows both. Out of the quiet the lock is taken first, into it it is let
+ * go last. */
+static void apply(void)
+{
+    if (s_apply == NULL) {
+        return;
+    }
+    xSemaphoreTake(s_apply, portMAX_DELAY);
+    for (;;) {
+        sleepgate_in_t in;
+        portENTER_CRITICAL(&s_mux);
+        int64_t now = esp_timer_get_time();
+        inputs(&in, now);
+        const bool want = sleepgate_quiet(&in);
+        const bool was  = s.quiet;
+        if (!want) {
+            s.quiet = false;
+        }
+        lock_sync(now);
+        portEXIT_CRITICAL(&s_mux);
+        if (want == was) {
+            break;
+        }
+        quiet_set(want);
+        if (want) {
+            portENTER_CRITICAL(&s_mux);
+            s.quiet = true;
+            lock_sync(esp_timer_get_time());
+            portEXIT_CRITICAL(&s_mux);
+        }
+        ESP_LOGI(TAG, "%s", want ? "quiet: the chip may sleep" : sleepgate_name(sleepgate(&in)));
+        /* Again: what the gate was told may have changed meanwhile */
+    }
+    xSemaphoreGive(s_apply);
+}
+
+void sleep_gate_dark(bool dark)
+{
+    if (s.dark == dark) {
+        return; /* every frame: nothing new */
+    }
+    portENTER_CRITICAL(&s_mux);
+    s.dark = dark;
+    portEXIT_CRITICAL(&s_mux);
+    apply();
+}
+
+void sleep_gate_usb(bool power, bool host, int64_t changed_us)
+{
+    portENTER_CRITICAL(&s_mux);
+    if (power && !s.usb_power) {
+        s.usb_since_us = esp_timer_get_time();
+    }
+    s.usb_power      = power;
+    s.usb_host       = host;
+    s.usb_changed_us = changed_us;
+    portEXIT_CRITICAL(&s_mux);
+    apply();
+}
+
+/* BOOT's handler can run while the flash cache is off (the GPIO interrupt
+ * service is Halo's, installed for that), so nothing here may be in flash:
+ * not lock_sync(), which asks core/sleepgate.c. Holding needs no asking. */
+void IRAM_ATTR sleep_gate_hold_from_isr(void)
+{
+    portENTER_CRITICAL_ISR(&s_mux);
+    s.held = true;
+    if (!s.locked) {
+        esp_pm_lock_acquire(s_lock);
+        s.locked = true;
+    }
+    portEXIT_CRITICAL_ISR(&s_mux);
+}
+
+void sleep_gate_hold(bool held)
+{
+    portENTER_CRITICAL(&s_mux);
+    s.held = held;
+    lock_sync(esp_timer_get_time());
+    portEXIT_CRITICAL(&s_mux);
+}
+
+void sleep_gate_stats(uint32_t *naps, uint64_t *asleep_us)
+{
+    portENTER_CRITICAL(&s_mux);
+    *naps      = s_naps;
+    *asleep_us = s_asleep_us;
+    portEXIT_CRITICAL(&s_mux);
+}
+
+/* ESP-IDF calls this on the idle task as each sleep ends, interrupts still
+ * off, with how long the attempt took. An attempt it gave up (something was
+ * already due) is over in well under a millisecond and is not counted.
+ *
+ * A pin that woke the chip is told to whoever reads it. BOOT's interrupt goes
+ * by its level and the button is still down, so it needs no help. The touch
+ * chip's pulse is about a millisecond long and can be over before the chip is
+ * awake enough to take the interrupt, so its report is asked for here. */
+#define NAP_MIN_US 1000
+
+static esp_err_t on_wake(int64_t slept_us, void *arg)
+{
+    (void)arg;
+    if (slept_us < NAP_MIN_US) {
+        return ESP_OK;
+    }
+    portENTER_CRITICAL_ISR(&s_mux);
+    s_naps++;
+    s_asleep_us += (uint64_t)slept_us;
+    portEXIT_CRITICAL_ISR(&s_mux);
+    if ((esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_GPIO)) != 0) {
+        s_gpio_wakes++;
+        if (gpio_get_level(BOOT_GPIO) != 0) {
+            ui_touch_woke();
+        }
+    }
+    return ESP_OK;
+}
+
+esp_err_t sleep_gate_init(void)
+{
+    s_apply = xSemaphoreCreateMutex();
+    ESP_RETURN_ON_FALSE(s_apply != NULL, ESP_ERR_NO_MEM, TAG, "no memory for the gate's lock");
+    ESP_RETURN_ON_ERROR(esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "awake", &s_lock), TAG, "lock");
+    ESP_RETURN_ON_ERROR(esp_pm_lock_acquire(s_lock), TAG, "lock");
+    s.usb_since_us = esp_timer_get_time();
+
+    /* One frequency for every mode: ESP-IDF then never switches the clock,
+     * which stays Halo's (240 MHz lit, 80 dimmed or dark; the shim says why
+     * that must not be two masters). What is left of power management is the
+     * sleep. Its own line about it is at INFO; ours says the same. */
+    esp_log_level_set("pm", ESP_LOG_WARN);
+    const esp_pm_config_t pm = {
+        .max_freq_mhz       = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
+        .min_freq_mhz       = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
+        .light_sleep_enable = true,
+    };
+    ESP_RETURN_ON_ERROR(esp_pm_configure(&pm), TAG, "esp_pm_configure");
+    /* The pins themselves are armed when it goes quiet (quiet_set()). */
+    ESP_RETURN_ON_ERROR(esp_sleep_enable_gpio_wakeup(), TAG, "gpio wakeup");
+    esp_pm_sleep_cbs_register_config_t cbs = {.exit_cb = on_wake};
+    ESP_RETURN_ON_ERROR(esp_pm_light_sleep_register_cbs(&cbs), TAG, "sleep callback");
+    ESP_LOGI(TAG, "light sleep while the screen is dark and no computer is on USB; awake until then");
+    return ESP_OK;
+}
+
+#if !CONFIG_VOCAKEY_ENABLE_HID
+
+/* Console: `sleep ...`
+ *   sleep            what the gate says and why, and since the last `sleep`: the naps, the share of the time asleep, and
+ *                    how far the tick count ran ahead of the clock; the levels of the pins a sleep depends on
+ *   sleep window S   for S seconds (0: no longer) the console's own cable is taken for a charger's, so that the chip
+ *                    sleeps with it attached, if the screen is dark. The console may be dead meanwhile: USB does not
+ *                    run in the sleep. Then `sleep` for what happened
+ *   sleep locks      ESP-IDF's table of power-management locks and the time spent in each mode */
+void sleep_gate_command(const char *a)
+{
+    static uint32_t naps0, gpio0, ticks0;
+    static uint64_t asleep0;
+    static int64_t at0;
+    while (*a == ' ') {
+        a++;
+    }
+    if (!strncmp(a, "window", 6)) {
+        const int secs = atoi(a + 6);
+        const int64_t now = esp_timer_get_time();
+        portENTER_CRITICAL(&s_mux);
+        s.ignore_until_us = secs > 0 ? now + (int64_t)secs * 1000000 : 0;
+        portEXIT_CRITICAL(&s_mux);
+        printf("sleep: the console's cable is taken for a charger's for %d s\n", secs > 0 ? secs : 0);
+        apply();
+        return;
+    }
+    if (!strncmp(a, "locks", 5)) {
+#if CONFIG_PM_PROFILING
+        esp_pm_dump_locks(stdout);
+#else
+        printf("sleep: no lock table in this build (CONFIG_PM_PROFILING)\n");
+#endif
+        return;
+    }
+    sleepgate_in_t in;
+    portENTER_CRITICAL(&s_mux);
+    const int64_t now = esp_timer_get_time();
+    inputs(&in, now);
+    const uint32_t naps = s_naps, gpio = s_gpio_wakes;
+    const uint64_t asleep = s_asleep_us;
+    const bool quiet = s.quiet, locked = s.locked;
+    portEXIT_CRITICAL(&s_mux);
+    printf("sleep: %s; quiet %d, lock %s; dark %d held %d, usb power %d host %d for %" PRIu32 " ms, changed %" PRIu32
+           " ms ago%s\n",
+           sleepgate_name(sleepgate(&in)), quiet, locked ? "held" : "free", in.dark, in.held, in.usb_power,
+           in.usb_host, in.usb_power_ms, in.usb_bus_ms, in.usb_ignored ? ", ignored" : "");
+    const double secs = (now - at0) / 1e6;
+    printf("sleep: in %.1f s: %" PRIu32 " naps (%.1f/s, %.1f ms each), asleep %.1f %%, %" PRIu32
+           " woken by a pin; since the start %" PRIu32 " naps, %.1f s\n",
+           secs, naps - naps0, secs > 0 ? (naps - naps0) / secs : 0.0,
+           naps != naps0 ? (asleep - asleep0) / 1e3 / (naps - naps0) : 0.0,
+           secs > 0 ? (asleep - asleep0) / 1e4 / secs : 0.0, gpio - gpio0, naps, asleep / 1e6);
+    /* The tick count is stepped forward by each sleep's length, a little too far: how far it ran ahead of the clock.
+     * And the inputs that matter to a sleep, as they are now: BOOT, the panel's TE, the touch chip's interrupt */
+    const uint32_t ticks = xTaskGetTickCount();
+    printf("sleep: the tick count ran %+.2f %% against the clock; pins: BOOT %d, TE %d, touch %d\n",
+           now > at0 ? ((ticks - ticks0) * (1e6 / configTICK_RATE_HZ) / (double)(now - at0) - 1) * 100 : 0.0,
+           gpio_get_level(BOOT_GPIO), gpio_get_level(GPIO_NUM_13), gpio_get_level(GPIO_NUM_21));
+    naps0 = naps, gpio0 = gpio, asleep0 = asleep, at0 = now, ticks0 = ticks;
+}
+
+#endif

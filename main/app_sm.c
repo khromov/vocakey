@@ -21,6 +21,7 @@
 #include "orient.h"
 #include "pmic.h"
 #include "provisioning.h"
+#include "sleep_gate.h"
 #include "ui.h"
 
 static const char *TAG = "sm";
@@ -466,6 +467,12 @@ static void sm_task(void *arg)
              * icon would otherwise stay lit forever. Two signals, two meanings. */
             const bool vbus = pmic_vbus_present();
             hid_kbd_set_usb_power(vbus); /* before asking who is there: it is part of the answer */
+            /* With a computer on the cable the chip does not sleep, and for
+             * a few seconds after the cable gets power or its computer lets
+             * go, while one may still enumerate the keyboard: this is what
+             * tells the gate, and what lets it see that wait run out. */
+            const bool computer = hid_kbd_usb_host(); /* before its time: one that lets go in between is seen next tick */
+            sleep_gate_usb(vbus, computer, hid_kbd_usb_changed_us());
             ui_set_usb(vbus);
             ui_set_ble((int)ble_kbd_status());
             const bool usb_now = hid_kbd_mounted();

@@ -14,6 +14,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "psram_task.h"
@@ -66,6 +67,13 @@ static volatile uint32_t s_usb_mounts;
 static volatile bool s_bluetooth = true;
 static volatile bool s_usb_power = true;
 
+/* A computer has enumerated the keyboard and the cable has had power since
+ * (hid_kbd_usb_host()). Set and cleared by TinyUSB's task as a host configures
+ * the keyboard or lets go of it, cleared by the state machine's when the power
+ * goes: after that TinyUSB still says "mounted", of a computer that is gone. */
+static volatile bool s_usb_host;
+static volatile int64_t s_usb_changed_us; /* when it was last set or cleared by a computer (hid_kbd_usb_changed_us()) */
+
 /* Set at boot, before the typing task exists, and by the state machine when
  * the settings change, which it applies only in a quiet state (sm_is_quiet()),
  * when no dictation is being typed. (The bring-up `kbd type` bench types
@@ -103,6 +111,10 @@ static void usb_event(tinyusb_event_t *event, void *arg)
 {
     (void)arg;
     if (event->id == TINYUSB_EVENT_ATTACHED || event->id == TINYUSB_EVENT_DETACHED) {
+        /* Whatever the power chip last said of the cable: a computer that
+         * configures the keyboard is on it. */
+        s_usb_host = event->id == TINYUSB_EVENT_ATTACHED;
+        s_usb_changed_us = esp_timer_get_time();
         s_usb_mounts++;
         /* A line half written by one computer is not finished by the next
          * one's line ending (console_rx, on this same task). */
@@ -379,7 +391,32 @@ static hid_host_t host_of(hid_link_t l) { return (hid_host_t)(l & 3u); }
 hid_link_t hid_kbd_link(void) { return link_of(hid_kbd_host()); }
 
 void hid_kbd_set_bluetooth(bool on) { s_bluetooth = on; }
-void hid_kbd_set_usb_power(bool present) { s_usb_power = present; }
+void hid_kbd_set_usb_power(bool present)
+{
+    s_usb_power = present;
+    if (!present) {
+        s_usb_host = false;
+    }
+}
+
+int64_t hid_kbd_usb_changed_us(void) { return s_usb_changed_us; }
+
+bool hid_kbd_usb_host(void)
+{
+#if CONFIG_VOCAKEY_ENABLE_HID
+    return s_usb_host;
+#else
+    /* A bring-up build is on a computer's cable whenever it is on one at
+     * all: its console. Whether that computer is listening just now is not
+     * asked (usb_serial_jtag_is_connected() would say). Light sleep switches
+     * the console's USB pad off for as long as it lasts, and a computer that
+     * sees the port come and go every few tens of milliseconds gives up on
+     * it; if the chip then took the computer for gone and slept on, the
+     * port would never come back. Seen on the board, after a measuring
+     * window of seven minutes. */
+    return true;
+#endif
+}
 
 static const char *host_name(hid_host_t h)
 {

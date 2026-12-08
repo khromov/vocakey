@@ -9,7 +9,13 @@
 #include "soc/rtc.h"
 
 // ---------- CPU clock (esp32-hal-cpu.c). On the S3 the APB clock stays 80 MHz at 80/160/240, the FreeRTOS tick
-// comes from the systimer, so the switch is just this. Do NOT combine with CONFIG_PM_ENABLE: esp_pm would fight it.
+// comes from the systimer, so the switch is just this. This must be the only code that switches it. ESP-IDF's power
+// management (CONFIG_PM_ENABLE) is a second master if it is given a range of frequencies: it then raises the clock
+// to its maximum at every interrupt and lowers it whenever both cores idle, whatever was set here. VocaKey has it on
+// for the light sleep alone and configures it with one frequency for every mode (main/sleep_gate.c), and it then
+// never writes the clock: it compares the frequencies of its own table, which are all the same. The sleep itself
+// (esp_light_sleep_start) reads the clock on its way in and puts that back on its way out, so a chip that went to
+// sleep at 80 MHz wakes at 80. Do not call esp_pm_configure() with a range, or CONFIG_PM_DFS_INIT_AUTO.
 // Between 80 and 240 MHz (both from the PLL) these are the registers ESP-IDF's own frequency switching writes on the
 // S3 (esp_pm, pm_impl.c do_switch(): the CCOMPARE update is for a CCOUNT tick, the flash and PSRAM speed change for an
 // XTAL clock), under the same lock, esp_timer's. When it happens is not ESP-IDF's: its scaling holds the maximum while

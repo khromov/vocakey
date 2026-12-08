@@ -42,6 +42,7 @@ extern "C" {
 #include "pmic.h"
 #include "provisioning.h"
 #include "qrcode.h"
+#include "sleep_gate.h"
 }
 #if !CONFIG_VOCAKEY_ENABLE_HID
 #include "driver/usb_serial_jtag_vfs.h"
@@ -196,9 +197,22 @@ static uint32_t prefs_request_erase;     // and the store's erase count at the s
 static bool prefs_requested;
 static portMUX_TYPE prefs_req_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint32_t bt_show_until;  // ui_show_bluetooth: open its screen, until this halo_ms() | 1 (0 — no)
+// Quiet (ui_quiet, ui.h): the chip may sleep, so nothing here wakes by the clock more often than it must. The worker
+// then waits for a job instead of waking every 5 ms, which is why whoever leaves it one wakes it (worker_wake): the
+// frame task, ui.h's setters
+#define QUIET_FRAME_MS 1000    // the dark screen's frames
+#define QUIET_PWR_POLL_MS 200  // the looks at the power chip: the longest a press of PWR waits to be noticed
+#define QUIET_WORKER_MS 1000   // the worker's look at what nobody tells it of (the store erased from the settings page)
+static volatile bool quiet;
+static TaskHandle_t worker_handle;  // written once, by the worker as it starts
+static void worker_wake() {
+  const TaskHandle_t t = worker_handle;
+  if (t) xTaskNotifyGive(t);
+}
 static void job(uint32_t bits) {
   if (DEMO) return;  // demo mode: the worker does nothing for the screens
   __atomic_fetch_or(&jobs, bits, __ATOMIC_RELAXED);
+  worker_wake();
 }
 static void prefs_changed() {
   if (DEMO) return;  // demo mode: the screens change a copy, which is never stored
@@ -541,6 +555,7 @@ static SemaphoreHandle_t started;
 static volatile bool start_ok;
 
 static void worker_task(void *) {
+  worker_handle = xTaskGetCurrentTaskHandle();
   // Before the first frame: springs, curves, text metrics, the screens' static parts, the stored preferences
   K_PRESS = halo_spring(0.222f / 3, 0.70f);        // press: 3 times faster than expressive fast
   K_RELEASE = halo_spring(HALO_M3X_SLOW);          // release — slow, with a slight bounce
@@ -574,6 +589,7 @@ static void worker_task(void *) {
   // The measurement harness (perf_bench.h, test/device/README.md)
   halo_command("stt", perf_stt_command);
   halo_command("kbd", perf_kbd_command);
+  halo_command("sleep", sleep_gate_command);  // the chip's sleep while the screen is dark (sleep_gate.h)
 #endif
 
   HaloConfig cfg;
@@ -600,9 +616,11 @@ static void worker_task(void *) {
   uint32_t info_at = 0, config_at = 0, erase_seen = config_erase_count();
   bool config_seen = false, phrases_seen = false;
   for (;;) {
-    // Its port commands and log (bring-up builds), then a 5 ms nap. Also when Halo refused to start: this loop is
-    // what tells it, five seconds in, that the start was a good one, so that the next one is normal again
-    halo_loop();
+    // Its port commands and log (bring-up builds), then a 5 ms nap, or in the quiet a wait for a job (worker_wake).
+    // Also when Halo refused to start: this loop is what tells it, five seconds in, that the start was a good one, so
+    // that the next one is normal again
+    halo_loop_step();
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(quiet ? QUIET_WORKER_MS : 5));
 #if UI_DEBUG
     dbg_worker();
 #endif
@@ -859,11 +877,12 @@ extern "C" bool ui_menu_take(bool boot) {
   // The top or the bottom one as the picture is turned now: as the person holding it saw the two when they pressed.
   // What is open as the last frame left it, if that was under a second ago: frames run at least 15 times a second,
   // dimmed or dark, so an older one means a frame task that has stopped, and BOOT then dictates as it does with no
-  // screen at all
+  // screen at all. In the quiet the dark screen's frames are a second apart themselves (ui_quiet)
   // mk_at first, the clock after: a frame that runs between the two then only makes the clock later. The other way
   // round a frame could stamp mk_at after the clock was read, and the difference wrap to a stale one
   const uint32_t at = mk_at;
-  if (!start_ok || (int32_t)((uint32_t)(esp_timer_get_time() / 1000) - at) > 1000) return false;
+  const int32_t fresh_ms = quiet ? QUIET_FRAME_MS + 1500 : 1000;
+  if (!start_ok || (int32_t)((uint32_t)(esp_timer_get_time() / 1000) - at) > fresh_ms) return false;
   const menukey_role_t role = menukey_role(boot, halo_flipped());
   const uint8_t st = mk_state;
   if (!menukey_is_menus(role, st & MK_SHOWN, st & MK_CLOSING)) return false;
@@ -888,6 +907,7 @@ extern "C" void ui_ask_update(void) {
     return;
   }
   __atomic_fetch_or(&jobs, JOB_UPDATE_ASKED, __ATOMIC_RELAXED);
+  worker_wake();
 }
 
 extern "C" void ui_full_speed(void) {
@@ -982,6 +1002,7 @@ extern "C" void ui_show_bluetooth(void) {
 
 extern "C" void ui_set_bluetooth(bool on) {
   bt_request = on;
+  worker_wake();
 }
 
 extern "C" void ui_set_prefs(const ui_prefs_t *p, uint32_t erase_count) {
@@ -990,12 +1011,31 @@ extern "C" void ui_set_prefs(const ui_prefs_t *p, uint32_t erase_count) {
   prefs_request_erase = erase_count;
   prefs_requested = true;
   portEXIT_CRITICAL(&prefs_req_mux);
+  worker_wake();
 }
 
 extern "C" void ui_phrases_changed(void) {
   // Not job(): in demo mode too. Reading them only changes the list the screen shows outside demo mode, and a demo
   // that ignored the save would leave the old list up after it
   __atomic_fetch_or(&jobs, JOB_PHRASES, __ATOMIC_RELAXED);
+  worker_wake();
+}
+
+extern "C" void ui_pwr_notify(TaskHandle_t task) {
+  if (start_ok) halo_pwr_notify(task);
+}
+
+extern "C" void ui_quiet(bool on) {
+  if (!start_ok) return;
+  quiet = on;
+  halo_frame_asleep_ms(on ? QUIET_FRAME_MS : 0);
+  halo_pwr_poll_ms(on ? QUIET_PWR_POLL_MS : 0);
+  halo_touch_wake(on);
+  worker_wake();  // out of the quiet: back to its 5 ms at once
+}
+
+extern "C" void ui_touch_woke(void) {
+  if (start_ok) halo_touch_woke();
 }
 
 extern "C" uint8_t ui_pwr_event(void) {

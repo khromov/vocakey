@@ -68,10 +68,34 @@ CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 
 # Halo (the display engine, components/halo) is written against a 1 ms tick:
 # its frame pacing and DMA timeouts are a few ticks long, and at 100 Hz they
-# would round to nothing. Power management must stay off for the same reason
-# it is off in the Arduino core Halo comes from: the engine switches the CPU
-# clock itself and drives the display's SPI and DMA registers directly.
+# would round to nothing.
 CONFIG_FREERTOS_HZ=1000
+
+# Light sleep while the screen is dark and no computer is on the USB cable
+# (main/sleep_gate.h). ESP-IDF's power management is on for that alone: it is
+# given one CPU frequency for every mode (sleep_gate.c), so it never switches
+# the clock, which stays Halo's to switch (240 MHz lit, 80 dimmed or dark),
+# and the display's SPI and DMA registers stay Halo's to drive. Tickless idle
+# is what does the sleeping: with no task due for 8 ms (ESP-IDF's default at
+# this tick rate) and no power-management lock held, the idle task sleeps
+# until the next one is.
+CONFIG_PM_ENABLE=y
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+# The callback that counts the sleeps (the `diag` line) and reads the touch
+# chip's report when its pin woke the chip.
+CONFIG_PM_LIGHT_SLEEP_CALLBACKS=y
+# A sleep that runs a tick or two past the moment its next task was due
+# (waking took longer than the sleep before it had measured) is taken as
+# ending on time. Without this ESP-IDF steps the tick count past that task's
+# time, which FreeRTOS answers with a failed assertion: a restart. With it a
+# tick can be lost; the tick count is not what keeps time here (esp_timer is).
+CONFIG_PM_LIGHTSLEEP_TICK_OVERFLOW_PROTECTION=y
+# The CPU stays powered in the sleep. Powering it down (ESP-IDF's default)
+# saves 0.65 mA of sleep current by its own figure, and takes 16 KB of
+# internal RAM for the registers and cache tags it has to put back: measured,
+# 137 KB free at Ready instead of 153, the largest block 64 KB instead of 80.
+# Internal RAM is what this board runs out of first.
+CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP=n
 # Halo's `sys` command and its trace read per-task and per-core run times;
 # without these three it does not compile. It treats the counter as
 # microseconds, so the clock must be esp_timer.
@@ -200,6 +224,10 @@ CONFIG_BT_CTRL_BLE_MAX_ACT=2
 CONFIG_BT_CTRL_MODEM_SLEEP=y
 CONFIG_BT_CTRL_MODEM_SLEEP_MODE_1=y
 CONFIG_BT_CTRL_LPCLK_SEL_MAIN_XTAL=y
+# ...which therefore stays powered through the chip's light sleep, for as long
+# as Bluetooth is switched on. Without this the controller holds the chip
+# awake instead (a lock of its own, "btLS").
+CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP=y
 
 # The GP-SPI master driver runs only at start-up, with polling transfers, for
 # the display; after that Halo owns SPI2 and its own DMA interrupt

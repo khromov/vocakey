@@ -32,6 +32,7 @@
 #include "nvs_flash.h"
 #include "orient.h"
 #include "pmic.h"
+#include "sleep_gate.h"
 #include "ui.h"
 
 static const char *TAG = "main";
@@ -45,7 +46,7 @@ void app_main(void)
      * readable. CONFIG_LOG_MAXIMUM_LEVEL_DEBUG is what keeps the ESP_LOGD calls
      * from being stripped at compile time. */
     for (const char *const *tag = (const char *const[]){"ui", "sm", "audio", "stt", "hid", "beep",
-                                                        "diag", "prov", "net", "pmic", "button", "ble", "orient", "board", NULL};
+                                                        "diag", "prov", "net", "pmic", "button", "ble", "orient", "board", "sleep", NULL};
          *tag != NULL; tag++) {
         esp_log_level_set(*tag, ESP_LOG_DEBUG);
     }
@@ -53,6 +54,16 @@ void app_main(void)
     const esp_app_desc_t *app = esp_app_get_description();
     ESP_LOGI(TAG, "VocaKey %s (idf %s)", app->version, app->idf_ver);
     ESP_LOGI(TAG, "PSRAM free: %u KB", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+
+    /* Before any driver starts: ESP-IDF's power management, configured so
+     * that all it ever does is put the chip to sleep, and only once the gate
+     * lets it (sleep_gate.h: the screen dark, no computer on USB). And what
+     * each wired pin does in that sleep: stay as it is (board.h). Not fatal:
+     * without it the chip never sleeps, as before. */
+    board_sleep_pins();
+    if (sleep_gate_init() != ESP_OK) {
+        ESP_LOGE(TAG, "no light sleep: the chip stays awake while the screen is dark");
+    }
 
     vTaskDelay(pdMS_TO_TICKS(POWER_SETTLE_MS));
 
