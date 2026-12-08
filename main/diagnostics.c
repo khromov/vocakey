@@ -19,7 +19,9 @@ static const char *TAG = "diag";
 static volatile uint32_t s_ui, s_audio, s_sm;
 
 void diag_beat_ui(void) { s_ui++; }
-void diag_beat_audio(void) { s_audio++; }
+/* From the capture task at every read, and from whichever task wakes the
+ * audio path (the beeper's, for a tone): two tasks, so not a plain ++. */
+void diag_beat_audio(void) { __atomic_fetch_add(&s_audio, 1, __ATOMIC_RELAXED); }
 void diag_beat_sm(void) { s_sm++; }
 
 /* The UI beats once a frame (60 a second, 15 in Always On) and the audio task
@@ -36,6 +38,12 @@ static void report_task(void *arg)
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(REPORT_MS));
 
+        /* Asleep or not, before the beats and in this order: a wake beats
+         * before it says the path is up, so a path found up here has its
+         * beat in the count read next. The other way round, a wake between
+         * the two looks would read as a microphone up for five seconds with
+         * not one read. */
+        const bool audio_asleep = audio_capture_asleep();
         const uint32_t ui = s_ui, audio = s_audio, sm = s_sm;
         const uint32_t d_ui = ui - last_ui, d_audio = audio - last_audio, d_sm = sm - last_sm;
         last_ui = ui;
@@ -62,7 +70,7 @@ static void report_task(void *arg)
             ESP_LOGE(TAG, "THE UI HAS NOT RUN A FRAME FOR %d ms -- touch is dead, the screen is frozen",
                      REPORT_MS);
         }
-        if (d_audio == 0 && !audio_capture_asleep()) {
+        if (d_audio == 0 && !audio_asleep) {
             ESP_LOGE(TAG, "audio capture task has not run for %d ms -- the microphone is dead",
                      REPORT_MS);
         }
