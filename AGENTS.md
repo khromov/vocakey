@@ -221,6 +221,13 @@ by `tools/site_screens.py` from captures of `tools/video/scenes/site-*.scene`, `
 `web/static/manifest.json` points at `firmware/<image>`, which CI (or `tools/release.sh`) supplies; it is never
 committed.
 
+The docs pages (`/docs/<slug>/`) render `docs/*.md` at build time (`web/src/lib/server/docs.ts`, with `marked`), so
+the Markdown stays the one source and reads the same on GitHub. Headings get GitHub's ids; links to another published
+doc go to its page, anything else in the repo to GitHub, and a link or anchor that does not resolve fails the build.
+`npm run check:links` (in CI after the build) checks every link in the built site. To publish a doc: add it to `DOCS`
+in `web/src/lib/docs.ts` and its name and one-line description to `docs.pages` in `copy.ts`; an image it shows must be
+in `IMAGES` in `server/docs.ts`. `docs/streaming-transcription.md` is deliberately not published.
+
 ## Working with the physical board
 
 - The attached board may be someone's configured device: on their Wi-Fi, paired to their computer. A real press of

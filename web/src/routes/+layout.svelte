@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { beforeNavigate, afterNavigate } from '$app/navigation';
 	// Inter for the body, Geist Mono for labels, Instrument Serif (upright and italic) for the display face
 	import '@fontsource-variable/inter/wght.css';
 	import '@fontsource-variable/geist-mono';
@@ -14,7 +15,9 @@
 	import serifItalicLatin from '@fontsource/instrument-serif/files/instrument-serif-latin-400-italic.woff2?url';
 	import interLatin from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url';
 	import type { LayoutProps } from './$types';
+	import { page } from '$app/state';
 	import { copy } from '#lib/copy.ts';
+	import { SITE } from '#lib/site.ts';
 
 	let { children }: LayoutProps = $props();
 
@@ -25,10 +28,23 @@
 		root.classList.add('smooth');
 		return () => root.classList.remove('smooth');
 	});
+	// A move to another page jumps, as a page load would: to its top, or straight to its anchor (Install, from the
+	// docs). Only a jump within the page glides.
+	beforeNavigate(({ from, to }) => {
+		if (to && from?.url.pathname !== to.url.pathname) document.documentElement.classList.remove('smooth');
+	});
+	afterNavigate(() => {
+		requestAnimationFrame(() => document.documentElement.classList.add('smooth'));
+	});
 
-	const SITE = 'https://khromov.github.io/vocakey/';
-	const title = $derived(copy.text.meta.title);
-	const description = $derived(copy.text.meta.description);
+	// The one place a page's <title> and description are set: a page's load may return its own (App.PageData.meta, as
+	// the docs do); every other page has the home page's
+	const meta = $derived(page.data.meta);
+	const title = $derived(meta?.title ?? copy.text.meta.title);
+	const description = $derived(meta?.description ?? copy.text.meta.description);
+	const url = $derived(SITE + (meta?.path ?? ''));
+	// The docs set no italic display type, so they need no head start on it
+	const docs = $derived(page.route.id?.startsWith('/docs') ?? false);
 	const IMAGE_ALT =
 		'“The open voice keyboard.” beside VocaKey, a small black keyboard whose touchscreen says Ready, and a $30 price sticker.';
 </script>
@@ -36,15 +52,17 @@
 <svelte:head>
 	<title>{title}</title>
 	<meta name="description" content={description} />
-	<link rel="canonical" href={SITE} />
+	<link rel="canonical" href={url} />
 	<link rel="preload" as="font" type="font/woff2" crossorigin="anonymous" href={serifLatin} />
-	<link rel="preload" as="font" type="font/woff2" crossorigin="anonymous" href={serifItalicLatin} />
+	{#if !docs}
+		<link rel="preload" as="font" type="font/woff2" crossorigin="anonymous" href={serifItalicLatin} />
+	{/if}
 	<link rel="preload" as="font" type="font/woff2" crossorigin="anonymous" href={interLatin} />
 	<meta property="og:type" content="website" />
 	<meta property="og:site_name" content="VocaKey" />
 	<meta property="og:title" content={title} />
 	<meta property="og:description" content={description} />
-	<meta property="og:url" content={SITE} />
+	<meta property="og:url" content={url} />
 	<!-- The share image is static/og.png, rendered from the /og/ page by scripts/og.mjs. Crawlers need it absolute. -->
 	<meta property="og:image" content="{SITE}og.png" />
 	<meta property="og:image:type" content="image/png" />

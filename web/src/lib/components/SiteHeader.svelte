@@ -1,16 +1,24 @@
 <!--
-	The wordmark and two links, fixed over the page. Transparent over the story, where the chapter text has faded by the
-	time it reaches the top; once the story has scrolled by, it takes the paper behind it so the install steps
-	never run under it.
+	The wordmark and three links, fixed over the page. On the home page it is transparent over the story, where the
+	chapter text has faded by the time it reaches the top; once the story has scrolled by, it takes the paper behind it
+	so the install steps never run under it. The docs keep it solid.
 -->
 <script lang="ts">
+	import { page } from '$app/state';
+	import { resolve } from '$app/paths';
 	import { REPO } from '#lib/site.ts';
 	import { copy } from '#lib/copy.ts';
 	interface Props {
-		/** The story has scrolled out from under the header. */
+		/** The paper behind it: the story has scrolled out from under it, or there is no story (the docs). */
 		solid: boolean;
 	}
 	let { solid }: Props = $props();
+
+	const home = $derived(page.route.id === '/');
+	// The docs' index is the page the link goes to; a doc is in the part of the site it opens
+	const current = $derived(
+		page.route.id === '/docs' ? 'page' : page.route.id?.startsWith('/docs/') ? 'true' : undefined
+	);
 </script>
 
 <svelte:head>
@@ -19,9 +27,12 @@
 </svelte:head>
 
 <header class="site-header" class:solid>
-	<a class="wordmark display" href="./" aria-label="VocaKey, back to the top">VocaKey</a>
+	<a class="wordmark display" href={resolve('/')} aria-label={home ? 'VocaKey, back to the top' : 'VocaKey, home'}
+		>VocaKey</a
+	>
 	<nav aria-label="Site">
-		<a class="pill github" href={REPO}>
+		<a class="docs" href={resolve('docs/')} aria-current={current}>{copy.text.header.docs}</a>
+		<a class="pill github" href={REPO} aria-label={copy.text.header.github}>
 			<!-- The GitHub mark (Octicons, MIT) -->
 			<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
 				<path
@@ -29,9 +40,10 @@
 					d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"
 				/>
 			</svg>
-			{copy.text.header.github}
+			<span class="github-label">{copy.text.header.github}</span>
 		</a>
-		<a class="pill install" href="#install">{copy.text.header.install}</a>
+		<!-- The home page's install steps, from wherever the header is -->
+		<a class="pill install" href={resolve('/#install')}>{copy.text.header.install}</a>
 	</nav>
 </header>
 
@@ -100,6 +112,25 @@
 		flex: none;
 	}
 
+	/* Docs: a plain link, quieter than the two pills. Behind it, the GitHub pill's translucent paper: nothing on
+	   paper, but it keeps the word clear of the story passing under the transparent header */
+	.docs {
+		display: inline-flex;
+		align-items: center;
+		height: 36px;
+		padding: 0 10px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--paper) 55%, transparent);
+		text-decoration: none;
+		text-underline-offset: 0.3em;
+	}
+	.docs:hover,
+	.docs[aria-current] {
+		text-decoration: underline;
+		text-decoration-thickness: 2px;
+		text-decoration-color: var(--device-mint);
+	}
+
 	/* GitHub: an outline, the secondary of the two */
 	.github {
 		padding-left: 12px;
@@ -119,6 +150,16 @@
 		background: #262624;
 	}
 
+	/* A narrow phone has no room for the three links in words: GitHub keeps only its mark */
+	@media (max-width: 374px) {
+		.github {
+			padding: 0 10px;
+		}
+		.github-label {
+			display: none;
+		}
+	}
+
 	/* Desktop: proper buttons, easy to find and to hit */
 	@media (min-width: 900px) {
 		.wordmark {
@@ -135,6 +176,10 @@
 		}
 		.github {
 			padding-left: 18px;
+		}
+		.docs {
+			height: 44px;
+			padding: 0 14px;
 		}
 	}
 

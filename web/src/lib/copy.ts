@@ -7,6 +7,7 @@
 // below says which, and a line that loses one fails at import.
 
 import type { ChapterId } from '#lib/story.ts';
+import type { DocSlug } from '#lib/docs.ts';
 
 interface Words {
 	title: string;
@@ -22,7 +23,7 @@ export interface SiteCopy {
 		/** The share image's one line, under the hero headline (routes/og/). */
 		shareLine: string;
 	};
-	header: { github: string; install: string };
+	header: { github: string; docs: string; install: string };
 	/** Under the first screen: the story goes on below. */
 	scrollHint: string;
 	/** Per chapter (story.ts): a headline of two lines at most, and one sentence, two at most. */
@@ -61,7 +62,8 @@ export interface SiteCopy {
 			cable: string;
 			updating: string;
 		};
-		setup: Words;
+		/** Under the setup step: where every step is spelled out. Links the guide (LINKED.guide). */
+		setup: Words & { guide: string };
 	};
 	clearVoice: {
 		body: string;
@@ -75,7 +77,24 @@ export interface SiteCopy {
 	devices: Words & { comingSoon: string; suggest: string };
 	sponsor: Words & { button: string };
 	points: { layouts: Words; openSource: Words };
-	footer: { github: string; hardware: string; security: string; endpoints: string; credit: string };
+	/** The docs pages (routes/docs/). The docs themselves are the repository's docs/*.md, as written. */
+	docs: {
+		/** The docs index's heading, and the sidebar's. */
+		title: string;
+		/** Under the index's heading; also its description in search results. */
+		intro: string;
+		/** After each docs page's own name in its tab title ("Hardware · VocaKey docs"); the index's whole title. */
+		titleSuffix: string;
+		/** Over a doc's list of its sections. */
+		onThisPage: string;
+		/** The links at the bottom of a doc to the docs before and after it. */
+		previous: string;
+		next: string;
+		/** Per doc: its name in the navigation, and one sentence for the index, search results and link previews. */
+		pages: Record<DocSlug, { label: string; description: string }>;
+	};
+	/** The docs links take their names from docs.pages. */
+	footer: { github: string; credit: string };
 }
 
 /** Parts of a string that a component turns into a link or a price: they must stay in the string word for word. */
@@ -83,7 +102,8 @@ export const LINKED = {
 	board: 'ESP32-S3-Touch-AMOLED-1.8',
 	price: '$30',
 	github: 'on GitHub',
-	taptalk: 'TapTalk Keyboard'
+	taptalk: 'TapTalk Keyboard',
+	guide: 'Getting started'
 } as const;
 
 /**
@@ -102,7 +122,7 @@ export const lines = (text: string): string[] => text.split('\n');
 /** The owner's own lines and the button labels, as written: the simplify pass left them alone. */
 const FIXED = {
 	hero: 'The open\nvoice keyboard.',
-	header: { github: 'GitHub', install: 'Install' },
+	header: { github: 'GitHub', docs: 'Docs', install: 'Install' },
 	installButton: 'Install VocaKey',
 	smoothTitle: 'Butter smooth UI.',
 	suggest: 'Suggest a device',
@@ -173,7 +193,8 @@ const text: SiteCopy = {
 		},
 		setup: {
 			title: 'Scan the code',
-			body: 'Scan it with your phone to join its Wi-Fi, then choose your Wi-Fi and add your API key.'
+			body: 'Scan it with your phone to join its Wi-Fi, then choose your Wi-Fi and add your API key.',
+			guide: 'Every step, in more detail: Getting started.'
 		}
 	},
 	clearVoice: {
@@ -214,11 +235,34 @@ const text: SiteCopy = {
 		layouts: { title: 'Your keyboard layout', body: 'Fourteen layouts. Accents and symbols come out right.' },
 		openSource: { title: 'Open source', body: 'Everything’s on GitHub. Change whatever you like.' }
 	},
+	docs: {
+		title: 'Docs',
+		intro: 'How to set it up and use it, and how it works inside.',
+		titleSuffix: 'VocaKey docs',
+		onThisPage: 'On this page',
+		previous: 'Previous',
+		next: 'Next',
+		pages: {
+			'getting-started': {
+				label: 'Getting started',
+				description: 'From a new board to your first dictation: install, set up, connect, and talk.'
+			},
+			hardware: {
+				label: 'Hardware',
+				description: 'The board, its pin map, which code drives which chip, the boot order, and reflashing.'
+			},
+			security: {
+				label: 'Security',
+				description: 'Where your API key is kept, who can read it, and the threat model, stated plainly.'
+			},
+			'custom-endpoints': {
+				label: 'Custom endpoints',
+				description: 'The request VocaKey sends, for pointing it at another service or a server of your own.'
+			}
+		}
+	},
 	footer: {
 		github: FIXED.footerGithub,
-		hardware: 'Hardware',
-		security: 'Security',
-		endpoints: 'Custom endpoints',
 		credit: 'Based on TapTalk Keyboard by João Ferreira'
 	}
 };
@@ -228,6 +272,7 @@ for (const [line, part] of [
 	[text.install.board.body, LINKED.board],
 	[text.install.board.body, LINKED.price],
 	[text.points.openSource.body, LINKED.github],
+	[text.install.setup.guide, LINKED.guide],
 	[text.footer.credit, LINKED.taptalk]
 ] as const) {
 	if (!line.includes(part)) throw new Error(`copy.ts: "${line}" lost "${part}"`);

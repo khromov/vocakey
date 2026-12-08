@@ -444,6 +444,11 @@ cd web && npm ci && npm run dev
 
 After `tools/release.sh`, the local site's installer flashes the image it built.
 
+The site's docs pages (`/docs/`) are `docs/getting-started.md`, `hardware.md`,
+`security.md` and `custom-endpoints.md`, rendered at build time: the Markdown in
+`docs/` stays the one source. A link that does not resolve fails the build, and
+`npm run check:links` checks every link in the built site.
+
 The 3D device's screen plays real captures of the firmware:
 `tools/video/scenes/site-*.scene`, `dictation.scene` and `undo.scene`, captured
 into `build/video/takes-site/<scene>/` with `tools/video/capture.py`
@@ -530,6 +535,8 @@ web/               the website and browser installer (SvelteKit), published to
 
 ## Docs
 
+- [docs/getting-started.md](docs/getting-started.md) — from a new board to
+  your first dictation: install, set up, connect, talk, update
 - [docs/hardware.md](docs/hardware.md) — the board, the pin map, which code
   drives which chip, the boot order, internal RAM, and reflashing
 - [docs/security.md](docs/security.md) — where the key lives, who can read it,
@@ -538,6 +545,9 @@ web/               the website and browser installer (SvelteKit), published to
   sends, and when HTTP is acceptable
 - [docs/streaming-transcription.md](docs/streaming-transcription.md) — a design
   exploration for transcribing while you speak; not shipped
+
+All but the last are also on the website, under
+[Docs](https://khromov.github.io/vocakey/docs/).
 
 ## License
 

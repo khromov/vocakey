@@ -199,6 +199,13 @@ jobs:
           BASE_PATH: /${{ github.event.repository.name }}
         run: npm run build
 
+      # Every link and anchor in the built pages, the docs' included, resolves
+      # under the same prefix (scripts/check-links.mjs).
+      - name: Check the site's links
+        env:
+          BASE_PATH: /${{ github.event.repository.name }}
+        run: npm run check:links
+
       - uses: actions/upload-artifact@v7
         with:
           name: site

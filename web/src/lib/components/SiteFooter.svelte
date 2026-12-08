@@ -1,13 +1,13 @@
 <script lang="ts">
 	import { REPO } from '#lib/site.ts';
+	import { DOCS, docHref } from '#lib/docs.ts';
 	import { copy, around, LINKED } from '#lib/copy.ts';
 
 	const t = $derived(copy.text.footer);
+	// The repository, then every doc, in the docs' own order
 	const LINKS = $derived([
 		{ label: t.github, href: REPO },
-		{ label: t.hardware, href: `${REPO}/blob/main/docs/hardware.md` },
-		{ label: t.security, href: `${REPO}/blob/main/docs/security.md` },
-		{ label: t.endpoints, href: `${REPO}/blob/main/docs/custom-endpoints.md` }
+		...DOCS.map(({ slug }) => ({ label: copy.text.docs.pages[slug].label, href: docHref(slug) }))
 	]);
 	/** The credit, cut around the earlier project's name: a link */
 	const credit = $derived(around(t.credit, LINKED.taptalk));

@@ -6,6 +6,7 @@
 	import { onMount } from 'svelte';
 	import { stillUrl, SETUP_STILL_2X } from '#lib/screen/frames.ts';
 	import FlatDevice from '#lib/components/FlatDevice.svelte';
+	import { docHref } from '#lib/docs.ts';
 	import { copy, around, lines, LINKED } from '#lib/copy.ts';
 
 	onMount(() => {
@@ -17,6 +18,8 @@
 	// The board's sentence, cut around its name (a link) and then its price
 	const board = $derived(around(t.board.body, LINKED.board));
 	const price = $derived(around(board[2], LINKED.price));
+	// The pointer to the guide, cut around its name (a link)
+	const guide = $derived(around(t.setup.guide, LINKED.guide));
 </script>
 
 <svelte:head>
@@ -82,6 +85,7 @@
 				<div class="content">
 					<h3 class="display">{t.setup.title}</h3>
 					<p>{t.setup.body}</p>
+					<p class="small guide">{guide[0]}<a href={docHref('getting-started')}>{guide[1]}</a>{guide[2]}</p>
 				</div>
 				<!-- The device as it greets you, its setup screen in the flat drawing the 60 fps callout uses. In the
 				     prerendered markup, so it holds its space from the start and shows without scripts -->
@@ -226,6 +230,9 @@
 	}
 	.small + .small {
 		margin-top: 4px;
+	}
+	.guide {
+		margin-top: 12px;
 	}
 
 	/* Phones: under the step's text, big enough to make out the code */

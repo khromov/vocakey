@@ -1,6 +1,7 @@
 <!--
 	Who turns the recording into text. VocaKey posts the audio to an OpenAI-compatible POST /v1/audio/transcriptions
-	(docs/custom-endpoints.md), so it works with anything that serves that API, in the cloud or on your own network.
+	(docs/custom-endpoints.md, the Custom endpoints page), so it works with anything that serves that API, in the cloud or
+	on your own network.
 	Text bubbles, no logos: brand marks would need permission and would shout over the page. They come in two groups,
 	the services in the cloud and the ones you run yourself, since where the audio goes is what tells them apart.
 
@@ -8,7 +9,7 @@
 	reduced motion (or without scripts) they are simply there, still.
 -->
 <script lang="ts">
-	import { REPO } from '#lib/site.ts';
+	import { docHref } from '#lib/docs.ts';
 	import { copy, lines } from '#lib/copy.ts';
 	import { onMount } from 'svelte';
 
@@ -23,7 +24,7 @@
 	const order = (g: number, k: number): number =>
 		GROUPS.slice(0, g).reduce((n, group) => n + group.services.length, 0) + k;
 	const COUNT = order(GROUPS.length, 0);
-	const ENDPOINTS_DOC = `${REPO}/blob/main/docs/custom-endpoints.md`;
+	const ENDPOINTS_DOC = docHref('custom-endpoints');
 
 	let cloud: HTMLElement;
 	/** The bubbles wait out of sight until the cluster scrolls into view. Only with scripts and motion welcome:
@@ -69,7 +70,7 @@
 				</div>
 			{/each}
 		</div>
-		<!-- A row of its own: the whole family, in ink, and a link to how to point VocaKey at one -->
+		<!-- A row of its own: the whole family, in ink, and a link to the docs page on how to point VocaKey at one -->
 		<ul class="rest">
 			<li class="any" style:--i={COUNT}>
 				<a class="bubble" href={ENDPOINTS_DOC}>
@@ -77,7 +78,7 @@
 					<span class="visually-hidden">: how to set one up</span>
 					<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
 						<path
-							d="M5 11 11 5M6 4.5h5.5V10"
+							d="M3 8h10M8.5 3.5 13 8l-4.5 4.5"
 							fill="none"
 							stroke="currentColor"
 							stroke-width="1.8"
@@ -204,7 +205,7 @@
 		transition: transform 0.25s var(--ease-out);
 	}
 	.any .bubble:hover svg {
-		transform: translate(2px, -2px);
+		transform: translateX(3px);
 	}
 
 	@media (min-width: 760px) {
