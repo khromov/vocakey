@@ -27,6 +27,9 @@ export default defineConfig({
 	],
 	build: {
 		// three.js is one chunk of ~150 kB gzipped by itself; that is expected, not a warning.
-		chunkSizeWarningLimit: 800
+		chunkSizeWarningLimit: 800,
+		// The device placeholder's intro picture goes inline into the home page's stylesheet, so that it shows with the
+		// first paint (DevicePlaceholder.svelte); every other asset over 4 kB stays a file.
+		assetsInlineLimit: (file) => (file.endsWith('/stage/placeholder/intro.webp') ? true : undefined)
 	}
 });

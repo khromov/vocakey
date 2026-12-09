@@ -16,10 +16,14 @@
 		reducedMotion: boolean;
 		/** Once the device has come to rest after its intro (at once for the flat fallback, which has none). */
 		onsettled?: () => void;
+		/** Once the device is drawn: the 3D's first frame, or the flat fallback. */
+		onshown?: () => void;
 		/** The share video's sway (routes/og/ only; StageOptions.sway). */
 		sway?: Sway;
+		/** The page shows DevicePlaceholder until the first frame (StageOptions.placeholder). */
+		placeholder?: boolean;
 	}
-	let { player, getChapter, reducedMotion, onsettled, sway }: Props = $props();
+	let { player, getChapter, reducedMotion, onsettled, onshown, sway, placeholder }: Props = $props();
 
 	let host: HTMLDivElement;
 	let screenSlot: HTMLDivElement | undefined = $state();
@@ -30,7 +34,15 @@
 		// A stage that fails to start (createStage has given its context back) costs only the 3D: thrown out of
 		// onMount, the error would replace the whole page with SvelteKit's error page.
 		try {
-			stage = createStage(host, { player, getChapter, reducedMotion, onSettled: () => onsettled?.(), sway });
+			stage = createStage(host, {
+				player,
+				getChapter,
+				reducedMotion,
+				onSettled: () => onsettled?.(),
+				onShown: () => onshown?.(),
+				sway,
+				placeholder
+			});
 		} catch (err) {
 			console.error('The 3D stage did not start', err);
 			stage = null;
@@ -39,10 +51,11 @@
 
 		fallback = true;
 		onsettled?.();
+		onshown?.();
 		let stop: (() => void) | undefined;
 		let gone = false;
 		tick().then(() => {
-			if (!gone && screenSlot) stop = runFallback(screenSlot, player, getChapter, reducedMotion);
+			if (!gone && screenSlot) stop = runFallback(screenSlot, player, getChapter);
 		});
 		return () => {
 			gone = true;
@@ -78,6 +91,8 @@
 		container-type: size;
 	}
 
+	/* Fades in as the home page's placeholder fades out on the same curve (DevicePlaceholder.svelte; +page.svelte removes
+	   it after 600 ms), while the 3D holds its first pose (INTRO_HOLD, stage.ts): change them together. */
 	.stage :global(.stage-canvas) {
 		display: block;
 		width: 100%;
@@ -99,6 +114,8 @@
 		position: absolute;
 		left: 50%;
 		top: 34%;
+		/* In as the canvas would come in, over the placeholder going out */
+		animation: flat-in 0.5s var(--ease-out, ease-out) both;
 		height: min(38cqh, 58cqw * 45.2 / 37.6);
 		aspect-ratio: 37.6 / 45.2;
 		translate: -50% -50%;
@@ -114,6 +131,11 @@
 			left: calc((100cqw - var(--box)) / 2 + 0.68 * var(--box));
 			top: 50%;
 			height: min(58cqh, 0.5 * var(--box) * 45.2 / 37.6);
+		}
+	}
+	@keyframes flat-in {
+		from {
+			opacity: 0;
 		}
 	}
 	.flat-glass {

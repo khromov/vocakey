@@ -16,9 +16,12 @@ import type { ScreenScene } from '#lib/story.ts';
 export interface ScreenPlayer {
 	/** 736 × 896 (the 368 × 448 panel at 2×): the screen texture's source. */
 	readonly canvas: HTMLCanvasElement;
-	/** Resolves once the manifest and the first scene's frames are loaded. */
+	/** Resolves once the manifest and the first scene's still are loaded: the screen can come on. */
 	readonly ready: Promise<void>;
-	/** Switch the screen on: the boot scene plays. The stage calls this when its intro reaches that moment. */
+	/**
+	 * Switch the screen on. It comes on at once, showing the scroll's scene at rest (for the first chapter, boot's
+	 * Ready), as the page's placeholder shows it. The stage calls this before its first frame.
+	 */
 	powerOn(): void;
 	/**
 	 * Every animation frame, from the stage's loop. `chapter` is the scroll position (story.ts), `dt` the seconds since

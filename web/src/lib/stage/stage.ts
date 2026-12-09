@@ -4,6 +4,13 @@
 // spin, pointer parallax and idle float on top, let the player draw, then render the contact shadow and the scene.
 // It runs only while the stage is on screen and the tab is visible, and allocates nothing per frame. Left off screen
 // for a while, it gives its WebGL context back (sleep), and asks for it again as the story comes back near (wake).
+//
+// It starts only once the shaders are compiled (compileAsync): with KHR_parallel_shader_compile the browser compiles
+// them in parallel, off the main thread, where the first render would otherwise compile them one by one and freeze
+// the page while it did (a quarter to half a second on an M3 laptop, more on a phone). It also waits for the screen to
+// be able to come on (player.ready: the frames' manifest and one still). The first frame is then the intro's first
+// pose with the screen at Ready, which the page's placeholder (DevicePlaceholder.svelte) has shown meanwhile, so the 3D
+// takes over from it unseen: the canvas fades in over it as it fades out (+page.svelte), while the 3D holds that pose.
 import {
 	CanvasTexture,
 	DirectionalLight,
@@ -41,11 +48,25 @@ export interface StageOptions {
 	 * (the price sticker) lands on a still device. Timed by the stage's own clock, which pauses with the stage.
 	 */
 	onSettled?: () => void;
+	/** Called once, in the frame the canvas first shows a picture: the page's placeholder goes then. */
+	onShown?: () => void;
 	/**
 	 * Only the share video passes this (routes/og/ with ?video, for scripts/og-video.mjs): a sway its owner writes and
 	 * the stage adds to the pose every frame, on top of everything else.
 	 */
 	sway?: Sway;
+	/**
+	 * Only the placeholder's capture passes this (routes/placeholder/, for scripts/placeholder.mjs): the stage runs no
+	 * loop of its own and renders only when draw() is called. Its clock stays at 0, so draw() renders the intro's first
+	 * frame, or with reduced motion the hero pose at rest. The screen shows whatever the player's canvas has.
+	 */
+	manual?: boolean;
+	/**
+	 * The page shows the placeholder (DevicePlaceholder.svelte) until the first frame: the camera starts at
+	 * INTRO_DISTANCE, where the placeholder was rendered from. Without it the camera is at the layout's distance
+	 * throughout (the share image).
+	 */
+	placeholder?: boolean;
 }
 
 /** An offset to the pose: turn, tilt and roll in degrees, as in poses.ts, and a lift in millimetres. */
@@ -65,18 +86,49 @@ export interface StageHandle {
 }
 
 const DEG = Math.PI / 180;
-/** Vertical field of view: long-lens product photography, so little perspective distortion. */
+/**
+ * Vertical field of view: long-lens product photography, so little perspective distortion. The camera stands as far
+ * back as the layout needs for the device to be its size with this lens: about 400 mm in a phone's portrait layout,
+ * 221 mm in landscape.
+ */
 const FOV = 20;
+/**
+ * Except for the intro's first frame, which is seen from this far on every screen (mm), with the lens set to keep the
+ * device the layout's size. So that frame, and the placeholder that is a picture of it (DevicePlaceholder.svelte), is
+ * the same picture everywhere but for its size and place: from another distance the device's depth foreshortens
+ * differently, and the picture would not match. About a phone's own distance, so a phone barely moves from it. During
+ * the spin the camera dollies to the layout's distance, the lens keeping the device's size, and the turn hides the
+ * change. With reduced motion it cuts there with the pose, when the reader first leaves the hero; and outside the spin
+ * with motion (switched back on after it), it dollies as the device turns away from the hero pose. Only on a page with
+ * the placeholder (StageOptions.placeholder), opened at the hero: further down the story the 3D's first frame is not
+ * the placeholder's picture, and the hero's camera would only misframe the laptop's chapter.
+ */
+const INTRO_DISTANCE = 400;
 /** The camera looks down at the device this much, so the floor (and the shadow on it) can be seen. */
 const ELEVATION = 7 * DEG;
 /** The floor, below the device's centre: the device floats this far above it at rest. */
 const FLOOR_Y = -(CASE.h / 2 + 6);
 
-/** The intro: a spin into the hero pose, then the screen wakes up. Seconds. */
+/** The intro: a spin into the hero pose, the screen on from the start. Seconds. */
 const INTRO = 2.4;
+/**
+ * Before the spin, the intro's first pose holds this long: the placeholder's pose, while the canvas fades in over the
+ * placeholder and the placeholder fades out (0.5 s: DeviceStage.svelte, DevicePlaceholder.svelte, and +page.svelte's
+ * removal of the placeholder after 600 ms; change them together), so that the two show the same picture throughout.
+ * Nothing moves meanwhile: the idle float's clock waits at the picture's moment, and the pointer's parallax waits
+ * too. It also lets the first frames' stalls pass (the first renders the contact shadow's
+ * shaders, and dt is clamped at 0.1 s), which would otherwise jerk the spin's fast start. The intro's clock (and so
+ * onSettled) waits with it. Not with reduced motion, which has no intro.
+ */
+const INTRO_HOLD = 0.5;
+/**
+ * The loop starts this long after the stage is built even if the shaders have not all said they are compiled (a driver
+ * that never answers) or the screen's still has not come: the first render then compiles what is left, as it would
+ * without compileAsync, and the screen comes on when it can.
+ */
+const START_WAIT_MS = 3000;
 /** When the spin has visibly settled (its turn is 99.9 % done by then): onSettled fires. */
 const INTRO_SETTLED = 2.0;
-const POWER_ON_AT = 1.55;
 /** Pose damping while the scroll scrubs it, per second. (Reduced motion cuts from pose to pose instead.) */
 const FOLLOW = 5.5;
 
@@ -182,6 +234,13 @@ function startStage(
 	const laptop = buildLaptop(renderer.capabilities.getMaxAnisotropy());
 	/** The Bluetooth chapter's composition for this screen (resize). */
 	let pair: PairLayout = { deviceX: 0, fit: 1 };
+	/** The layout's camera (resize): its distance, mm, and the device's scale there, px per mm. */
+	let layoutDistance = INTRO_DISTANCE;
+	let pxPerMm = 1;
+	let viewHeight = 1;
+	/** The camera's distance now, mm; and whether it is still the hero's (INTRO_DISTANCE, or dollying from it). */
+	let cameraDistance = 0;
+	let heroCamera = false;
 
 	const shadow = new ContactShadow({
 		size: 110,
@@ -210,7 +269,9 @@ function startStage(
 	const cur = stageState();
 	const first = getChapter();
 	sampleStage(Number.isFinite(first) ? first : 0, cur);
+	heroCamera = !!opts.placeholder && Math.round(Number.isFinite(first) ? first : 0) === 0;
 	let introT = reduced ? INTRO : 0;
+	let hold = reduced ? 0 : INTRO_HOLD;
 	let settled = false;
 	let poweredOn = false;
 	let ready = false;
@@ -228,6 +289,10 @@ function startStage(
 	let pageVisible = !document.hidden;
 	let shown = false;
 	let destroyed = false;
+	/** The shaders have compiled and the screen can come on (or START_WAIT_MS has passed): the loop may run. */
+	let startable = false;
+	/** The canvas has shown a picture once: onShown has been called (a wake shows it again, without it). */
+	let everShown = false;
 	/** Within NEAR_MARGIN of the screen. */
 	let near = true;
 	let sleepTimer = 0;
@@ -257,20 +322,33 @@ function startStage(
 		const aspect = width / height;
 		const tanHalf = Math.tan((FOV * DEG) / 2);
 		// Far enough that the device is f.height of the stage tall, and no wider than f.maxWidth of it.
-		const dist = Math.max(CASE.h / (2 * f.height * tanHalf), CASE.w / (2 * f.maxWidth * tanHalf * aspect));
+		layoutDistance = Math.max(CASE.h / (2 * f.height * tanHalf), CASE.w / (2 * f.maxWidth * tanHalf * aspect));
+		pxPerMm = height / (2 * layoutDistance * tanHalf);
+		viewHeight = height;
 		camera.aspect = aspect;
-		camera.position.set(0, Math.sin(ELEVATION) * dist, Math.cos(ELEVATION) * dist);
-		camera.lookAt(0, 0, 0);
-		camera.near = dist / 8;
-		camera.far = dist * 6;
 		// Shift the image, not the camera, so the device is seen straight on wherever it sits in the frame.
 		camera.setViewOffset(width, height, width * (0.5 - f.cx), height * (0.5 - f.cy), width, height);
-		camera.updateProjectionMatrix();
-		pair = pairLayout(f, width, height / (2 * dist * tanHalf));
+		placeCamera(heroCamera ? cameraDistance || INTRO_DISTANCE : layoutDistance, true);
+		pair = pairLayout(f, width, pxPerMm);
 		// setSize cleared the canvas, and the observer runs after this frame's render and before paint: draw again now,
 		// or the cleared canvas is what gets shown (a blank frame per resize, a flicker while a window is dragged).
 		if (shown) render();
 	};
+	/**
+	 * Stands the camera `distance` mm from the device, looking down at it by ELEVATION, with the lens that keeps the
+	 * device the size the layout gives it (pxPerMm).
+	 */
+	function placeCamera(distance: number, force = false): void {
+		if (distance === cameraDistance && !force) return;
+		cameraDistance = distance;
+		camera.position.set(0, Math.sin(ELEVATION) * distance, Math.cos(ELEVATION) * distance);
+		camera.lookAt(0, 0, 0);
+		camera.fov = (2 * Math.atan(viewHeight / (2 * distance * pxPerMm))) / DEG;
+		camera.near = distance / 8;
+		camera.far = distance * 6;
+		camera.updateProjectionMatrix();
+	}
+
 	resize();
 	const ro = new ResizeObserver(resize);
 	ro.observe(host);
@@ -349,8 +427,8 @@ function startStage(
 	}
 
 	function schedule(): void {
-		if (destroyed) return;
-		const run = inView && pageVisible;
+		if (destroyed || opts.manual) return;
+		const run = startable && inView && pageVisible;
 		if (run && !raf) {
 			last = performance.now();
 			raf = requestAnimationFrame(frame);
@@ -372,7 +450,9 @@ function startStage(
 	}
 
 	function step(dt: number): void {
-		clock += dt;
+		// The intro's first pose is holding (INTRO_HOLD): the clock waits, so the idle float stays at the picture's
+		const holding = hold > 0;
+		if (!holding) clock += dt;
 		let chapter = getChapter();
 		if (!Number.isFinite(chapter)) chapter = 0;
 
@@ -388,12 +468,16 @@ function startStage(
 		let ry = cur.ry;
 		let rz = cur.rz;
 		let y = 0;
+		/** The camera's way from INTRO_DISTANCE to the layout's, 0..1: the spin's, so the turn hides it (-1: no spin). */
+		let dolly = -1;
 		// The Bluetooth chapter's composition is fitted to the screen (pair.ts): the device's part of it.
 		let s = cur.s * (1 + (pair.fit - 1) * cur.laptop);
 
-		// The intro, on top of the scroll pose: whatever the scroll does meanwhile, the spin settles onto it.
+		// The intro, on top of the scroll pose: whatever the scroll does meanwhile, the spin settles onto it. It holds its
+		// first pose for a moment first.
 		if (introT < INTRO) {
-			introT = Math.min(INTRO, introT + dt);
+			if (hold > 0) hold = Math.max(0, hold - dt);
+			else introT = Math.min(INTRO, introT + dt);
 			const k = introT / INTRO;
 			const spin = 1 - Math.pow(1 - k, 4);
 			const settle = 1 - Math.pow(1 - Math.min(1, k / 0.8), 3);
@@ -401,20 +485,30 @@ function startStage(
 			rx += 14 * (1 - settle);
 			y -= 9 * (1 - settle);
 			s *= 0.84 + 0.16 * settle;
+			dolly = spin;
 		}
+		// The camera: the hero's distance until the spin has taken it to the layout's, then the layout's for good.
+		// Outside the spin, until the reader leaves the hero: with reduced motion it cuts there with the pose; with
+		// motion (switched back on after the spin) it dollies as the device turns away from the hero pose.
+		if (heroCamera) {
+			if (dolly < 0) dolly = reduced ? (Math.round(chapter) === 0 ? 0 : 1) : smoothstep(0.2, 0.5, chapter);
+			if (dolly >= 1) heroCamera = false;
+		}
+		placeCamera(heroCamera ? INTRO_DISTANCE + (layoutDistance - INTRO_DISTANCE) * dolly : layoutDistance);
 		if (!settled && introT >= INTRO_SETTLED) {
 			settled = true;
 			opts.onSettled?.();
 		}
-		if (!poweredOn && ready && introT >= (reduced ? 0 : POWER_ON_AT)) {
+		if (!poweredOn && ready) {
 			poweredOn = true;
 			player.powerOn();
 		}
 
 		// Parallax and the idle float: small, and none at all with reduced motion.
 		const live = !reduced;
-		px = damp(px, live && fine.matches ? pointerX : 0, 3, dt);
-		py = damp(py, live && fine.matches ? pointerY : 0, 3, dt);
+		const follow = live && !holding && fine.matches;
+		px = damp(px, follow ? pointerX : 0, 3, dt);
+		py = damp(py, follow ? pointerY : 0, 3, dt);
 		// Turn a little towards the pointer.
 		ry += px * 4;
 		rx -= py * 3;
@@ -490,23 +584,54 @@ function startStage(
 	}
 
 	function render(): void {
-		// Asleep, or waking but not restored yet: there is no context to draw with
-		if (asleep) return;
+		// Asleep, waking but not restored yet, or lost: there is no context to draw with, and nothing has been shown (the
+		// placeholder stays until there is)
+		if (asleep || renderer.getContext().isContextLost()) return;
 		shadow.render(renderer, scene);
 		renderer.render(scene, camera);
 		if (!shown) {
 			shown = true;
 			canvas.classList.add('is-shown');
+			if (!everShown) {
+				everShown = true;
+				opts.onShown?.();
+			}
 		}
 	}
 
-	schedule();
+	// Before the first frame: compile every material in the scene, the ones that come in later in the story included
+	// (the laptop's, the rings'), and let the screen's still load. Without KHR_parallel_shader_compile the compile
+	// resolves at once, and the first render compiles them, as before.
+	let startTimer = 0;
+	let waiting = 2;
+	const startLoop = (): void => {
+		if (startable) return;
+		startable = true;
+		clearTimeout(startTimer);
+		schedule();
+	};
+	const done = (): void => {
+		if (--waiting === 0) startLoop();
+	};
+	startTimer = window.setTimeout(startLoop, START_WAIT_MS);
+	// Called from the chain, so that a throw (a context lost on the way: three.js compiles with no guard for it) is
+	// caught there: thrown here, it would leave this half-started stage's observers and timer running
+	Promise.resolve()
+		.then(() => renderer.compileAsync(scene, camera))
+		.then(done, (err: unknown) => {
+			console.warn('The 3D stage could not compile ahead', err);
+			done();
+		});
+	player.ready.then(done, done);
 
 	return {
 		setReducedMotion(r: boolean) {
 			if (r === reduced) return;
 			reduced = r;
-			if (r) introT = INTRO;
+			if (r) {
+				introT = INTRO;
+				hold = 0;
+			}
 		},
 		draw() {
 			if (destroyed) return;
@@ -515,6 +640,7 @@ function startStage(
 		},
 		destroy() {
 			destroyed = true;
+			clearTimeout(startTimer);
 			if (raf) cancelAnimationFrame(raf);
 			raf = 0;
 			ro.disconnect();

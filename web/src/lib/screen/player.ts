@@ -5,10 +5,16 @@
 // output canvas with a cross-fade, the touch indicator and the power-on ramp on top. update() draws only when one of
 // those changed, so a scene at rest costs nothing and the stage uploads its texture only when it must.
 //
-// Files load as they are needed: boot's frames and every scene's still (a few kB each) first; once the screen is on,
-// the scene of the chapter the scroll is at and of the one after it, and the rest while the browser is idle. A scene
-// whose frames are late or failed (they are asked for again, less and less often) shows its still meanwhile, so the
-// screen, and what reads it (the cable, the BOOT key, the computer card), always follow the chapter.
+// At the first chapter the screen comes on already showing its scene at rest, from that scene's still: the page's
+// placeholder shows the device with that picture on it (DevicePlaceholder.svelte), and the 3D's first frame must be
+// the same. Scrolled back to, the scene plays as any other does. Coming on at any other chapter (a scroll position
+// restored on load), the screen powers on and plays that chapter's scene, as it always did.
+//
+// Files load as they are needed: every scene's still (a few kB each) first, and `ready` waits for the manifest and the
+// first scene's still; once the screen is on, the frames of the chapter the scroll is at and of the one after it, and
+// the rest while the browser is idle. A scene whose frames are late or failed (they are asked for again, less and less
+// often) shows its still meanwhile, so the screen, and what reads it (the cable, the BOOT key, the computer card),
+// always follow the chapter.
 //
 // A chapter whose scene the manifest does not have (its take is recorded and cut after the chapter is written) has no
 // still either: it stands in with the scene of the nearest chapter before it that has one. Scrolled to, the screen so
@@ -222,6 +228,15 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 	}
 
 	const ready: Promise<void> = (async () => {
+		// The first scene's still is all the screen needs to come on, and its address is known without the manifest:
+		// fetched alongside it, not a round trip after it. (A scene without a still file has none to fetch.)
+		let first: Promise<void> = Promise.resolve();
+		try {
+			const src = stillUrl(ORDER[0]);
+			first = once(`still:${ORDER[0]}`, src, (img) => stills.set(ORDER[0], img));
+		} catch {
+			// no still for it: the manifest will not have the scene either
+		}
 		try {
 			manifest = await loadManifest();
 			marks = Object.fromEntries(Object.entries(manifest.scenes).map(([k, v]) => [k, v.marks]));
@@ -231,10 +246,12 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 		}
 		const uncut = ORDER.filter((s) => !sceneData(s));
 		if (uncut.length) console.info(`screen: no frames yet for ${uncut.join(', ')} (tools/site_screens.py)`);
-		// Every still now (a few kB each), so that any chapter has a picture while its frames are on their way
+		// Every still now (a few kB each), so that any chapter has a picture while its frames are on their way. The first
+		// scene's is all the screen needs to come on.
 		for (const s of ORDER) void loadStill(s);
-		// The other scenes' frames wait until the screen is on: update() asks for them.
-		await request(ORDER[0]);
+		await first;
+		await loadStill(ORDER[0]); // again, if that first try failed
+		// Frames wait until the screen is on: update() asks for them.
 	})();
 
 	/** The picture on screen, when it is a scene's first or resting one; null otherwise. */
@@ -257,21 +274,24 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 		}
 	}
 
-	/** Plays a scene from its first frame, or shows it at rest from its still (reduced motion, or frames not loaded). */
-	function start(s: ScreenScene, still: boolean): void {
+	/**
+	 * Plays a scene from its first frame, or shows it at rest from its still (reduced motion, or frames not loaded).
+	 * `wake`: the screen comes on showing it at rest, at once, and stays so (the placeholder's picture).
+	 */
+	function start(s: ScreenScene, still: boolean, wake = false): void {
 		const next = manifest!.scenes[s];
 		const fromBlack = !data;
-		if (reduced || (!fromBlack && shownKey() !== (still ? next.tail : next.head))) {
+		if (!wake && (reduced || (!fromBlack && shownKey() !== (still ? next.tail : next.head)))) {
 			prevG.drawImage(canvas, 0, 0);
 			fadeT = 0;
 			fadeLength = reduced ? FADE_REDUCED_S : FADE_S;
 		} else {
 			fadeT = -1;
 		}
-		if (fromBlack && !reduced) powerT = 0;
+		if (fromBlack && !reduced && !wake) powerT = 0;
 		scene = s;
 		data = next;
-		standIn = still && !reduced;
+		standIn = still && !reduced && !wake;
 		if (still) {
 			// no playback: the resting picture, and the time at which the scene would have come to rest
 			pg.drawImage(stills.get(s)!, 0, 0);
@@ -374,7 +394,11 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 			}
 
 			let started = false;
-			if (want !== scene || !data || standIn) {
+			if (!data && at === 0 && sceneData(want) && stills.has(want)) {
+				// At the first chapter the screen comes on already showing its scene at rest, as the placeholder does
+				start(want, true, true);
+				started = changed = true;
+			} else if (want !== scene || !data || standIn) {
 				if (playable(want)) {
 					start(want, reduced);
 					started = changed = true;

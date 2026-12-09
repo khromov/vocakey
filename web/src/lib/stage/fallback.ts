@@ -6,8 +6,7 @@ import type { ScreenPlayer } from '#lib/screen/types.ts';
 export function runFallback(
 	slot: HTMLElement,
 	player: ScreenPlayer,
-	getChapter: () => number,
-	reducedMotion: boolean
+	getChapter: () => number
 ): () => void {
 	slot.appendChild(player.canvas);
 	let raf = 0;
@@ -15,11 +14,10 @@ export function runFallback(
 	let inView = true;
 	let pageVisible = !document.hidden;
 	let stopped = false;
-	// No spin to wait for: a moment's dark screen with motion, none without.
-	const delay = reducedMotion ? 0 : 400;
+	// The screen comes on as soon as it can, at rest, as the placeholder it replaces showed it
 	player.ready
 		.catch(() => undefined)
-		.then(() => setTimeout(() => !stopped && player.powerOn(), delay));
+		.then(() => !stopped && player.powerOn());
 	const frame = (now: number): void => {
 		raf = requestAnimationFrame(frame);
 		const dt = Math.min(Math.max((now - last) / 1000, 0), 0.1);

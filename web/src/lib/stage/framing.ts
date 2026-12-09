@@ -1,5 +1,6 @@
 // The shared layout rule: where the device sits in the sticky, full-viewport stage, so the page's text and the device
-// never collide. The page's CSS follows the same rule (DeviceStage.svelte's fallback mirrors these numbers too).
+// never collide. The page's CSS follows the same rule (DeviceStage.svelte's fallback and DevicePlaceholder.svelte
+// mirror these numbers too).
 import { storyBox } from '#lib/layout.ts';
 
 export interface Framing {
