@@ -70,6 +70,24 @@ void pmic_pwr_times(uint16_t *long_ms, uint16_t *off_ms);
 /* The chip's registers to the log, as pmic_init() prints them. */
 void pmic_log_registers(const char *when);
 
+/* What the chip says switched the board on last (register 0x20) and off
+ * (0x21), as pmic_init() read them; core/resetwhy.h has the bits. Both are
+ * read-only: the chip clears 0x20 itself at every power-on, and 0x21 only
+ * when it loses all power, so there is nothing to clear here, and 0x21 may
+ * describe an older power-off than the last. False (and both 0) before
+ * pmic_init(), or if the chip did not answer. */
+bool pmic_power_sources(uint8_t *on, uint8_t *off);
+
+/* One byte the chip keeps for the firmware: its DATA_BUFFER 0 (register
+ * 0x04), which does nothing else. It outlasts every restart, and the board
+ * being switched off, for as long as the chip has a battery or USB power; 0
+ * once it has lost both. pmic_note() writes it. pmic_note_take() returns what
+ * is there and leaves 0 behind (0 too before pmic_init(), or if the chip does
+ * not answer). diagnostics.c keeps "a computer asked for the bootloader" in
+ * it, across the flash. */
+void pmic_note(uint8_t note);
+uint8_t pmic_note_take(void);
+
 #ifdef __cplusplus
 }
 #endif

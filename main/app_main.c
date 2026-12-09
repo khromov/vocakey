@@ -102,6 +102,11 @@ void app_main(void)
         ESP_LOGE(TAG, "PMIC not found; continuing, but the microphone may be silent");
     }
 
+    /* Why this start happened: the chip's own reason, and the power chip's
+     * account of the last power-on and power-off, which pmic_init() has just
+     * read. Once, here; the log, the reporter's line and About go by it. */
+    diag_reset_init();
+
     /* netif, the event loop, and esp_wifi_init(). Whether the radio then comes
      * up as a station or as the setup access point is the state machine's
      * decision, driven by whether an SSID is stored. */

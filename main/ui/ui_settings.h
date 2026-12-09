@@ -8,7 +8,7 @@
 //   Battery saver     whether the chip may sleep while the screen is dark (sleep_gate.h); off by default
 //   Sound             how loud the confirmation tones are
 //   Updates           whether a computer's request to flash new firmware is asked about first (ui_update.h)
-//   About             the firmware, the battery, the network
+//   About             the firmware, the battery, the network, how long it has run and why it last started
 //
 // Whatever needs typing — the Wi-Fi password, the API key, the endpoint — stays on the settings page in a browser.
 // Every screen opens with Halo's Android 16 transition and closes with a swipe from the left edge, or the bottom
@@ -410,8 +410,12 @@ static void sound_draw() {
 static const HaloScreen SOUND_SCREEN = {sound_enter, sound_update, sound_layout, sound_draw, false, 0};
 
 // ---------- About ----------
-static Item ab_head, ab_label[3], ab_value[4];
-static char ab_fw[48], ab_batt[32], ab_net[48], ab_url[32];
+// The last pair is the device's own account of itself: how long it has been running, and under it what started it
+// (diagnostics.h: a press of PWR, a crash, new firmware...), so that a restart nobody asked for shows here. Both are
+// worked out in the layout, so only in a frame that draws this screen: from the clock, and from what the start found
+// once. No timer, task or stored value is behind them, and nothing wakes for them.
+static Item ab_head, ab_label[4], ab_value[6];
+static char ab_fw[48], ab_batt[32], ab_net[48], ab_url[32], ab_up[RESETWHY_RUNNING_CAP];
 
 static void battery_text(char *out, size_t cap) {
   const HaloBattery b = BATTERY();
@@ -429,14 +433,18 @@ static void about_layout(const HaloView &v0) {
   text_fit(ab_net, sizeof(ab_net), t24, I.sta ? I.ssid : "Not connected", 336);
   if (I.sta) snprintf(ab_url, sizeof(ab_url), "http://%s", I.ip);
   else ab_url[0] = 0;
-  label(ab_head, v, t_title, MID_TITLE, "About", 52, TEXT);
-  label(ab_label[0], v, t20, MID20, "Firmware", 108, DIM);
-  label(ab_value[0], v, t24, MID24, ab_fw, 138, TEXT);
-  label(ab_label[1], v, t20, MID20, "Battery", 196, DIM);
-  label(ab_value[1], v, t24, MID24, ab_batt, 226, TEXT);
-  label(ab_label[2], v, t20, MID20, "Wi-Fi", 284, DIM);
-  label(ab_value[2], v, t24, MID24, ab_net, 314, TEXT);
-  label(ab_value[3], v, t20, MID20, ab_url, 346, C_ACCENT);
+  resetwhy_running((uint64_t)esp_timer_get_time() / 1000000u, ab_up, sizeof(ab_up));
+  label(ab_head, v, t_title, MID_TITLE, "About", 44, TEXT);
+  label(ab_label[0], v, t20, MID20, "Firmware", 90, DIM);
+  label(ab_value[0], v, t24, MID24, ab_fw, 118, TEXT);
+  label(ab_label[1], v, t20, MID20, "Battery", 160, DIM);
+  label(ab_value[1], v, t24, MID24, ab_batt, 188, TEXT);
+  label(ab_label[2], v, t20, MID20, "Wi-Fi", 230, DIM);
+  label(ab_value[2], v, t24, MID24, ab_net, 258, TEXT);
+  label(ab_value[3], v, t20, MID20, ab_url, 288, C_ACCENT);
+  label(ab_label[3], v, t20, MID20, "Running for", 334, DIM);
+  label(ab_value[4], v, t24, MID24, ab_up, 362, TEXT);
+  label(ab_value[5], v, t20, MID20, diag_reset_phrase(), 392, DIM);
 }
 static void about_draw() {
   halo_item_draw(ab_head);

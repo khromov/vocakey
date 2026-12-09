@@ -4,13 +4,18 @@
 
 #include "app_sm.h"
 #include "audio_capture.h"
+#include "core/resetwhy.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "ble_kbd.h"
 #include "hid_kbd.h"
+#include "pmic.h"
 #include "psram_task.h"
 #include "sleep_gate.h"
 
@@ -25,6 +30,88 @@ void diag_beat_ui(void) { s_ui++; }
  * audio path (the beeper's, for a tone): two tasks, so not a plain ++. */
 void diag_beat_audio(void) { __atomic_fetch_add(&s_audio, 1, __ATOMIC_RELAXED); }
 void diag_beat_sm(void) { s_sm++; }
+
+/* Why the chip last started, as diag_reset_init() found it: the log's words
+ * and About's. Written once, by the main task at boot; the reporter and the
+ * screen only read them. The words are in PSRAM, which has the room. */
+static EXT_RAM_BSS_ATTR char s_reset_tag[RESETWHY_TAG_CAP];
+static const char *volatile s_reset_phrase;
+
+/* esptool starts what it has just flashed with a reset that the chip reports
+ * exactly as a power-on, RTC memory emptied and all. So two notes are kept
+ * across a restart, to tell the three apart.
+ *
+ * In the power chip's spare byte (pmic_note()), which only that chip losing
+ * all power empties: that a computer asked for the bootloader
+ * (diag_note_update()). The start that finds it is a flash's.
+ *
+ * In RTC memory, neither loaded nor zeroed at a start: that this firmware was
+ * running. A power-off leaves noise there, which a word and its complement do
+ * not survive, and so does esptool's reset (seen on the board). A "power-on"
+ * that finds the word whole was therefore neither: the chip was reset whole
+ * with its supply up, which leaves its own super watchdog, or a supply that
+ * dipped without going away. */
+#define NOTE_UPDATE 0x55u       /* 'U' */
+#define RTC_KEPT    0x4B455054u /* "KEPT" */
+static RTC_NOINIT_ATTR uint32_t s_rtc_mark, s_rtc_mark_inv;
+
+void diag_note_update(void) { pmic_note(NOTE_UPDATE); }
+
+void diag_reset_init(void)
+{
+    const esp_reset_reason_t esp = esp_reset_reason();
+    /* What the last run left, which counts for this start and no other. */
+    const bool kept = s_rtc_mark == RTC_KEPT && s_rtc_mark_inv == ~RTC_KEPT;
+    s_rtc_mark     = RTC_KEPT;
+    s_rtc_mark_inv = ~RTC_KEPT;
+    const uint8_t note = pmic_note_take();
+    const bool update = note == NOTE_UPDATE;
+
+    resetwhy_t why = {.rom = (uint8_t)esp_rom_get_reset_reason(0)};
+    switch (esp) {
+    case ESP_RST_POWERON:  why.chip = update ? RESETWHY_UPDATE : kept ? RESETWHY_CHIP : RESETWHY_POWER_ON; break;
+    case ESP_RST_SW:       why.chip = RESETWHY_SOFTWARE; break;
+    case ESP_RST_PANIC:    why.chip = RESETWHY_PANIC; break;
+    case ESP_RST_INT_WDT:  why.chip = RESETWHY_INT_WDT; break;
+    case ESP_RST_TASK_WDT: why.chip = RESETWHY_TASK_WDT; break;
+    /* "Other watchdogs": on this chip the RTC one. */
+    case ESP_RST_WDT:      why.chip = update ? RESETWHY_UPDATE : RESETWHY_RTC_WDT; break;
+    case ESP_RST_BROWNOUT: why.chip = RESETWHY_BROWNOUT; break;
+    case ESP_RST_USB:
+    case ESP_RST_JTAG:     why.chip = RESETWHY_USB; break;
+    default:               why.chip = RESETWHY_UNKNOWN; break;
+    }
+    why.pmic = pmic_power_sources(&why.pmic_on, &why.pmic_off);
+
+    resetwhy_tag(&why, s_reset_tag, sizeof(s_reset_tag));
+    s_reset_phrase = resetwhy_phrase(&why);
+    ESP_LOGI(TAG, "last reset: %s (esp_reset_reason %d, rom 0x%02x, rtc memory %s)", s_reset_tag, (int)esp,
+             why.rom, kept ? "kept" : "lost");
+    if (note != 0) {
+        ESP_LOGI(TAG, "the power chip's note was 0x%02X%s", note,
+                 update ? ": a computer had asked for the bootloader" : "");
+    }
+
+    /* The power chip's two registers in words, whatever the reset was: they
+     * are its record of the last power-on, and of a power-off that may be an
+     * older one (core/resetwhy.h). */
+    if (why.pmic) {
+        char words[160];
+        resetwhy_pmic_on(why.pmic_on, words, sizeof(words));
+        ESP_LOGI(TAG, "power chip: last switched on by %s (0x20 = 0x%02X)", words, why.pmic_on);
+        resetwhy_pmic_off(why.pmic_off, words, sizeof(words));
+        ESP_LOGI(TAG, "power chip: last off for %s (0x21 = 0x%02X, kept until it loses all power)", words,
+                 why.pmic_off);
+    } else {
+        ESP_LOGW(TAG, "power chip: what switched the board on and off did not read");
+    }
+}
+
+const char *diag_reset_phrase(void)
+{
+    const char *const phrase = s_reset_phrase;
+    return phrase != NULL ? phrase : resetwhy_phrase(&(resetwhy_t){.chip = RESETWHY_UNKNOWN});
+}
 
 /* The UI beats once a frame (60 a second, 15 in Always On) and the audio task
  * every 5 ms, so over a 5 s window they should tick ~300 (~75) and ~1000
@@ -82,12 +169,12 @@ static void report_task(void *arg)
 
         ESP_LOGI(TAG, "%s | ui %" PRIu32 "/5s audio %" PRIu32 "/5s sm %" PRIu32
                       " | heap %uK (blk %uK) dma %uK (blk %uK) psram %uK | host %s, ble %s"
-                      " | asleep %u%% in %" PRIu32 " naps, %" PRIu32 " s in all",
+                      " | asleep %u%% in %" PRIu32 " naps, %" PRIu32 " s in all | reset: %s",
                  sm_state_name(app_sm_state()), d_ui, d_audio, d_sm, (unsigned)(in_free / 1024),
                  (unsigned)(in_block / 1024), (unsigned)(dma_free / 1024),
                  (unsigned)(dma_block / 1024), (unsigned)(ps_free / 1024),
                  hid_kbd_mounted() ? "up" : "down", ble_name[ble_kbd_status()],
-                 asleep_pct, d_naps, (uint32_t)(asleep_us / 1000000));
+                 asleep_pct, d_naps, (uint32_t)(asleep_us / 1000000), s_reset_tag);
 
         /* Name the wedged task rather than leaving it to be inferred from
          * timestamps thirty minutes later. */

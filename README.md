@@ -206,8 +206,9 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
 - **Settings on the device:** the gear button at the left under the big one opens Settings — Wi-Fi,
   Bluetooth, the keyboard layout, the Send key, Display (brightness, Always On,
   how soon the screen dims, rotation), Battery saver, Sound (the tones' volume,
-  or silent) and About (firmware, battery, network). A swipe from the left edge
-  goes back.
+  or silent) and About (firmware, battery, network, how long the device has
+  been running and what last restarted it). A swipe from the left edge goes
+  back.
   Whatever needs typing (the Wi-Fi password, the endpoint, the model, the
   language, the API key) is on the settings page.
 - **Always On:** left alone for the time set in Display → Dim after (15
@@ -470,6 +471,7 @@ components/core/   pure C, no esp_* headers, host-testable
                    no computer on USB
   devname.c        the device's name, VocaKey-A1B2: the hotspot's and the Bluetooth keyboard's
   audiopath.c      whether the codec and I2S should be up: asleep under a dark screen
+  resetwhy.c       why the device last restarted, in words for the log and for About
                    until a recording or a tone wants them
   dnsreply.c       captive-portal DNS; untrusted input, fuzzed
   wav.c  multipart.c  jsonesc.c
@@ -478,7 +480,8 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   app_main.c       the boot order, and why it is that order
   board.c          I2S and the ES8311 codec: the microphone and the speaker, and
                    their sleep while the screen is dark
-  pmic.c           AXP2101: the microphone's rail, which Halo switches off
+  pmic.c           AXP2101: the microphone's rail, which Halo switches off;
+                   what last switched the board on and off
   ui.h             the screen's C interface: setters any task may call
   ui/              the screens, C++ on Halo: ui.cpp (the model, the frame, the
                    worker), ui_record.h (main screen), ui_settings.h,
@@ -506,7 +509,8 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   ble_kbd.c        Bluetooth LE keyboard (NimBLE), with a gated pairing window;
                    named after the device (net_wifi.c's net_device_name())
   beeper.c         press/release tones; the board has no haptics
-  diagnostics.c    heartbeat: names whichever task has wedged
+  diagnostics.c    heartbeat: names whichever task has wedged; and why the chip
+                   last restarted, found once at boot (core/resetwhy.c)
   psram_task.h     a task with its stack in PSRAM, for tasks that never touch flash
   perf_bench.c     `stt bench` and `kbd type`, the measurement harness's
                    console commands (bring-up builds only)

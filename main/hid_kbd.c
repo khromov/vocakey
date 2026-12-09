@@ -11,6 +11,7 @@
 #include "core/typeplan.h"
 #include "core/textnorm.h"
 #include "core/updreq.h"
+#include "diagnostics.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -362,6 +363,7 @@ void hid_kbd_restart_to_bootloader(void)
     RTCCNTL.usb_conf.sw_usb_phy_sel    = 0;
     RTCCNTL.usb_conf.sw_hw_usb_phy_sel = 0;
     REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+    diag_note_update(); /* the start after the flash says "new firmware", not "froze" */
     esp_restart();
 }
 
@@ -377,6 +379,7 @@ static bool usb_send(uint8_t mod, uint8_t key) { (void)mod; (void)key; return fa
 void hid_kbd_restart_to_bootloader(void)
 {
     REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+    diag_note_update();
     esp_restart();
 }
 

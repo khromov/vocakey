@@ -15,9 +15,12 @@ static const char *TAG = "pmic";
 #define REG_STATUS1   0x00
 #define REG_STATUS2   0x01
 #define REG_CHIP_ID   0x03
+#define REG_NOTE      0x04 /* DATA_BUFFER 0: a byte the chip only keeps (pmic_note()) */
 #define REG_PWRON_STS 0x20
 #define REG_PWROFF_STS 0x21
 #define REG_PWROFF_EN 0x22 /* bit1: holding PWR for OFFLEVEL powers the board off */
+#define REG_DCDC_PROT 0x23 /* bits 3:0: DCDC4..1 under 85 % of its voltage switches the board off */
+#define REG_VSYS_OFF  0x24 /* bits 2:0: VSYS under 2.6 V + 0.1 V * N switches the board off */
 /* How long the PWR key takes to do things. Bits 5:4 IRQLEVEL, when a press
  * turns from short into long: 1, 1.5, 2 or 2.5 s. Bits 3:2 OFFLEVEL, how long
  * it is held to power the board off: 4, 6, 8 or 10 s. Bits 1:0 ONLEVEL, how
@@ -58,6 +61,11 @@ static pmic_status_t s_status;
 
 /* The PWR key's times as the chip has them (pmic_pwr_times()). */
 static uint16_t s_pwr_long_ms = PMIC_PWR_LONG_MS, s_pwr_off_ms = PMIC_PWR_OFF_MS;
+
+/* What switched the board on and off last, as the chip had it at
+ * pmic_init() (pmic_power_sources()). */
+static bool s_sources_read;
+static uint8_t s_pwron_sts, s_pwroff_sts;
 
 static esp_err_t reg_read(uint8_t reg, uint8_t *val)
 {
@@ -105,7 +113,7 @@ static esp_err_t reg_update(uint8_t reg, uint8_t clear_mask, uint8_t set_mask)
 static void dump_rails(const char *when)
 {
     static const uint8_t regs[] = {REG_STATUS1,   REG_STATUS2,    REG_PWRON_STS, REG_PWROFF_STS,
-                                   REG_PWROFF_EN, REG_PWRKEY_TIMES,
+                                   REG_PWROFF_EN, REG_DCDC_PROT,  REG_VSYS_OFF,  REG_PWRKEY_TIMES,
                                    REG_DCDC_ONOFF, REG_DCDC1_VOL, REG_LDO_ONOFF0, REG_ALDO1_VOL,
                                    REG_ALDO2_VOL,  REG_ALDO3_VOL, REG_ALDO4_VOL,  REG_BAT_PCT};
     ESP_LOGI(TAG, "--- AXP2101 registers (%s) ---", when);
@@ -129,6 +137,35 @@ void pmic_log_registers(const char *when)
     if (s_dev != NULL) {
         dump_rails(when);
     }
+}
+
+bool pmic_power_sources(uint8_t *on, uint8_t *off)
+{
+    *on  = s_pwron_sts;
+    *off = s_pwroff_sts;
+    return s_sources_read;
+}
+
+void pmic_note(uint8_t note)
+{
+    if (!s_done || reg_write(REG_NOTE, note) != ESP_OK) {
+        ESP_LOGW(TAG, "note 0x%02X not left with the chip", note);
+    }
+}
+
+uint8_t pmic_note_take(void)
+{
+    uint8_t note = 0;
+    if (!s_done || reg_read(REG_NOTE, &note) != ESP_OK) {
+        return 0;
+    }
+    /* Taken means gone, so that it counts once. If it cannot be cleared it
+     * is not passed on either: it would be found again at every start. */
+    if (note != 0 && reg_write(REG_NOTE, 0) != ESP_OK) {
+        ESP_LOGW(TAG, "note 0x%02X found and not cleared; ignored", note);
+        return 0;
+    }
+    return note;
 }
 
 void pmic_pwr_times(uint16_t *long_ms, uint16_t *off_ms)
@@ -190,9 +227,19 @@ esp_err_t pmic_init(pmic_status_t *out)
     }
     ESP_LOGI(TAG, "AXP2101 found, chip id 0x%02X", id);
 
+    /* How the board was last switched on and off, for diag_reset_init().
+     * Nothing here changes either register, and nothing could. */
+    uint8_t on = 0, off = 0;
+    if (reg_read(REG_PWRON_STS, &on) == ESP_OK && reg_read(REG_PWROFF_STS, &off) == ESP_OK) {
+        s_pwron_sts    = on;
+        s_pwroff_sts   = off;
+        s_sources_read = true;
+    }
+
     dump_rails("before");
 
-    /* Two of the three writes we make. ALDO1 = 3.3 V, then enable it. Voltage
+    /* Two of the three writes made here (the one other is pmic_note()'s, to
+     * the chip's spare byte). ALDO1 = 3.3 V, then enable it. Voltage
      * first, so the rail never comes up at the wrong level. Halo has just
      * switched ALDO1 off (see pmic.h), so "before" shows it off and the enable
      * is a real write on every boot, not a formality. */
@@ -200,7 +247,7 @@ esp_err_t pmic_init(pmic_status_t *out)
     ESP_RETURN_ON_ERROR(reg_update(REG_ALDO1_VOL, ALDO_VOL_MASK, code), TAG, "set ALDO1 voltage");
     ESP_RETURN_ON_ERROR(reg_update(REG_LDO_ONOFF0, 0x00, ALDO1_EN_BIT), TAG, "enable ALDO1");
 
-    /* The third and last write: how long the PWR key takes. Holding it powers
+    /* The third and last: how long the PWR key takes. Holding it powers
      * the board off, in the chip itself: after 4 s now, not the chip's own 6.
      * And a press stops being a tap (Undo) after 1 s instead of 1.5, which is
      * when the screen starts its countdown to that power-off (ui_off.h): three
