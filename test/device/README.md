@@ -139,10 +139,12 @@ takes any cable with power for its console's computer, so by itself a board on t
 - `sleep saver 1` switches Battery saver on for the gate alone, and `sleep saver 0` off: nothing is stored, and the
   stored setting is back at the next save of the settings or restart. It is how to measure the sleep on a device
   whose setting is off and leave it so.
-- `ui saver 0|1 [S]` (`main/ui/ui_debug.h`) stores the setting, as the switch in Settings → Battery saver does: the
-  switch's own job, so the state machine applies it at its next quiet point. With S it happens S seconds from now,
-  by a timer: begun before a `sleep window`, it is a change that arrives in the dark, as a save from the settings
-  page can. Put the device's setting back afterwards.
+- `ui saver 0|1` (`main/ui/ui_debug.h`) stores the setting as the switch in Settings → Battery saver does: the
+  switch's own job, so the screens' copy follows and the state machine applies it at its next quiet point.
+- `ui saver 0|1 S` stores it as a save from the settings page does, S seconds from now (1 to 3600), by a timer:
+  the store is written and the state machine told, and the screens hear of it as they do after such a save. Begun
+  before a `sleep window`, it is a change that arrives in the dark. It is dropped if demo mode has begun by then.
+  Put the device's setting back after either.
 - `sleep` prints what the gate holds and why (`Battery saver is off`, `a computer on USB`, `the screen is lit`,
   `may sleep`), and since the last `sleep`: the naps, their mean length, the share of the time asleep, how many
   sleeps the chip refused, how many a pin ended, how far the tick count ran ahead of the clock, and the levels of

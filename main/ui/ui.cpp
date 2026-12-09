@@ -712,6 +712,9 @@ static void worker_task(void *) {
     const int saver = __atomic_exchange_n(&job_saver, -1, __ATOMIC_RELAXED);
     const bool stored = layout >= 0 || send_key >= 0 || orient >= 0 || unasked >= 0 || saver >= 0;
     if (stored) store_setting(layout, send_key, orient, unasked, saver, erase_seen);
+#if UI_DEBUG
+    dbg_worker(erase_seen);  // the delayed `ui saver`: a change stored as the settings page stores one
+#endif
     uint32_t todo = __atomic_exchange_n(&jobs, 0, __ATOMIC_RELAXED);
     // A computer asked to flash. Whether to ask is read from the store now, not from what the screens last read
     // (info): a page that just switched "without asking" off must be obeyed at once. Asked: the question goes up.
