@@ -1,0 +1,41 @@
+diff --git a/libraries/Halo/src/Halo.h b/libraries/Halo/src/Halo.h
+index f7a7465..a9aa0ad 100644
+--- a/libraries/Halo/src/Halo.h
++++ b/libraries/Halo/src/Halo.h
+@@ -309,6 +309,13 @@ struct HaloTouchSample {
+ };
+ // The latest reports, newest first; 0 — no finger. Can be called from any task
+ int halo_touch_samples(HaloTouchSample *out, int max);
++// The touch chip's own low-power scan (CST820, board V2; nothing on V1), for a sketch that keeps the board awake with
++// the panel asleep (halo_display_on(false)): halo_sleep, which switches it by itself, never runs there. on — after 2 s
++// without a touch the chip scans slowly: a touch still wakes it and is reported, but it is noticed late, and a light,
++// quick one can be missed. off — the full scan again: with a finger on the glass the chip is awake, and is told so
++// after its next report; with none it is brought out by its reset pin, in the touch task (170 ms with no touch and no
++// look at the PWR button). From update
++void halo_touch_low_power(bool on);
+ 
+ // ---------- Finger: touch, drag, tap, where the gesture started ----------
+ // halo_finger_update() — once a frame at the start of update. A synthetic finger for hands-free testing (port
+diff --git a/libraries/Halo/src/halo_touch.cpp b/libraries/Halo/src/halo_touch.cpp
+index c663534..c83303d 100644
+--- a/libraries/Halo/src/halo_touch.cpp
++++ b/libraries/Halo/src/halo_touch.cpp
+@@ -415,6 +415,18 @@ void ht_touch_low_power(bool on, bool reset) {
+   if (!on && reset) ht_kick();  // the touch task: now, not when its wait runs out
+ }
+ 
++// The same for a sketch whose board never sleeps (Halo.h). A finger down: the chip is awake and reporting, and as after
++// a sleep that a touch ended, a report is read now, for the setting to go out behind it. No finger: the chip is in its
++// low-power scan (or about to be, within the 2 s), and only its reset pin brings it out
++void halo_touch_low_power(bool on) {
++  if (on) return ht_touch_low_power(true);
++  portENTER_CRITICAL(&hist_mux);
++  const bool finger = hist_n > 0;
++  portEXIT_CRITICAL(&hist_mux);
++  ht_touch_low_power(false, !finger);
++  if (finger) ht_kick();
++}
++
+ // AXP2101 ALDO1 (A3V3: the codec's analog supply and the mic) — on only while sound runs (halo_audio.cpp)
+ void ht_pmu_aldo1(bool on) {
+   if (!pmu) return;

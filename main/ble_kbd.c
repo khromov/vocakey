@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "core/hid_codes.h"
+#include "esp_bt.h"
 #include "esp_check.h"
 #include "esp_hidd.h"
 #include "esp_log.h"
@@ -677,6 +678,21 @@ bool ble_kbd_send_report(uint8_t mod, uint8_t key)
     return esp_hidd_dev_input_set(s_hid, 0, REPORT_ID_KBD, report, sizeof(report)) == ESP_OK;
 }
 
+void ble_kbd_keying(bool on)
+{
+    if (!s_started) {
+        return;
+    }
+    /* Either refuses when the controller is not up or has no modem sleep
+     * (ESP_ERR_INVALID_STATE, ESP_ERR_NOT_SUPPORTED): nothing to hold then. */
+    if (on) {
+        (void)esp_bt_sleep_disable();
+        esp_bt_controller_wakeup_request(); /* asleep now: awake for the first report */
+    } else {
+        (void)esp_bt_sleep_enable();
+    }
+}
+
 bool ble_kbd_bonded(void)
 {
     return s_started && bond_count() > 0;
@@ -752,6 +768,7 @@ uint16_t ble_kbd_conn_interval(void) { return 0; }
 ble_kbd_status_t ble_kbd_status(void) { return BLE_KBD_OFF; }
 bool ble_kbd_bonded(void) { return false; }
 bool ble_kbd_send_report(uint8_t mod, uint8_t key) { (void)mod; (void)key; return false; }
+void ble_kbd_keying(bool on) { (void)on; }
 void ble_kbd_open_pairing(void) {}
 void ble_kbd_forget_all(void) {}
 
