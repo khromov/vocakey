@@ -33,8 +33,14 @@
 	let headerSolid = $state(false);
 	/** The device has come to rest after its intro spin: the price sticker can land on it. */
 	let settled = $state(false);
-	/** The stage has drawn the device (or its flat fallback): the placeholder has done its job. */
+	/** The stage has drawn the device (or its flat fallback): the placeholder fades out as it fades in. */
 	let shown = $state(false);
+	/** ... and once that cross-fade is over (0.5 s, DeviceStage.svelte), the placeholder is gone. */
+	let placeholderGone = $state(false);
+	function onShown(): void {
+		shown = true;
+		setTimeout(() => (placeholderGone = true), 600);
+	}
 	let story: HTMLElement;
 
 	let tracker: ChapterTracker | undefined;
@@ -106,17 +112,16 @@
 
 <main>
 	<section class="story" bind:this={story} aria-label="What it does">
-		<!-- at-hero: the scroll is at the first chapter, whose pose the placeholder shows -->
-		<div class="stage" class:at-hero={chapter < 0.5} aria-hidden="true">
-			<!-- The 3D takes over from the placeholder in the frame its canvas first shows, which is the same picture -->
-			{#if !shown}<DevicePlaceholder />{/if}
+		<div class="stage" class:handover={!placeholderGone} aria-hidden="true">
+			<!-- The 3D cross-fades in from the placeholder from the frame its canvas first shows, the same picture -->
+			{#if !placeholderGone}<DevicePlaceholder out={shown} />{/if}
 			{#if player}
 				<DeviceStage
 					{player}
 					{getChapter}
 					{reducedMotion}
 					onsettled={() => (settled = true)}
-					onshown={() => (shown = true)}
+					onshown={onShown}
 					placeholder
 				/>
 				<ComputerCard {player} {getChapter} {reducedMotion} />
@@ -188,15 +193,19 @@
 		top: 0;
 		height: 100svh;
 		overflow: clip;
+		/* Its own group for the cross-fade's blend below: the canvas adds onto the placeholder, not onto the page */
+		isolation: isolate;
 	}
 
 	/*
-	 * The canvas replaces the placeholder, which shows the same picture, with no fade: a fade over the same picture would
-	 * only darken the shadow and the edges, then lighten them again. A page that opens further down the story starts the
-	 * 3D in another pose: there the canvas fades in, as it would alone.
+	 * The cross-fade from the placeholder to the 3D: the canvas fades in (DeviceStage.svelte) as the placeholder fades
+	 * out, on the same curve, so their opacities always add up to one. Added (plus-lighter), not laid one over the other,
+	 * the two then make exactly the picture both show: laid over, the paper would show through the dark device half way,
+	 * and the canvas over a placeholder still there would darken the shadow twice. A page that opens further down the
+	 * story starts the 3D in another pose: there it is a dissolve.
 	 */
-	.stage.at-hero :global(.stage-canvas) {
-		transition: none;
+	.stage.handover > :global(.stage) {
+		mix-blend-mode: plus-lighter;
 	}
 
 	.steps {

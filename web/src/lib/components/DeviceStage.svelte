@@ -91,6 +91,8 @@
 		container-type: size;
 	}
 
+	/* Fades in as the home page's placeholder fades out on the same curve (+page.svelte), while the 3D holds its first
+	   pose (INTRO_HOLD, stage.ts): change the three together. */
 	.stage :global(.stage-canvas) {
 		display: block;
 		width: 100%;
@@ -112,6 +114,8 @@
 		position: absolute;
 		left: 50%;
 		top: 34%;
+		/* In as the canvas would come in, over the placeholder going out */
+		animation: flat-in 0.5s var(--ease-out, ease-out) both;
 		height: min(38cqh, 58cqw * 45.2 / 37.6);
 		aspect-ratio: 37.6 / 45.2;
 		translate: -50% -50%;
@@ -127,6 +131,11 @@
 			left: calc((100cqw - var(--box)) / 2 + 0.68 * var(--box));
 			top: 50%;
 			height: min(58cqh, 0.5 * var(--box) * 45.2 / 37.6);
+		}
+	}
+	@keyframes flat-in {
+		from {
+			opacity: 0;
 		}
 	}
 	.flat-glass {

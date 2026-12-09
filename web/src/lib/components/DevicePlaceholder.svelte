@@ -4,8 +4,8 @@
 	a while.
 
 	It is the stage's own first frame (scripts/placeholder.mjs renders it from the stage, the screen on Ready): the
-	intro's first pose, or with reduced motion the hero pose at rest. So the page can swap the canvas in for it at once,
-	unseen (+page.svelte). Decorative, like the stage.
+	intro's first pose, or with reduced motion the hero pose at rest. So the page can cross-fade the canvas in for it,
+	unseen (+page.svelte): `out` fades it out on the canvas's curve. Decorative, like the stage.
 
 	The intro's picture is inlined into the page's stylesheet (vite.config.ts), which the first paint waits for anyway:
 	so it is there with the first paint, on any connection. Fetched as an image, it waited for its share of the line with
@@ -18,9 +18,15 @@
 -->
 <script lang="ts">
 	import box from '#lib/stage/placeholder/box.json';
+
+	interface Props {
+		/** The 3D has shown its first frame: fade out as its canvas fades in. */
+		out?: boolean;
+	}
+	let { out = false }: Props = $props();
 </script>
 
-<div class="frame" aria-hidden="true">
+<div class="frame" class:out aria-hidden="true">
 	<div class="device-placeholder" style:--w={box.w} style:--h={box.h}></div>
 </div>
 
@@ -31,6 +37,11 @@
 		overflow: hidden;
 		pointer-events: none;
 		container-type: size;
+		/* The canvas's fade-in, the other way (DeviceStage.svelte): change them together */
+		transition: opacity 0.5s var(--ease-out, ease-out);
+	}
+	.frame.out {
+		opacity: 0;
 	}
 
 	/* Portrait: the device's centre at 34 % of the height, the device 38 % of it tall but no wider than 58 % of the width

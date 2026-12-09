@@ -9,7 +9,7 @@
 // the page while it did (a quarter to half a second on an M3 laptop, more on a phone). It also waits for the screen to
 // be able to come on (player.ready, a still of a few kB). The first frame is then the intro's first pose with the
 // screen at Ready, which the page's placeholder (DevicePlaceholder.svelte) has shown meanwhile, so the 3D takes over
-// from it unseen.
+// from it unseen: the canvas fades in over it as it fades out (+page.svelte), while the 3D holds that pose.
 import {
 	CanvasTexture,
 	DirectionalLight,
@@ -109,12 +109,14 @@ const FLOOR_Y = -(CASE.h / 2 + 6);
 /** The intro: a spin into the hero pose, the screen on from the start. Seconds. */
 const INTRO = 2.4;
 /**
- * Before the spin, the intro's first pose holds this long: the placeholder's pose, so the 3D takes over from the
- * picture unseen. It also lets the first frames' stalls pass (the first renders the contact shadow's shaders, and dt is
- * clamped at 0.1 s), which would otherwise jerk the spin's fast start. The intro's clock (and so the screen's power-on
- * and onSettled) waits with it.
+ * Before the spin, the intro's first pose holds this long: the placeholder's pose, while the canvas fades in over the
+ * placeholder and the placeholder fades out (0.5 s, DeviceStage.svelte and +page.svelte), so that the two show the
+ * same picture throughout. Nothing moves meanwhile: the idle float's clock waits at the picture's moment, and the
+ * pointer's parallax waits too. It also lets the first frames' stalls pass (the first renders the contact shadow's
+ * shaders, and dt is clamped at 0.1 s), which would otherwise jerk the spin's fast start. The intro's clock (and so
+ * onSettled) waits with it. Not with reduced motion, which has no intro.
  */
-const INTRO_HOLD = 0.3;
+const INTRO_HOLD = 0.5;
 /**
  * The loop starts this long after the stage is built even if the shaders have not all said they are compiled (a driver
  * that never answers) or the screen's still has not come: the first render then compiles what is left, as it would
@@ -255,7 +257,7 @@ function startStage(
 	const first = getChapter();
 	sampleStage(Number.isFinite(first) ? first : 0, cur);
 	let introT = reduced ? INTRO : 0;
-	let hold = INTRO_HOLD;
+	let hold = reduced ? 0 : INTRO_HOLD;
 	let settled = false;
 	let poweredOn = false;
 	let ready = false;
@@ -386,7 +388,9 @@ function startStage(
 	}
 
 	function step(dt: number): void {
-		clock += dt;
+		// The intro's first pose is holding (INTRO_HOLD): the clock waits, so the idle float stays at the picture's
+		const holding = hold > 0;
+		if (!holding) clock += dt;
 		let chapter = getChapter();
 		if (!Number.isFinite(chapter)) chapter = 0;
 
@@ -439,8 +443,9 @@ function startStage(
 
 		// Parallax and the idle float: small, and none at all with reduced motion.
 		const live = !reduced;
-		px = damp(px, live && fine.matches ? pointerX : 0, 3, dt);
-		py = damp(py, live && fine.matches ? pointerY : 0, 3, dt);
+		const follow = live && !holding && fine.matches;
+		px = damp(px, follow ? pointerX : 0, 3, dt);
+		py = damp(py, follow ? pointerY : 0, 3, dt);
 		// Turn a little towards the pointer.
 		ry += px * 4;
 		rx -= py * 3;
@@ -550,7 +555,10 @@ function startStage(
 		setReducedMotion(r: boolean) {
 			if (r === reduced) return;
 			reduced = r;
-			if (r) introT = INTRO;
+			if (r) {
+				introT = INTRO;
+				hold = 0;
+			}
 		},
 		draw() {
 			if (destroyed) return;
