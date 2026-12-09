@@ -12,7 +12,7 @@ standard keyboard.
 *30 seconds, no sound. The device's screen is the real firmware, recorded frame
 by frame ([`tools/video`](tools/video/README.md#the-finished-videos-composepy)).*
 
-### [→ Install it from your browser](https://khromov.github.io/vocakey/)
+### [→ Install it from your browser](https://vocakey.dev/)
 
 No toolchain, no command line. Chrome or Edge, a USB-C data cable, about a
 minute. After setup, there is no driver, desktop app, browser tab, or companion
@@ -441,7 +441,8 @@ it.
 ### Website
 
 The website and its browser installer are a SvelteKit app in `web/`. CI builds
-it and publishes it to GitHub Pages with the firmware beside it: the four parts
+it and publishes it to [vocakey.dev](https://vocakey.dev/) with the firmware
+beside it, as an nginx image (`web/Dockerfile`) that CapRover runs: the four parts
 `web/static/manifest.json` names, each written at its own offset so the
 settings survive an update ([what a flash writes](docs/hardware.md#usb-the-console-and-reflashing)),
 and the same as one merged image for other flashers. Needs Node 22.17 or later,
@@ -550,7 +551,7 @@ frontend/          the settings page: Svelte 5, bundled by Bun; built into
                    main/settings_page.html, which the firmware embeds
 sdkconfig.bringup  the bring-up build's overrides
 web/               the website and browser installer (SvelteKit), published to
-                   GitHub Pages
+                   vocakey.dev by CapRover (Dockerfile, nginx.conf)
 ```
 
 ## Docs
@@ -567,7 +568,7 @@ web/               the website and browser installer (SvelteKit), published to
   exploration for transcribing while you speak; not shipped
 
 All but the last are also on the website, under
-[Docs](https://khromov.github.io/vocakey/docs/).
+[Docs](https://vocakey.dev/docs/).
 
 ## License
 

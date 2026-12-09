@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reproduce CI's release firmware locally, into web/static/firmware/.
 #
-# CI is the source of truth (.github/workflows/deploy-pages.yml); this exists so
+# CI is the source of truth (.github/workflows/deploy.yml); this exists so
 # you can inspect the exact bytes before they are published. The four parts the
 # installer writes land where web/static/manifest.json points, so `npm run dev`
 # (or `npm run build` and `npm run preview`) in web/ serves them, and the site's

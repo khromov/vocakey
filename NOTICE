@@ -70,7 +70,7 @@ Redistributing a binary requires retaining the following attributions.
     Icons: CC BY 4.0. Fonts: SIL Open Font License 1.1
     https://fontawesome.com/license/free
 
-The website (web/, published to GitHub Pages) shows the firmware's own screens,
+The website (web/, published at https://vocakey.dev/) shows the firmware's own screens,
 captured from the device, on its 3D model of the board and in its videos. Those
 screens carry the Google Sans Flex glyphs and Font Awesome icons above, under
 the same licences. The site also bundles the following.

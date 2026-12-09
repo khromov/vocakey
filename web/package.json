@@ -3,7 +3,7 @@
 	"version": "1.0.0",
 	"private": true,
 	"type": "module",
-	"description": "The VocaKey website and browser installer, published to GitHub Pages",
+	"description": "The VocaKey website and browser installer, published to https://vocakey.dev/",
 	"imports": {
 		"#lib": "./src/lib/index.ts",
 		"#lib/*": "./src/lib/*"

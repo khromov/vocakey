@@ -1,38 +1,43 @@
-name: Build firmware and website, deploy to Pages
+name: Build firmware and website, deploy to CapRover
 
 on:
   push:
     branches: [main]
   # A pull request runs the host tests, both firmware builds, the size report,
-  # builds the website and checks the assembled site, and stops there: only
-  # main deploys. Pull requests into website too, while the site is built there.
+  # builds the website, checks the assembled site and builds its image, and
+  # stops there: only main deploys. Pull requests into website too, while the
+  # site is built there. A manual run deploys the branch it is run on.
   pull_request:
     branches: [main, website]
   workflow_dispatch:
 
 # Jobs get only what they need. The site and frontend jobs install npm
-# packages, which run third-party code, so they must not hold a Pages or OIDC
-# token; assemble and deploy ask for those themselves.
+# packages, which run third-party code, so they must not hold a package token
+# or the CapRover one; assemble and deploy ask for those themselves.
 permissions:
   contents: read
 
-# The merged image's name under firmware/ on the site, beside the four parts
-# the installer writes: the firmware job makes it, the assemble job checks it
-# again. tools/release.sh names it the same.
 env:
+  # The merged image's name under firmware/ on the site, beside the four parts
+  # the installer writes: the firmware job makes it, the assemble job checks it
+  # again. tools/release.sh names it the same.
   MERGED: firmware/vocakey-v1.0.0-esp32s3-merged.bin
+  # The site's image (web/Dockerfile) on GHCR, and the CapRover app that runs
+  # it at https://vocakey.dev/ (SITE in web/src/lib/site.ts).
+  IMAGE: ghcr.io/khromov/vocakey-site
+  CAPROVER_APP: vocakey
 
 # A queued deploy should supersede a running one, but never cancel a deploy
-# that is already writing to Pages. Pull requests queue on their own, per PR.
+# that is already under way. Pull requests queue on their own, per PR.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'pages' }}
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'deploy' }}
   cancel-in-progress: false
 
 jobs:
   host-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Pure-core unit, fuzz and interop tests
         run: make -C test/host test
       # The measurement harness (test/device/perf_run.py) only ever runs against a
@@ -58,21 +63,21 @@ jobs:
   # against the mock device, tools/preview_portal.py.
   frontend:
     runs-on: ubuntu-latest
-    # It runs third-party packages from npm: none of the workflow's Pages and token rights.
+    # It runs third-party packages from npm: none of the workflow's package and deploy rights.
     permissions:
       contents: read
     defaults:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: frontend/package.json
       - run: bun install --frozen-lockfile
       - name: Build the settings page
         run: bun run build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: settings-page
           path: main/settings_page.html
@@ -105,12 +110,12 @@ jobs:
 
       # The display engine (Halo) is built from the third_party/HaloWatch
       # submodule, at the commit this tree records.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
 
       # The settings page the frontend job built (main/CMakeLists.txt stops without it).
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: settings-page
           path: main
@@ -178,7 +183,7 @@ jobs:
 
       # The assemble job puts them next to the site's manifest. On a pull
       # request, this is also where to download the firmware to try it.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: firmware
           path: ${{ env.SITE }}/firmware
@@ -192,9 +197,9 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -205,54 +210,57 @@ jobs:
       - name: Type-check
         run: npm run check
 
-      # Pages serves this repository's site from /<repository name>/
-      # (https://khromov.github.io/vocakey/); web/vite.config.ts reads the
-      # prefix from BASE_PATH.
+      # Served from the root of https://vocakey.dev/, so no BASE_PATH
+      # (web/vite.config.ts).
       - name: Build
-        env:
-          BASE_PATH: /${{ github.event.repository.name }}
         run: npm run build
 
       # Every link and anchor in the built pages, the docs' included, resolves
-      # under the same prefix (scripts/check-links.mjs).
+      # (scripts/check-links.mjs).
       - name: Check the site's links
-        env:
-          BASE_PATH: /${{ github.event.repository.name }}
         run: npm run check:links
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: site
           path: web/build
           if-no-files-found: error
 
-  # One Pages deployment holds both: ESP Web Tools fetches the parts the
-  # manifest names relative to the manifest, so they must be served together.
+  # One image holds both: ESP Web Tools fetches the parts the manifest names
+  # relative to the manifest, so they must be served together. The image is
+  # nginx with the checked site in it (web/Dockerfile, web/nginx.conf); a pull
+  # request builds it too, to see the configuration break, but only pushes and
+  # manual runs push it to GHCR.
   assemble:
     runs-on: ubuntu-latest
     needs: [firmware, site]
     permissions:
       contents: read
-      pages: write
+      packages: write
     steps:
-      # Only the check below, and the partition table it holds the firmware
-      # to; nothing from npm runs in this job.
-      - uses: actions/checkout@v4
+      # Only the check below, the partition table it holds the firmware to,
+      # and what the image is built from; nothing from npm runs in this job.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
             tools/web_firmware.py
             /partitions.csv
+            /web/Dockerfile
+            /web/.dockerignore
+            /web/nginx.conf
           sparse-checkout-cone-mode: false
 
-      - uses: actions/download-artifact@v8
+      # Where `npm run build` and tools/release.sh put them locally, so the
+      # image builds the same from a checkout.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: site
-          path: site
+          path: web/build
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: firmware
-          path: site/firmware
+          path: web/build/firmware
 
       # Each part is there, whole, and is what it should be, at its
       # partition's offset; the partition table is partitions.csv's, with nvs
@@ -260,21 +268,35 @@ jobs:
       # asks before it erases; the merged image is the same parts.
       - name: Check the installer writes what the manifest promises, and never the settings
         run: |
-          python3 tools/web_firmware.py check site --merged "$MERGED"
-          ls -l site/firmware
+          python3 tools/web_firmware.py check web/build --merged "$MERGED"
+          ls -l web/build/firmware
 
-      # The repo's Pages source starts out as "legacy" (serve the branch root,
-      # which renders README.md). This flips it to Actions so the website is
-      # what actually gets published.
-      - uses: actions/configure-pages@v5
-        if: github.event_name != 'pull_request'
-        with:
-          enablement: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: actions/upload-pages-artifact@v3
-        if: github.event_name != 'pull_request'
+      # Tagged with the branch and the full commit; deploy hands CapRover the
+      # commit's tag.
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: meta
         with:
-          path: site
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=ref,event=branch
+            type=sha,format=long
+
+      - if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: web
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
 
   # The bring-up build (sdkconfig.bringup: no USB keyboard) is the only one that
   # compiles the measurement harness's firmware side and the debug code
@@ -288,12 +310,12 @@ jobs:
       - name: Trust the workspace
         run: git config --global --add safe.directory '*'
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
 
       # The settings page the frontend job built (main/CMakeLists.txt stops without it).
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: settings-page
           path: main
@@ -350,16 +372,26 @@ jobs:
             gh api -X POST "$REPO/issues/$PR/comments" --input "$RUNNER_TEMP/payload.json" --jq '"posted " + .html_url'
           fi || echo "::warning title=Size comment::could not post the size comment; the table is on the firmware job's summary"
 
+  # CapRover pulls the image this commit pushed and runs it. This job holds the
+  # app's token (secrets CAPROVER_SERVER, CAPROVER_APP_TOKEN) and nothing else:
+  # no checkout, no GitHub token rights.
   deploy:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     needs: assemble
-    permissions:
-      pages: write
-      id-token: write
+    permissions: {}
     environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      name: production
+      url: https://vocakey.dev/
     steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Deploy to CapRover
+        env:
+          CAPROVER_URL: ${{ secrets.CAPROVER_SERVER }}
+          APP_TOKEN: ${{ secrets.CAPROVER_APP_TOKEN }}
+        run: |
+          npm install --global caprover@2.4.4
+          caprover deploy \
+            --caproverUrl "$CAPROVER_URL" \
+            --appToken "$APP_TOKEN" \
+            --appName "$CAPROVER_APP" \
+            --imageName "$IMAGE:sha-$GITHUB_SHA"

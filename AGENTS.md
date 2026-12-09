@@ -12,7 +12,7 @@ performance and audio code is the way it is, measured on the board; comments cit
 ## Commands
 
 There is no ESP-IDF on the host. Builds run in the pinned `espressif/idf:v6.1.1` container. That tag is also in
-`.github/workflows/deploy-pages.yml`, `test/host/Makefile` and `tools/release.sh`; change all four together. The
+`.github/workflows/deploy.yml`, `test/host/Makefile` and `tools/release.sh`; change all four together. The
 settings page is built on the host by [Bun](https://bun.sh) (pinned in `frontend/package.json`): `tools/idf.sh` builds
 it before every firmware build, so a firmware build needs Bun as well as Docker.
 
@@ -49,14 +49,14 @@ cd test/host && make equiv-mutants          # broken copies of the streamed leve
 cd web && npm ci                            # once, and after package-lock.json changes (Node 22.17+ or 24+)
 cd web && npm run dev                       # the website; its installer flashes what release.sh put in static/firmware/
 cd web && npm run check                     # svelte-check; CI runs it
-cd web && npm run build                     # -> web/build/ (CI sets BASE_PATH=/vocakey for Pages)
+cd web && npm run build                     # -> web/build/, served from the domain root (BASE_PATH for a prefix)
 build/assets-venv/bin/python tools/site_screens.py   # build/video/takes-site/<scene> -> the 3D device's screen frames
 ```
 
 `make test-linux` exists because glibc under `-std=c11` hides POSIX extras that Apple's libm exposes (`M_PI` once
 passed on macOS and failed CI).
 
-CI (`deploy-pages.yml`) runs the host tests and a smoke test of the measurement harness (`perf_run.py` compiles; its
+CI (`deploy.yml`) runs the host tests and a smoke test of the measurement harness (`perf_run.py` compiles; its
 `--help` and every subcommand's parse), and the settings page's job: `bun run build`, whose page both firmware builds
 take as an artifact, then `typecheck`, `test` and `e2e`. Then two firmware builds run in parallel, and both refuse to
 build if `main/secrets.h` exists:
@@ -68,9 +68,11 @@ build if `main/secrets.h` exists:
   one image and checks both (`tools/web_firmware.py check --merged`).
 
 The website builds alongside them (`npm run check`, `npm run build`). The firmware is then put next to the site's
-`manifest.json` and checked again, and on `main` only `web/build` plus the firmware deploy to GitHub Pages. The check
-holds the partition table to `partitions.csv`, and NVS to where installed boards keep it (`INSTALLED_NVS`, 0x9000 +
-0x6000): a table that moves it fails, since an update from the site would lose the settings.
+`manifest.json`, checked again, and built with it into an nginx image (`web/Dockerfile`, `web/nginx.conf`). Only on
+`main`, or in a manual run, does the image go to GHCR (`ghcr.io/khromov/vocakey-site`), and CapRover runs it as the
+app `vocakey` at https://vocakey.dev/ (secrets `CAPROVER_SERVER`, `CAPROVER_APP_TOKEN`). The check holds the
+partition table to `partitions.csv`, and NVS to where installed boards keep it (`INSTALLED_NVS`, 0x9000 + 0x6000): a
+table that moves it fails, since an update from the site would lose the settings.
 
 The size report is report-only and never fails CI. It compares the image and the static RAM (DIRAM
 .text/.data/.bss, `_heap_start`, IRAM, PSRAM .bss) with the ceilings in `tools/size_budget.json`. The table goes on

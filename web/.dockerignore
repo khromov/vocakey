@@ -1,0 +1,4 @@
+# The image takes the built site and nginx's configuration, nothing else (Dockerfile).
+*
+!build
+!nginx.conf

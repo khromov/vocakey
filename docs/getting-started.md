@@ -19,7 +19,7 @@ to your first dictation.
 ## 1. Install VocaKey
 
 1. Plug the board into your computer.
-2. Open the [install page](https://khromov.github.io/vocakey/#install) in
+2. Open the [install page](https://vocakey.dev/#install) in
    Chrome or Edge, and click **Install VocaKey**.
 3. Pick the board in the list the browser shows, and click **Connect**.
 4. In the installer's window, click **Install VocaKey**.
@@ -138,7 +138,7 @@ in from a file.
 ## 6. Update
 
 New versions install from the same
-[install page](https://khromov.github.io/vocakey/#install), and your settings
+[install page](https://vocakey.dev/#install), and your settings
 stay: Wi-Fi, API key, PIN, phrases, preferences and the Bluetooth pairing.
 
 1. Switch the device off (hold PWR until the screen goes dark). Then hold

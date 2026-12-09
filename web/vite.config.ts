@@ -2,8 +2,8 @@ import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 
-// GitHub Pages serves the site from https://khromov.github.io/vocakey/, so CI builds with BASE_PATH=/vocakey.
-// Local dev and `vite preview` serve it from the root.
+// The site is served from the root of its domain (https://vocakey.dev/), as are local dev and `vite preview`.
+// BASE_PATH (/prefix) builds it for a host that serves it under a path instead.
 const base = (process.env.BASE_PATH ?? '') as '' | `/${string}`;
 
 export default defineConfig({
