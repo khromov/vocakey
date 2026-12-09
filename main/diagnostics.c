@@ -38,19 +38,24 @@ static EXT_RAM_BSS_ATTR char s_reset_tag[RESETWHY_TAG_CAP];
 static const char *volatile s_reset_phrase;
 
 /* esptool starts what it has just flashed with a reset that the chip reports
- * exactly as a power-on, RTC memory emptied and all. So two notes are kept
- * across a restart, to tell the three apart.
+ * exactly as a power-on, RTC memory emptied and all (seen on the board). What
+ * tells the two apart is outside the chip:
  *
- * In the power chip's spare byte (pmic_note()), which only that chip losing
- * all power empties: that a computer asked for the bootloader
- * (diag_note_update()). The start that finds it is a flash's.
+ * The power chip's mark (pmic_power_sources()): whether it has switched the
+ * board on since the last start. If not, the rails stayed up, and the
+ * "power-on" was a reset of the chip alone.
  *
- * In RTC memory, neither loaded nor zeroed at a start: that this firmware was
- * running. A power-off leaves noise there, which a word and its complement do
- * not survive, and so does esptool's reset (seen on the board). A "power-on"
- * that finds the word whole was therefore neither: the chip was reset whole
- * with its supply up, which leaves its own super watchdog, or a supply that
- * dipped without going away. */
+ * The power chip's spare byte (pmic_note()): that a computer had asked for
+ * the bootloader (diag_note_update()). The start that finds it is a flash's.
+ *
+ * Without that note, a reset of the chip alone is still taken for a flash if
+ * USB power is there and RTC memory is empty, as esptool leaves it (a
+ * bring-up build's flash, or one through a bootloader entered by the
+ * buttons). RTC memory is neither loaded nor zeroed at a start; a word and
+ * its complement written there at every start come through anything but a
+ * power-off and that reset. On battery, or with the word whole, the chip
+ * reset itself: its super watchdog, or its supply dipping without going
+ * away. */
 #define NOTE_UPDATE 0x55u       /* 'U' */
 #define RTC_KEPT    0x4B455054u /* "KEPT" */
 static RTC_NOINIT_ATTR uint32_t s_rtc_mark, s_rtc_mark_inv;
@@ -61,15 +66,26 @@ void diag_reset_init(void)
 {
     const esp_reset_reason_t esp = esp_reset_reason();
     /* What the last run left, which counts for this start and no other. */
-    const bool kept = s_rtc_mark == RTC_KEPT && s_rtc_mark_inv == ~RTC_KEPT;
+    const bool rtc_kept = s_rtc_mark == RTC_KEPT && s_rtc_mark_inv == ~RTC_KEPT;
     s_rtc_mark     = RTC_KEPT;
     s_rtc_mark_inv = ~RTC_KEPT;
     const uint8_t note = pmic_note_take();
     const bool update = note == NOTE_UPDATE;
+    const bool usb = pmic_vbus_present();
 
     resetwhy_t why = {.rom = (uint8_t)esp_rom_get_reset_reason(0)};
+    bool switched_on = true;
+    why.pmic = pmic_power_sources(&why.pmic_on, &why.pmic_off, &switched_on);
+
     switch (esp) {
-    case ESP_RST_POWERON:  why.chip = update ? RESETWHY_UPDATE : kept ? RESETWHY_CHIP : RESETWHY_POWER_ON; break;
+    case ESP_RST_POWERON:
+        /* The power chip's account is only asked for a power-on that was one:
+         * it switched the board on. */
+        why.chip = update                  ? RESETWHY_UPDATE
+                   : switched_on           ? RESETWHY_POWER_ON
+                   : (usb && !rtc_kept)    ? RESETWHY_FLASH
+                                           : RESETWHY_CHIP;
+        break;
     case ESP_RST_SW:       why.chip = RESETWHY_SOFTWARE; break;
     case ESP_RST_PANIC:    why.chip = RESETWHY_PANIC; break;
     case ESP_RST_INT_WDT:  why.chip = RESETWHY_INT_WDT; break;
@@ -81,12 +97,11 @@ void diag_reset_init(void)
     case ESP_RST_JTAG:     why.chip = RESETWHY_USB; break;
     default:               why.chip = RESETWHY_UNKNOWN; break;
     }
-    why.pmic = pmic_power_sources(&why.pmic_on, &why.pmic_off);
 
     resetwhy_tag(&why, s_reset_tag, sizeof(s_reset_tag));
     s_reset_phrase = resetwhy_phrase(&why);
-    ESP_LOGI(TAG, "last reset: %s (esp_reset_reason %d, rom 0x%02x, rtc memory %s)", s_reset_tag, (int)esp,
-             why.rom, kept ? "kept" : "lost");
+    ESP_LOGI(TAG, "last reset: %s (esp_reset_reason %d, rom 0x%02x, rtc memory %s, usb power %s)", s_reset_tag,
+             (int)esp, why.rom, rtc_kept ? "kept" : "lost", usb ? "there" : "not there");
     if (note != 0) {
         ESP_LOGI(TAG, "the power chip's note was 0x%02X%s", note,
                  update ? ": a computer had asked for the bootloader" : "");
@@ -97,6 +112,8 @@ void diag_reset_init(void)
      * older one (core/resetwhy.h). */
     if (why.pmic) {
         char words[160];
+        ESP_LOGI(TAG, "power chip: it has %s the board on since the last start",
+                 switched_on ? "switched" : "not switched");
         resetwhy_pmic_on(why.pmic_on, words, sizeof(words));
         ESP_LOGI(TAG, "power chip: last switched on by %s (0x20 = 0x%02X)", words, why.pmic_on);
         resetwhy_pmic_off(why.pmic_off, words, sizeof(words));

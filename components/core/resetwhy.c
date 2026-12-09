@@ -56,6 +56,7 @@ size_t resetwhy_tag(const resetwhy_t *why, char *out, size_t cap)
 {
     static const char *const chip[] = {
         [RESETWHY_UNKNOWN] = "unknown",      [RESETWHY_POWER_ON] = "power on",
+        [RESETWHY_FLASH] = "flash (chip reset, power kept)",
         [RESETWHY_CHIP] = "chip reset, power kept",
         [RESETWHY_SOFTWARE] = "software",    [RESETWHY_PANIC] = "panic",
         [RESETWHY_INT_WDT] = "interrupt watchdog", [RESETWHY_TASK_WDT] = "task watchdog",
@@ -114,6 +115,7 @@ const char *resetwhy_phrase(const resetwhy_t *why)
     case RESETWHY_BROWNOUT:
         return "Last restart: power dipped";
     case RESETWHY_UPDATE:
+    case RESETWHY_FLASH:
         return "Last restart: new firmware";
     case RESETWHY_USB:
         return "Last restart: by the computer";

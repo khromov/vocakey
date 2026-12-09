@@ -36,7 +36,9 @@ TEST_MAIN("resetwhy", {
      * handler) only the ROM's code says */
     CHECK_EQ_STR(tag(RESETWHY_RTC_WDT, false, 0, 0), "rtc watchdog (rom 0x10)");
     CHECK_EQ_STR(tag(RESETWHY_SOFTWARE, false, 0, 0), "software");
-    /* The chip reset whole with its power kept: not the AXP2101's doing, so its registers are not this reset's */
+    /* The chip reset whole with its power kept, by esptool after a flash or by itself: not the AXP2101's doing, so
+     * its registers, which still name the power-on before (here the key), are not this reset's */
+    CHECK_EQ_STR(tag(RESETWHY_FLASH, true, 0x01, 0x20), "flash (chip reset, power kept)");
     CHECK_EQ_STR(tag(RESETWHY_CHIP, true, 0x01, 0x20), "chip reset, power kept");
     CHECK_EQ_STR(tag(RESETWHY_USB, false, 0, 0), "usb");
     CHECK_EQ_STR(tag(RESETWHY_UPDATE, true, 0x01, 0x20), "firmware update");
@@ -107,6 +109,13 @@ TEST_MAIN("resetwhy", {
     CHECK_EQ_STR(phrase(RESETWHY_USB, false, 0, 0), "Last restart: by the computer");
     CHECK_EQ_STR(phrase(RESETWHY_SOFTWARE, false, 0, 0), "Last restart: restarted itself");
     CHECK_EQ_STR(phrase(RESETWHY_CHIP, true, 0x01, 0x20), "Last restart: restarted itself");
+    /* A flash never reads as the power button, whatever the AXP2101 still says of the power-on before it */
+    CHECK_EQ_STR(phrase(RESETWHY_FLASH, true, 0x01, 0x20), "Last restart: new firmware");
+    CHECK_EQ_STR(phrase(RESETWHY_UPDATE, true, 0x01, 0x20), "Last restart: new firmware");
+    CHECK_EQ_STR(phrase(RESETWHY_USB, true, 0x01, 0x20), "Last restart: by the computer");
+    CHECK_EQ_STR(phrase(RESETWHY_PANIC, true, 0x04, 0x20), "Last restart: crashed");
+    CHECK_EQ_STR(phrase(RESETWHY_RTC_WDT, true, 0x01, 0x20), "Last restart: froze");
+    CHECK_EQ_STR(phrase(RESETWHY_BROWNOUT, true, 0x01, 0x20), "Last restart: power dipped");
     CHECK_EQ_STR(phrase(RESETWHY_UNKNOWN, false, 0, 0), "Last restart: unknown");
     CHECK_EQ_STR(phrase((resetwhy_chip_t)99, false, 0, 0), "Last restart: unknown");
 

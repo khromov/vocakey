@@ -26,6 +26,10 @@ static const char *TAG = "pmic";
  * it is held to power the board off: 4, 6, 8 or 10 s. Bits 1:0 ONLEVEL, how
  * long it is pressed to power on: 0.128, 0.512, 1 or 2 s. */
 #define REG_PWRKEY_TIMES 0x27
+/* IRQ enable 0. Bit 0 is the mark pmic_power_sources() goes by (pmic.h): set
+ * by the chip whenever it switches the board on, cleared here. */
+#define REG_IRQ_EN0 0x40
+#define IRQ_EN0_MARK 0x01
 #define PWRKEY_IRQLEVEL_SHIFT 4
 #define PWRKEY_OFFLEVEL_SHIFT 2
 #define PWRKEY_LEVEL_MASK 0x03
@@ -64,7 +68,7 @@ static uint16_t s_pwr_long_ms = PMIC_PWR_LONG_MS, s_pwr_off_ms = PMIC_PWR_OFF_MS
 
 /* What switched the board on and off last, as the chip had it at
  * pmic_init() (pmic_power_sources()). */
-static bool s_sources_read;
+static bool s_sources_read, s_switched_on = true;
 static uint8_t s_pwron_sts, s_pwroff_sts;
 
 static esp_err_t reg_read(uint8_t reg, uint8_t *val)
@@ -114,6 +118,7 @@ static void dump_rails(const char *when)
 {
     static const uint8_t regs[] = {REG_STATUS1,   REG_STATUS2,    REG_PWRON_STS, REG_PWROFF_STS,
                                    REG_PWROFF_EN, REG_DCDC_PROT,  REG_VSYS_OFF,  REG_PWRKEY_TIMES,
+                                   REG_IRQ_EN0,
                                    REG_DCDC_ONOFF, REG_DCDC1_VOL, REG_LDO_ONOFF0, REG_ALDO1_VOL,
                                    REG_ALDO2_VOL,  REG_ALDO3_VOL, REG_ALDO4_VOL,  REG_BAT_PCT};
     ESP_LOGI(TAG, "--- AXP2101 registers (%s) ---", when);
@@ -139,10 +144,11 @@ void pmic_log_registers(const char *when)
     }
 }
 
-bool pmic_power_sources(uint8_t *on, uint8_t *off)
+bool pmic_power_sources(uint8_t *on, uint8_t *off, bool *switched_on)
 {
-    *on  = s_pwron_sts;
-    *off = s_pwroff_sts;
+    *on          = s_pwron_sts;
+    *off         = s_pwroff_sts;
+    *switched_on = s_switched_on;
     return s_sources_read;
 }
 
@@ -228,18 +234,27 @@ esp_err_t pmic_init(pmic_status_t *out)
     ESP_LOGI(TAG, "AXP2101 found, chip id 0x%02X", id);
 
     /* How the board was last switched on and off, for diag_reset_init().
-     * Nothing here changes either register, and nothing could. */
-    uint8_t on = 0, off = 0;
-    if (reg_read(REG_PWRON_STS, &on) == ESP_OK && reg_read(REG_PWROFF_STS, &off) == ESP_OK) {
+     * Nothing here changes either register, and nothing could. And whether
+     * the chip has switched the board on since the last start: its mark,
+     * which is then cleared for the next start to find (pmic.h). If it does
+     * not clear, the next start takes itself for a power-on as well. */
+    uint8_t on = 0, off = 0, irq0 = 0;
+    if (reg_read(REG_PWRON_STS, &on) == ESP_OK && reg_read(REG_PWROFF_STS, &off) == ESP_OK &&
+        reg_read(REG_IRQ_EN0, &irq0) == ESP_OK) {
         s_pwron_sts    = on;
         s_pwroff_sts   = off;
+        s_switched_on  = (irq0 & IRQ_EN0_MARK) != 0;
         s_sources_read = true;
+        if (s_switched_on && reg_update(REG_IRQ_EN0, IRQ_EN0_MARK, 0) != ESP_OK) {
+            ESP_LOGW(TAG, "the power-on mark (0x40 bit 0) did not clear");
+        }
     }
 
     dump_rails("before");
 
-    /* Two of the three writes made here (the one other is pmic_note()'s, to
-     * the chip's spare byte). ALDO1 = 3.3 V, then enable it. Voltage
+    /* Two of the three writes made here to what the chip does (the others
+     * are to what it only keeps: the power-on mark above, and pmic_note()'s
+     * spare byte). ALDO1 = 3.3 V, then enable it. Voltage
      * first, so the rail never comes up at the wrong level. Halo has just
      * switched ALDO1 off (see pmic.h), so "before" shows it off and the enable
      * is a real write on every boot, not a formality. */

@@ -41,13 +41,13 @@ extern "C" {
 
 typedef enum {
     RESETWHY_UNKNOWN = 0,
-    RESETWHY_POWER_ON, /* the supply came up: the AXP2101 switched the board on. Also what esptool's
-                        * reset after a flash looks like when no request went before it (a bring-up
-                        * build, or a bootloader entered by the buttons): the chip reports it the
-                        * same, and nothing here can tell. */
-    RESETWHY_CHIP,     /* the chip calls it a power-on, but its RTC memory came through whole, which
-                        * a power-off does not allow: it was reset whole with its supply up, as its
-                        * super watchdog does */
+    RESETWHY_POWER_ON, /* the supply came up: the AXP2101 switched the board on */
+    RESETWHY_FLASH,    /* the chip calls it a power-on, but the AXP2101 switched nothing: a reset of
+                        * the whole chip with its supply up, as esptool does to start what it has
+                        * flashed. Taken for that when USB power is there and no request went
+                        * before (a bring-up build, or a bootloader entered by the buttons). */
+    RESETWHY_CHIP,     /* the same reset with no flash to explain it: the chip's own, by its super
+                        * watchdog or a supply that dipped without going away */
     RESETWHY_SOFTWARE, /* esp_restart() */
     RESETWHY_PANIC,    /* an exception or an abort() */
     RESETWHY_INT_WDT,  /* interrupts were off, or an interrupt ran, for too long */
@@ -57,8 +57,7 @@ typedef enum {
     RESETWHY_BROWNOUT, /* the ESP32-S3's own detector: its 3.3 V dipped */
     RESETWHY_USB,      /* the computer, over USB-Serial-JTAG (a bring-up build's flash or monitor) */
     RESETWHY_UPDATE,   /* the first start after a restart into the bootloader that a computer
-                        * asked for (core/updreq.h): new firmware was flashed. main/ knows by a
-                        * note left with the AXP2101. */
+                        * asked for (core/updreq.h): new firmware was flashed */
 } resetwhy_chip_t;
 
 typedef struct {
@@ -76,10 +75,10 @@ typedef struct {
  * a power-on what the AXP2101 says of it: "power on by pwr key, pmic last
  * off: dcdc under-voltage". Always terminated; returns the length written.
  *
- * "power on" is the ESP32-S3's supply having come up. That is the AXP2101
- * switching the board on, or the 3.3 V falling so far that the chip started
- * over without the AXP2101 switching anything; 0x20 then still names the
- * power-on before. */
+ * The AXP2101's account is given for RESETWHY_POWER_ON alone. The ESP32-S3
+ * says "power-on" for other resets too (RESETWHY_FLASH, RESETWHY_CHIP), where
+ * 0x20 still names the power-on before; main/ tells them apart
+ * (diagnostics.c). */
 size_t resetwhy_tag(const resetwhy_t *why, char *out, size_t cap);
 
 /* The bits of 0x20 and of 0x21 by name, joined by " + " ("none" for 0).
