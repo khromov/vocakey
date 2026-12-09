@@ -5,6 +5,7 @@
 //   Keyboard layout   a picker over the layouts the settings page offers
 //   Send key          what the Send button strikes
 //   Display           brightness, whether a dimmed screen stays visible (Always On), when to dim, which way up
+//   Battery saver     whether the chip may sleep while the screen is dark (sleep_gate.h); off by default
 //   Sound             how loud the confirmation tones are
 //   Updates           whether a computer's request to flash new firmware is asked about first (ui_update.h)
 //   About             the firmware, the battery, the network
@@ -12,7 +13,8 @@
 // Whatever needs typing — the Wi-Fi password, the API key, the endpoint — stays on the settings page in a browser.
 // Every screen opens with Halo's Android 16 transition and closes with a swipe from the left edge, or the bottom
 // hardware button. The top one does nothing here (core/menukey.h): the lists and the screens with several controls
-// leave the choosing to the finger, and Updates' one switch, which lets any computer flash the device, is a tap.
+// leave the choosing to the finger, and Updates' one switch, which lets any computer flash the device, is a tap. So
+// is Battery saver's.
 // Included from ui.cpp.
 #include <new>
 
@@ -480,8 +482,47 @@ static void updates_draw() {
 }
 static const HaloScreen UPDATES_SCREEN = {updates_enter, updates_update, updates_layout, updates_draw, false, 0};
 
+// ---------- Battery saver ----------
+// Switched on, the chip may sleep while the screen is dark and no computer is on the USB cable: ESP-IDF's automatic
+// light sleep, with Wi-Fi and Bluetooth still connected (sleep_gate.h). Off by default, and off the firmware never
+// sleeps. The screen goes dark only with Always On off, which the note says, and the switch works either way: it is
+// one setting, and Always On another. Stored with the settings (app_config_t), like the settings page's own switch
+// for it; as with Updates, the screens' copy changes at once and the worker stores it. The state machine tells the
+// gate when it next applies the stored settings: no restart
+static Item bs_head, bs_note[5];
+static Option bs_switch;
+static float bs_dt;
+static void saver_enter() {
+  option_reset(bs_switch);
+  job(JOB_INFO);
+}
+static void saver_update(float dt) {
+  bs_dt = dt;
+  if (option_update(bs_switch, dt)) {
+    I.battery_saver = !I.battery_saver;
+    if (!DEMO) job_saver = I.battery_saver ? 1 : 0;
+  }
+}
+static void saver_layout(const HaloView &v0) {
+  const HaloView v = shifted(v0);
+  // One sentence, the settings page's own (frontend/src/App.svelte): what it does, and what to do if it goes wrong
+  static const char *const NOTE[5] = {"Lets the device sleep while the", "screen is off (Always On off),",
+                                      "so the battery lasts longer; if", "waking it, touch or USB",
+                                      "misbehave, switch it off."};
+  label(bs_head, v, t_title, MID_TITLE, "Battery saver", 44, TEXT);
+  option_layout(bs_switch, v, 106, "Battery saver", nullptr, I.battery_saver ? 1 : 0, bs_dt);
+  for (int i = 0; i < 5; i++) label(bs_note[i], v, t20, MID20, NOTE[i], 170 + 30 * i, DIM);
+  bs_dt = 0;
+}
+static void saver_draw() {
+  halo_item_draw(bs_head);
+  for (auto &it : bs_note) halo_item_draw(it);
+  option_draw(bs_switch);
+}
+static const HaloScreen SAVER_SCREEN = {saver_enter, saver_update, saver_layout, saver_draw, false, 0};
+
 // ---------- The list ----------
-enum { SE_WIFI, SE_BT, SE_LAYOUT, SE_SEND, SE_DISPLAY, SE_SOUND, SE_UPDATES, SE_ABOUT, SE_N };
+enum { SE_WIFI, SE_BT, SE_LAYOUT, SE_SEND, SE_DISPLAY, SE_SAVER, SE_SOUND, SE_UPDATES, SE_ABOUT, SE_N };
 static CardList *cl_main;
 static char se_sound[20], se_fw[48], se_layout[40];
 
@@ -524,6 +565,10 @@ static void settings_row(int k, CardRow &r) {
       r.title = "Display", r.icon = "\uf042", r.color = 0xFFB030;
       r.sub = prefs.always_on ? "Always On" : "Always On off";
       break;
+    case SE_SAVER:
+      r.title = "Battery saver", r.icon = "\uf240", r.color = 0xF28B82;
+      r.sub = I.battery_saver ? "On" : "Off";
+      break;
     case SE_SOUND:
       r.title = "Sound", r.icon = prefs.beep_volume ? "\uf028" : "\uf6a9", r.color = 0x81C995;
       if (prefs.beep_volume) snprintf(se_sound, sizeof(se_sound), "Tones %d%%", prefs.beep_volume);
@@ -551,6 +596,7 @@ static void settings_update(float dt) {
     case SE_LAYOUT: pick_open(PICK_LAYOUT); break;
     case SE_SEND: pick_open(PICK_SEND); break;
     case SE_DISPLAY: halo_nav_open(DISPLAY_SCREEN); break;
+    case SE_SAVER: halo_nav_open(SAVER_SCREEN); break;
     case SE_SOUND: halo_nav_open(SOUND_SCREEN); break;
     case SE_UPDATES: halo_nav_open(UPDATES_SCREEN); break;
     case SE_ABOUT: halo_nav_open(ABOUT_SCREEN); break;

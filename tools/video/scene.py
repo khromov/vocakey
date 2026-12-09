@@ -43,7 +43,7 @@ DEFAULT_WORLD = [
     "ui usb 1", "ui level off", "ui voice off", "ui clip auto", "ui error", "ui status", "ui batt 82",
     "ui ssid Home", "ui ip 192.168.1.42", "ui pin 482913",
     "ui set layout 0", "ui set sendkey 0", "ui set rotation 0", "ui set bright 6", "ui set alwayson 1",
-    "ui set dim 30", "ui set volume 65", "ui set bluetooth 1",
+    "ui set dim 30", "ui set volume 65", "ui set bluetooth 1", "ui set saver 0",
 ]
 
 # `ui` subcommands a scene may use directly (never demo, off, grab, dim)

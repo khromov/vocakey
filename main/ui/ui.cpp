@@ -132,6 +132,7 @@ struct Info {
   bool ble_bonded = false;
   int layout = 0, send_key = 0, orient = 0;  // the stored settings: an index into LAYOUTS, send_key_t, orient_t
   bool update_unasked = false;               // and "Update firmware without asking" (Settings, Updates)
+  bool battery_saver = false;                // and "Battery saver" (Settings, Battery saver)
 };
 static Info info;  // written by the worker, under info_mux
 static Info I;     // the frame task's copy
@@ -141,7 +142,7 @@ static uint32_t info_seen;
 static bool info_same(const Info &a, const Info &b) {  // every field of Info
   return a.sta == b.sta && !strcmp(a.ssid, b.ssid) && !strcmp(a.ip, b.ip) && !strcmp(a.pin, b.pin) && a.host == b.host &&
          a.ble_bonded == b.ble_bonded && a.layout == b.layout && a.send_key == b.send_key && a.orient == b.orient &&
-         a.update_unasked == b.update_unasked;
+         a.update_unasked == b.update_unasked && a.battery_saver == b.battery_saver;
 }
 // The device's name, "VocaKey-A1B2" (net_device_name): what the computer's Bluetooth list calls the keyboard, and the
 // setup hotspot's network. Read once, in ui_init, before the worker and the frame task exist, and never written again:
@@ -191,6 +192,7 @@ enum : uint32_t {
 static volatile uint32_t jobs;
 static volatile int job_layout = -1, job_send_key = -1, job_orient = -1;  // a stored setting to change (−1 — none)
 static volatile int job_unasked = -1;  // "Update firmware without asking" switched on the device: 0 / 1 (−1 — no)
+static volatile int job_saver = -1;    // "Battery saver" switched on the device: 0 / 1 (−1 — no)
 static volatile int bt_request = -1;     // the Bluetooth switch thrown from the settings page: 0 / 1 (−1 — no)
 static ui_prefs_t prefs_request;         // ui_set_prefs: every preference at once, under prefs_req_mux
 static uint32_t prefs_request_erase;     // and the store's erase count at the save that brought them
@@ -469,6 +471,7 @@ static void info_refresh(bool with_config) {
         if (!strcmp(config_kbd_layout(&cfg), LAYOUTS[i].id)) n.layout = i;
       n.send_key = (int)cfg.send_key, n.orient = (int)cfg.orientation;
       n.update_unasked = cfg.update_unasked;
+      n.battery_saver = cfg.battery_saver;
       memset(&cfg, 0, sizeof(cfg));  // it held both secrets
     }
   }
@@ -520,11 +523,12 @@ static void info_pin(const char *pin) {
 // settings (info) follows at once: the picker has already shown the choice, and the twice-a-second look at the
 // network would otherwise publish the old one again until the stored settings are next read
 struct SettingEdit {
-  int layout, send_key, orient, unasked;  // −1 — leave as stored
+  int layout, send_key, orient, unasked, saver;  // −1 — leave as stored
 };
-static void store_setting(int layout, int send_key, int orient, int unasked, uint32_t erase_seen) {
+static void store_setting(int layout, int send_key, int orient, int unasked, int saver, uint32_t erase_seen) {
   SettingEdit e = {layout >= 0 && layout < N_LAYOUTS ? layout : -1, send_key >= 0 && send_key < SEND_KEY_COUNT ? send_key : -1,
-                   orient >= 0 && orient < ORIENT_COUNT ? orient : -1, unasked == 0 || unasked == 1 ? unasked : -1};
+                   orient >= 0 && orient < ORIENT_COUNT ? orient : -1, unasked == 0 || unasked == 1 ? unasked : -1,
+                   saver == 0 || saver == 1 ? saver : -1};
   const esp_err_t err = config_update(
       [](app_config_t *cfg, void *arg) {
         const SettingEdit &e = *(const SettingEdit *)arg;
@@ -532,6 +536,7 @@ static void store_setting(int layout, int send_key, int orient, int unasked, uin
         if (e.send_key >= 0) cfg->send_key = (send_key_t)e.send_key;
         if (e.orient >= 0) cfg->orientation = (orient_t)e.orient;
         if (e.unasked >= 0) cfg->update_unasked = e.unasked == 1;
+        if (e.saver >= 0) cfg->battery_saver = e.saver == 1;
       },
       &e, erase_seen);
   if (err == ESP_ERR_INVALID_STATE) return;  // erased meanwhile: the erase wins, and the worker reads the store again
@@ -544,6 +549,7 @@ static void store_setting(int layout, int send_key, int orient, int unasked, uin
   if (e.send_key >= 0) info.send_key = e.send_key;
   if (e.orient >= 0) info.orient = e.orient;
   if (e.unasked >= 0) info.update_unasked = e.unasked == 1;
+  if (e.saver >= 0) info.battery_saver = e.saver == 1;
   portEXIT_CRITICAL(&info_mux);
   info_changed();
   // Which way up does not wait for the state machine, which holds a reload back while a dictation is in flight
@@ -684,6 +690,7 @@ static void worker_task(void *) {
       job_send_key = -1;
       job_orient = -1;
       job_unasked = -1;
+      job_saver = -1;
       ui_prefs_t p = prefs;
       if (config_load_ui_prefs(&p) == ESP_OK) {
         const bool bt_changed = p.bluetooth != prefs.bluetooth;
@@ -702,8 +709,9 @@ static void worker_task(void *) {
     const int send_key = __atomic_exchange_n(&job_send_key, -1, __ATOMIC_RELAXED);
     const int orient = __atomic_exchange_n(&job_orient, -1, __ATOMIC_RELAXED);
     const int unasked = __atomic_exchange_n(&job_unasked, -1, __ATOMIC_RELAXED);
-    const bool stored = layout >= 0 || send_key >= 0 || orient >= 0 || unasked >= 0;
-    if (stored) store_setting(layout, send_key, orient, unasked, erase_seen);
+    const int saver = __atomic_exchange_n(&job_saver, -1, __ATOMIC_RELAXED);
+    const bool stored = layout >= 0 || send_key >= 0 || orient >= 0 || unasked >= 0 || saver >= 0;
+    if (stored) store_setting(layout, send_key, orient, unasked, saver, erase_seen);
     uint32_t todo = __atomic_exchange_n(&jobs, 0, __ATOMIC_RELAXED);
     // A computer asked to flash. Whether to ask is read from the store now, not from what the screens last read
     // (info): a page that just switched "without asking" off must be obeyed at once. Asked: the question goes up.
