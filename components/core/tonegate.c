@@ -38,6 +38,13 @@ void tonegate_played(tonegate_window_t *w, int64_t write_us, int64_t tone_us, in
 
 void tonegate_dropped(tonegate_window_t *w) { settle(w); }
 
+bool tonegate_silent(const tonegate_window_t *w, int64_t now_us)
+{
+    /* until_us is TONEGATE_NEVER while a tone waits, so the count is only
+     * what says so by name. */
+    return w->waiting == 0 && now_us >= w->until_us;
+}
+
 size_t tonegate_keep(const tonegate_t *g, const int16_t *in, size_t n, int64_t last_us,
                      uint32_t period_ns, int16_t *out, int64_t *last_kept_us)
 {
@@ -82,4 +89,12 @@ uint32_t miclock_next(miclock_t *c, uint32_t done_before, uint32_t done_after, u
     c->dropped = dropped;
     c->started = true;
     return idx;
+}
+
+void miclock_restart(miclock_t *c, uint32_t done, uint32_t dropped)
+{
+    c->last     = done - 1; /* the one before the first: miclock_next() counts on from it */
+    c->dropped  = dropped;
+    c->disagree = 0;
+    c->started  = true;
 }

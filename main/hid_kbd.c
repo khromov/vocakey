@@ -643,6 +643,12 @@ static void type_task(void *arg)
             continue;
         }
 
+        /* Over Bluetooth the controller stays awake while this keys
+         * (ble_kbd.h): until the last release has gone, below. */
+        if (s_host == HID_HOST_BLE) {
+            ble_kbd_keying(true);
+        }
+
         switch (s_op) {
         case OP_SEND: send_chord(s_send_mod, s_send_key); break;
         case OP_UNDO: undo_backspaces(); break;
@@ -657,6 +663,9 @@ static void type_task(void *arg)
             if (s_held) {
                 ESP_LOGE(TAG, "the key could not be released; the next operation releases it first");
             }
+        }
+        if (s_host == HID_HOST_BLE) {
+            ble_kbd_keying(false);
         }
     }
 }

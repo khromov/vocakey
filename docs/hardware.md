@@ -183,6 +183,92 @@ tone rendered at any other rate plays at the wrong pitch, and a recording
 clocked at any other rate transcribes as gibberish. `audio_capture.c` checks
 the two rates match at compile time.
 
+## What rests while the screen is dark
+
+With Always On off the screen goes black after its time (`main/ui/ui_power.h`,
+`PW_DARK`), and three things rest with it. Wi-Fi, the Bluetooth link and USB
+stay up, and the chip itself does not sleep.
+
+- **The panel** is in Sleep In, and Halo computes a frame only 15 times a
+  second.
+- **The audio path** (`board_audio_sleep()`): both I2S channels stopped, and
+  the ES8311 in the standby its driver gives it, with the ADC, the DAC, the
+  microphone's amplifier and bias and the references powered down. The capture
+  task waits instead of reading a buffer every 5 ms. The chip's datasheet gives
+  8 mA running and microamps in standby.
+- **The touch chip's full-rate scan**: with no touch for 2 s the CST820 goes
+  over to its own low-power scan (`0xFE = 0`, Halo's `halo_touch_low_power`).
+  It no longer answers I²C then, until a touch wakes it; the touch is reported
+  as ever, a little later, and a very light, quick tap can be missed. Lit or
+  dimmed it scans at full rate.
+
+**Coming back.** A touch or a button lights the screen as before. The audio
+path is woken by whichever needs it first, the screen lighting, a recording or
+a tone, on the capture task or the beeper's and never on Halo's frame task:
+about 5 ms, nearly all of it thirteen register writes to the codec over I²C
+at 100 kHz. A BOOT press out of the dark therefore gets its tone and starts
+its recording 5 ms later than under a lit screen (the clip begins 112 ms after
+the press instead of 108: when the tone that was really played has died away,
+`core/tonegate.h`). Whether the path should be up is `core/audiopath.c`'s
+answer. The touch chip, if no finger woke it, is brought out
+of its scan by its reset pin, 170 ms during which the screen is already lit.
+
+**What stays on, and why** (all measured on the board with its own
+microphone, 8 December 2026):
+
+- **The speaker's amplifier (NS4150B).** It takes 160 ms from its enable to
+  its first sound: with it switched off in the dark, the tone of a press out of
+  the dark, and the recording behind it, would come that much later. Its
+  enable goes low while the codec powers down and straight back up. About
+  3–4 mA by its datasheet: the price of a tone that is on time.
+  `CONFIG_VOCAKEY_DARK_AMP_OFF` switches it off with the codec instead, for
+  whoever prefers the milliamps: the tone of a press out of the dark then
+  comes about 195 ms after the press instead of 15, and its recording begins
+  292 ms after it instead of 112.
+- **ALDO1**, the codec's analog rail and the microphone's supply. With the
+  rail cut for a minute, the microphone came back 700 counts off its level
+  100 ms after the wake and still 370 off at 120 ms; with it left on, 130 and
+  45. Standby already takes the chip to microamps, so the rail has next to
+  nothing left to save.
+
+**What the wake has to get right** (measured the same way):
+
+- **I2S's transmit queue is primed.** A just-started channel plays a tone
+  written at once a whole turn of its DMA buffers late, 88 ms measured, and
+  later than the tone gate takes it to be: the tone would be in the clip. One
+  sample of silence loaded before the start (`i2s_channel_preload_data()`)
+  puts the queue in order.
+- **The microphone's first 30 ms are not kept.** Powered up, the ADC takes
+  20 ms to come up (clicks of up to a fifth of full scale); then its level
+  sits about 1200 counts low, back within 600 after 60 ms, 120 after 100 ms
+  and 40 after 120 ms. With the press tone a clip starts at 112 ms anyway.
+  With the tones muted it starts 30 ms after the ADC was powered
+  (`AUDIO_WAKE_SETTLE_MS`: 33 ms after the press), however long the wake
+  itself took, and the level stage's high-pass and fade-in take out what is
+  left of the settling: under 7 counts, below the noise. The microphone's
+  channel is started last, behind the chip, and its clock is told where the
+  count stands (`miclock_restart()`), so every buffer is timed exactly even
+  if the capture task comes to it late.
+- **Every transfer to the codec is checked.** The chip is put in standby and
+  brought back register by register from `main/board.c`, which reads what the
+  standby will change before it and writes it back after. Not through the
+  driver's `enable()`: once a transfer fails, that leaves the driver's own
+  bookkeeping wrong, and drops the result of several of its writes. A
+  transfer is tried three times. A standby that stops half way still ends
+  asleep, and the next wake writes every register again. A wake that fails
+  leaves nothing running, and is tried again every 200 ms for as long as
+  something wants the path. Each of these was made to happen on the board by
+  failing transfers on purpose: the chip's 70 registers were the same before
+  and after every one.
+
+**The Bluetooth controller's modem sleep** (`CONFIG_BT_CTRL_MODEM_SLEEP`, with
+the main crystal as its sleep clock: the board has no 32 kHz crystal) is on all
+the time, not only in the dark: the controller lets go of the radio's front
+end between its events instead of holding it for as long as Bluetooth is on.
+While keys go out it is held awake (`ble_kbd_keying()`): a report handed to a
+sleeping controller can miss its connection event, and the typing bench then
+took 18.2 ms a character instead of 16.8.
+
 ## Internal RAM
 
 Internal RAM is the pool this board runs out of first. The display's DMA
