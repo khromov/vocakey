@@ -2,15 +2,16 @@
 	Between the install button and ESP Web Tools' dialog, when the port picked is a running VocaKey: it is asked to restart
 	into its bootloader, and the person taps Restart on its screen. Then the bootloader's port goes to ESP Web Tools,
 	by itself if the browser may already use it, after one more pick if not (#lib/installer.ts). InstallSection calls
-	start() with the keyboard's port.
+	start() with the keyboard's port, or buttons() where the browser cannot ask.
 -->
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { copy } from '#lib/copy.ts';
 	import type * as Installer from '#lib/installer.ts';
 
 	let { installer }: { installer: typeof Installer } = $props();
 
-	type Step = 'asking' | 'tap' | 'restarting' | 'pick' | 'timeout' | 'failed';
+	type Step = 'asking' | 'tap' | 'restarting' | 'pick' | 'timeout' | 'failed' | 'buttons';
 	/**
 	 * Set to update without asking, VocaKey leaves about a second after the request, without a question on its screen:
 	 * "Tap Restart" shows only if it is still there after this.
@@ -20,39 +21,58 @@
 	let reason = $state('');
 	let dialog: HTMLDialogElement;
 	let run: AbortController | undefined;
+	/** The last request: a run cancelled while it was being sent still has the port open for a moment. */
+	let asked: Promise<unknown> = Promise.resolve();
 
 	const t = $derived(copy.text.install.update);
+
+	// Left while it waits (the page navigated away): the waiting stops, and no dialog opens later
+	onDestroy(() => run?.abort());
 
 	export async function start(keyboard: SerialPort): Promise<void> {
 		run?.abort();
 		const current = (run = new AbortController());
+		const { signal } = current;
 		step = 'asking';
 		if (!dialog.open) dialog.showModal();
+		let grace: ReturnType<typeof setTimeout> | undefined;
+		// Listening before asking: set to update without asking, the device may be gone as soon as the request is in
+		const waiting = installer.waitForBootloader(keyboard, installer.ANSWER_MS, signal, () => {
+			clearTimeout(grace);
+			step = 'restarting';
+		});
+		waiting.catch(() => {}); // awaited below, unless the request fails first
 		try {
-			await installer.askToRestart(keyboard);
-			if (current.signal.aborted) return;
-			const grace = setTimeout(() => {
+			await asked;
+			const ask = installer.askToRestart(keyboard);
+			asked = ask.catch(() => {});
+			await ask;
+			if (signal.aborted) return;
+			grace = setTimeout(() => {
 				if (step === 'asking') step = 'tap';
 			}, GRACE_MS);
-			let port: SerialPort | null;
-			try {
-				port = await installer.waitForBootloader(keyboard, installer.ANSWER_MS, current.signal, () => {
-					clearTimeout(grace);
-					step = 'restarting';
-				});
-			} finally {
-				clearTimeout(grace);
-			}
+			const port = await waiting;
+			if (signal.aborted) return;
 			if (port) await install(port);
 			else step = 'pick';
 		} catch (err) {
-			if (current.signal.aborted) return;
+			if (signal.aborted) return;
 			if (err instanceof DOMException && err.name === 'TimeoutError') {
 				step = 'timeout';
 			} else {
 				fail(err);
 			}
+			current.abort(); // the waiting, if the request failed
+		} finally {
+			clearTimeout(grace);
 		}
+	}
+
+	/** Where this browser cannot ask (Chrome on Android): what the buttons do instead. */
+	export function buttons(): void {
+		run?.abort();
+		step = 'buttons';
+		if (!dialog.open) dialog.showModal();
 	}
 
 	async function pick() {
@@ -74,7 +94,7 @@
 			await installer.openInstallDialog(port);
 		} catch (err) {
 			fail(err);
-			dialog.showModal();
+			if (!dialog.open) dialog.showModal();
 		}
 	}
 
@@ -105,6 +125,8 @@
 		{:else if step === 'timeout'}
 			<p class="lead">{t.timeout}</p>
 			<p class="small">{t.older}</p>
+		{:else if step === 'buttons'}
+			<p class="lead">{t.noAsk}</p>
 		{:else}
 			<p class="lead">{t.failed}</p>
 			<p class="small reason">{reason}</p>
@@ -115,7 +137,7 @@
 			<button type="button" class="primary" onclick={pick}>{t.pickButton}</button>
 		{/if}
 		<button type="button" class="secondary" onclick={close}>
-			{step === 'timeout' || step === 'failed' ? t.close : t.cancel}
+			{step === 'timeout' || step === 'failed' || step === 'buttons' ? t.close : t.cancel}
 		</button>
 	</div>
 </dialog>

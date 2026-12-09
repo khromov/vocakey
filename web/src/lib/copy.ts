@@ -85,6 +85,8 @@ export interface SiteCopy {
 			timeout: string;
 			/** The port would not open, or the write failed; the browser's message follows. */
 			failed: string;
+			/** A browser that cannot ask it (Chrome on Android, over WebUSB): the buttons instead. */
+			noAsk: string;
 			cancel: string;
 			close: string;
 		};
@@ -231,6 +233,8 @@ const text: SiteCopy = {
 			pickButton: 'Continue',
 			timeout: 'VocaKey didn’t restart. It stops asking after 30 seconds. Click Install VocaKey to ask again.',
 			failed: 'Couldn’t reach VocaKey. Close any other app that uses it, and try again.',
+			noAsk:
+				'This browser can’t ask VocaKey to restart for the update. Switch it off (hold PWR until the screen goes dark), then hold BOOT, tap PWR, let go of BOOT, and click Install VocaKey again.',
 			cancel: 'Cancel',
 			close: 'Close'
 		},

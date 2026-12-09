@@ -33,13 +33,14 @@ function is(port: SerialPort, productId: number): boolean {
 
 export const isBootloader = (port: SerialPort) => is(port, BOOTLOADER);
 
+/** A running VocaKey: its keyboard's console. */
+export const isKeyboard = (port: SerialPort) => is(port, KEYBOARD);
+
 /**
- * A running VocaKey that this browser can ask to restart. Asking needs Web Serial itself, which says when ports come and
- * go. Chrome on Android installs over WebUSB instead (ESP Web Tools' fallback), so there the port goes to ESP Web Tools
- * as before.
+ * Whether this browser can ask it to restart. Asking needs Web Serial itself, which says when ports come and go. Chrome
+ * on Android installs over WebUSB instead (ESP Web Tools' fallback), which does not: there the buttons do it.
  */
-export const canAsk = (port: SerialPort) =>
-	is(port, KEYBOARD) && 'serial' in navigator && !/Android/.test(navigator.userAgent);
+export const canAsk = () => 'serial' in navigator && !/Android/.test(navigator.userAgent);
 
 /**
  * The browser's port picker, as ESP Web Tools' button opens it. If nothing is picked, ESP Web Tools' "no port picked"
@@ -65,21 +66,25 @@ export async function openInstallDialog(port: SerialPort): Promise<void> {
 	const dialog = document.createElement('ewt-install-dialog');
 	dialog.port = port;
 	dialog.manifestPath = MANIFEST;
-	dialog.addEventListener('closed', () => void port.close(), { once: true });
+	dialog.addEventListener('closed', () => void port.close().catch(() => {}), { once: true });
 	document.body.appendChild(dialog);
 }
 
 /**
- * Sends the request on the keyboard's console. Firmware from before the request never reads its console, and once the
- * console's buffer is full a write waits forever, so whatever is not sent within a second is dropped, as
- * update_mode.py drops it.
+ * Sends the request on the keyboard's console. A write is done once the browser has the bytes, not once they are sent,
+ * and closing the port throws away what is unsent: so the bytes get a moment to go out before the close, as
+ * update_mode.py gives them. And no more than a second in all: firmware from before the request never reads its
+ * console, and once the console's buffer is full a write waits forever. What is left then is dropped.
  */
 export async function askToRestart(keyboard: SerialPort): Promise<void> {
 	await keyboard.open({ baudRate: 115200 });
 	try {
 		const writer = keyboard.writable!.getWriter();
 		try {
-			const sent = await Promise.race([writer.write(REQUEST).then(() => true), sleep(1000).then(() => false)]);
+			const sent = await Promise.race([
+				writer.write(REQUEST).then(() => sleep(300).then(() => true)),
+				sleep(1000).then(() => false)
+			]);
 			if (!sent) await writer.abort().catch(() => {});
 		} finally {
 			writer.releaseLock();
@@ -90,10 +95,12 @@ export async function askToRestart(keyboard: SerialPort): Promise<void> {
 }
 
 /**
- * Waits for the keyboard to restart into its bootloader. Resolves with the bootloader's port if this page may already
- * use it: the browser remembers a port it was once allowed, and reports it as it comes. Resolves with null once the
- * keyboard has left and no such port came: picking it then needs a click (pickBootloader). Rejects with a TimeoutError
- * after `ms` with neither, or with the signal's reason. `onLeave` is called as the keyboard leaves.
+ * Waits for the keyboard to restart into its bootloader. Start it before asking: set to update without asking, the
+ * device may be gone as soon as the request is in. Resolves with the bootloader's port if this page may already use it:
+ * the browser remembers a port it was once allowed, and reports it as it comes. Only a bootloader that comes after the
+ * keyboard has left counts, not another board's. Resolves with null once the keyboard has left and no such port came:
+ * picking it then needs a click (pickBootloader). Rejects with a TimeoutError after `ms` if the keyboard never left,
+ * or with the signal's reason. `onLeave` is called as the keyboard leaves.
  */
 export function waitForBootloader(
 	keyboard: SerialPort,
@@ -106,11 +113,12 @@ export function waitForBootloader(
 		const onConnect = (event: Event) => {
 			const port = event.target as SerialPort;
 			// update_mode.py lets a new port settle before esptool opens it, and so does this
-			if (isBootloader(port)) end(() => void sleep(500).then(() => resolve(port)));
+			if (gone && isBootloader(port)) end(() => void sleep(500).then(() => resolve(port)));
 		};
 		const onDisconnect = (event: Event) => {
-			// The bootloader comes up within a second or so of the keyboard leaving
+			// The bootloader comes up within a second or so of the keyboard leaving: that wait, not the long one
 			if (event.target !== keyboard || gone) return;
+			clearTimeout(timeout);
 			gone = setTimeout(() => end(() => resolve(null)), 3000);
 			onLeave?.();
 		};

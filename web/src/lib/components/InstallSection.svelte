@@ -43,8 +43,9 @@
 		try {
 			const port = await installer.pickPort(connect);
 			if (!port) return;
-			if (installer.canAsk(port) && update) await update.start(port);
-			else await installer.openInstallDialog(port);
+			if (!installer.isKeyboard(port) || !update) await installer.openInstallDialog(port);
+			else if (installer.canAsk()) await update.start(port);
+			else update.buttons();
 		} catch (err) {
 			// As ESP Web Tools' own connect() reports these
 			alert(err instanceof Error ? err.message : String(err));
