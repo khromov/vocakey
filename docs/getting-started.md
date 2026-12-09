@@ -34,9 +34,10 @@ Both buttons are on the board's right edge: **BOOT** above the USB port, and
 download mode and try again: switch it off (hold PWR until the screen goes
 dark), then hold BOOT, tap PWR, and let go of BOOT.
 
-If the screen stays dark once the install is done, switch the board off and on:
-hold PWR for six seconds, then tap it. Without a battery, unplugging the cable
-and plugging it in again does the same.
+A couple of seconds after the installer says the install is complete, the
+board starts VocaKey by itself. If the screen stays dark, switch the board off
+and on: hold PWR for six seconds, then tap it. Without a battery, unplugging the
+cable and plugging it in again does the same.
 
 ## 2. Set it up
 

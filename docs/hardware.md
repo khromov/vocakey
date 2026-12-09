@@ -476,7 +476,11 @@ BOOT while it comes back on:
 Then flash. The browser installer needs the buttons too. `tools/flash.sh` passes
 `--after watchdog-reset`: a USB-Serial-JTAG reset is only a *core* reset and
 does not re-sample the strapping pins, so without it the chip can get stuck in
-download mode.
+download mode. The browser installer gets out the same way. ESP Web Tools would
+end with that RTS reset, so the site puts `web/src/lib/install-reset.ts` in its
+place. It arms the same RTC watchdog, set to fire about two seconds later: the
+installer still reopens the port to say the install is complete, and the board
+starts its new firmware just after.
 
 **What a flash writes.** `tools/flash.sh` writes what `idf.py flash` would:
 the parts `build/flash_args` lists, each at its own offset. They are the
