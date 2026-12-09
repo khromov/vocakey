@@ -202,6 +202,40 @@ TEST_MAIN("sm", {
     CHECK_EQ_INT(o.next, ST_UPLOADING);
     CHECK_EQ_INT(o.actions, ACT_NONE);
 
+    /* --- an endpoint or key the device cannot read (core/cfgread.h): nothing is recorded, so nothing goes out --- */
+    g = all_ready();
+    g.upload_refused = true;
+    /* A press: the error tone and why, from idle and from the error screen, and no recording */
+    o = sm_step(ST_IDLE_READY, EV_BTN_PRESS, &g);
+    CHECK_EQ_INT(o.next, ST_IDLE_READY);
+    CHECK_EQ_INT(o.actions, ACT_HINT_NOT_READY);
+    o = sm_step(ST_ERROR, EV_BTN_PRESS, &g);
+    CHECK_EQ_INT(o.next, ST_ERROR);
+    CHECK_EQ_INT(o.actions, ACT_HINT_NOT_READY);
+    /* The press that may be a tap for Send: silent, and the Send still goes */
+    o = sm_step(ST_IDLE_READY, EV_BTN_PRESS_QUIET, &g);
+    CHECK_EQ_INT(o.next, ST_IDLE_READY);
+    CHECK_EQ_INT(o.actions, ACT_NONE);
+    o = sm_step(ST_IDLE_READY, EV_SEND, &g);
+    CHECK_EQ_INT(o.next, ST_SENDING);
+    CHECK(o.actions & ACT_SEND_KEY);
+    o = sm_step(ST_IDLE_READY, EV_UNDO, &g);
+    CHECK(o.actions & ACT_UNDO);
+    /* A phrase needs no upload */
+    o = sm_step(ST_IDLE_READY, EV_PHRASE, &g);
+    CHECK_EQ_INT(o.next, ST_SENDING);
+    CHECK(o.actions & ACT_PHRASE);
+    /* The network and the computer coming back still make the device ready: it is a press that is refused */
+    o = sm_step(ST_NOT_READY, EV_WIFI_UP, &g);
+    CHECK_EQ_INT(o.next, ST_IDLE_READY);
+    /* A save applies as it always does; with the endpoint set again, a press records */
+    o = sm_step(ST_IDLE_READY, EV_SETTINGS_CHANGED, &g);
+    CHECK(o.actions & ACT_CONFIG_RELOAD);
+    g.upload_refused = false;
+    o = sm_step(ST_IDLE_READY, EV_BTN_PRESS, &g);
+    CHECK_EQ_INT(o.next, ST_RECORDING);
+    CHECK(o.actions & ACT_REC_START);
+
     /* --- max duration uploads immediately and swallows the late release --- */
     g = all_ready();
     o = sm_step(ST_RECORDING, EV_REC_MAX, &g);

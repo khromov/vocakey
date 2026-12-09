@@ -32,6 +32,14 @@ That is not a bug. It is the result of a deliberate choice:
   leaves your hands. It clears the whole NVS namespace (credentials, endpoint,
   settings PIN, phrases, the device's own preferences) and forgets every
   paired Bluetooth computer.
+- **An install from the website keeps all of that**, unless **Erase device**
+  is ticked in the installer. An update is meant to keep your settings, but a
+  board installed over without the erase also keeps the last owner's Wi-Fi
+  password, API key, settings PIN and Bluetooth pairing. Paired, it types into
+  their computer whenever it is in range. So tick **Erase device** when you
+  give a board away without erasing it first, and the first time you install
+  on a board that is new to you: second-hand, borrowed, or one that ran other
+  firmware.
 - **A settings file is the key too.** **Export settings** on the settings page
   writes the Wi-Fi password and the API key into the file as plain text (see
   [The settings file](#the-settings-file)). Keep it where you would keep the
@@ -303,6 +311,7 @@ both the Wi-Fi password and the key in plaintext.
 | In Bluetooth range of a device with nothing paired (new, or just erased) and Bluetooth on | **Can pair, and then receives every dictation** instead of your computer, until you forget the pairing. Cannot once a computer is paired, except in the three minutes after power-on or after **Pair a computer**. See Bluetooth above. |
 | The computer the device is plugged into (or software on it) | Can read the log. Can ask the device to restart into its bootloader, to be flashed: once the device is up, it restarts only if someone at the device taps **Restart**. **In the second or two after the device is switched on, can reset it into its bootloader without asking** (the chip's own USB port, above). **With "Update firmware without asking" on, can flash it at any time.** Once it has flashed the device, can make it type anything into the next computer, or read the stored key and Wi-Fi password. Cannot control the screen or read it. |
 | Holding the device for 60 seconds with a USB cable | **Has your API key and endpoint.** |
+| Given or sold a board you did not erase | **Has your Wi-Fi password, API key and settings PIN**, and the board is still paired to your computer, even after they install VocaKey on it again, unless they tick **Erase device**. |
 | Holding a settings file you exported | **Has your Wi-Fi password and API key.** Not the Bluetooth pairing, which is never in the file, so cannot pose as the keyboard to your computer. |
 | Holding the device, flash encryption enabled | Does not have the key. Not implemented; see above. |
 

@@ -60,6 +60,8 @@ export interface SiteCopy {
 			notAllowed: string;
 			noScript: string;
 			cable: string;
+			/** The installer's own question before it writes (ESP Web Tools' "Erase device" box), named as it shows it. */
+			erase: string;
 			updating: string;
 		};
 		/** Under the setup step: where every step is spelled out. Links the guide (LINKED.guide). */
@@ -188,6 +190,8 @@ const text: SiteCopy = {
 			notAllowed: 'The install page needs https.',
 			noScript: 'Installing needs JavaScript, in Chrome or Edge on a computer.',
 			cable: 'You need a USB-C cable that carries data.',
+			erase:
+				'The installer asks whether to erase the device first. Leave “Erase device” unticked to keep your settings. Tick it to start fresh, and on a board that is new to you: new, second-hand, or one that ran other firmware.',
 			updating:
 				'Updating? Switch it off (hold PWR until the screen goes dark), then hold BOOT, tap PWR, let go of BOOT, and install.'
 		},

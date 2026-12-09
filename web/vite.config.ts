@@ -13,8 +13,8 @@ export default defineConfig({
 				runes: ({ filename }) =>
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
-			// One prerendered page. The firmware image that static/manifest.json points at is added by CI
-			// (and tools/release.sh) after the build, so the prerenderer must not try to follow it.
+			// One prerendered page. The firmware parts that static/manifest.json points at are added by CI
+			// (and tools/release.sh) after the build, so the prerenderer must not try to follow them.
 			adapter: adapter({ strict: true }),
 			paths: { base, relative: true },
 			prerender: {

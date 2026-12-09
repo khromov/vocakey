@@ -28,6 +28,7 @@ test/host/test_phrases
 test/host/test_updreq
 test/host/test_menukey
 test/host/test_devname
+test/host/test_cfgread
 test/host/test_cleanup_equiv
 test/host/test_cleanup_equiv_o2
 test/host/gen_fixtures
@@ -35,7 +36,7 @@ test/host/gen_fixtures
 
 .DS_Store
 
-# CI and tools/release.sh build the merged image; it is never committed
+# CI and tools/release.sh put the installer's parts and the merged image there; never committed
 web/static/firmware/*.bin
 # and where release.sh put it before the SvelteKit site; older checkouts may still have one
 web/firmware/

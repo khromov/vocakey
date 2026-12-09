@@ -2,7 +2,7 @@ node_modules
 /.svelte-kit
 /build
 
-# CI (and tools/release.sh) put the merged firmware image here; it is never committed
+# CI (and tools/release.sh) put the installer's firmware parts and the merged image here; never committed
 /static/firmware/*.bin
 
 .DS_Store

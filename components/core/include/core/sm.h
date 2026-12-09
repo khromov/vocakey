@@ -75,6 +75,9 @@ typedef struct {
     bool usb_mounted;
     bool clip_usable; /* long enough, and not silence */
     bool has_pending; /* dictations typed since the last Send, so Send and Undo act */
+    /* The stored endpoint or key cannot be read (core/cfgread.h): a press says
+     * so and records nothing, since nothing may be uploaded. */
+    bool upload_refused;
     uint32_t wifi_retries;
 } sm_guards_t;
 

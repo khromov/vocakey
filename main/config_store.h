@@ -18,6 +18,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/cfgread.h"
 #include "core/phrases.h"
 #include "esp_err.h"
 
@@ -101,12 +102,21 @@ typedef struct {
      * computer the keyboard is plugged into can then flash it. Set on the
      * device (Settings, Updates) or on the settings page. */
     bool update_unasked;
+    /* The string fields stored but not readable here (CFGREAD_*, core/cfgread.h):
+     * longer than their field, written by other firmware. Each is left empty, the
+     * key too while the endpoint is unreadable, and nothing is uploaded while
+     * either is (cfgread_upload_refusal). A save leaves each stored as it is
+     * while it is still empty. Set by config_load(); never stored. */
+    unsigned unreadable;
 } app_config_t;
 
-/* Reads NVS into *cfg. Missing keys yield empty strings, not an error.
+/* Reads NVS into *cfg. Missing keys yield empty strings, not an error, and so
+ * do values too long for their field (marked in cfg->unreadable).
  * On first boot, seeds NVS from main/secrets.h if that file exists. */
 esp_err_t config_load(app_config_t *cfg);
 
+/* Writes every field, but a field marked in cfg->unreadable that is still
+ * empty: that one stays stored as it is (cfgread_save_keeps). */
 esp_err_t config_save(const app_config_t *cfg);
 
 /* A load, an edit and a save under one hold of the lock: edit() is handed
@@ -127,7 +137,9 @@ esp_err_t config_update(config_edit_fn edit, void *arg, uint32_t erase_count);
 bool config_is_provisioned(const app_config_t *cfg);
 
 /* Older NVS records predate configurable backends. Empty URL/model fields map
- * to the OpenAI defaults so firmware upgrades preserve existing behaviour. */
+ * to the OpenAI defaults so firmware upgrades preserve existing behaviour. An
+ * unreadable URL is empty too, but is no such record: check
+ * cfgread_upload_refusal(cfg->unreadable) before sending anything to it. */
 const char *config_stt_url(const app_config_t *cfg);
 const char *config_stt_model(const app_config_t *cfg);
 
