@@ -1,11 +1,11 @@
 #include "core/sleepgate.h"
 #include "test_util.h"
 
-/* On its battery, the screen black, nothing held, no computer ever seen: the
- * state that sleeps. */
+/* Battery saver on, on its battery, the screen black, nothing held, no
+ * computer ever seen: the state that sleeps. */
 static sleepgate_in_t dark(void)
 {
-    sleepgate_in_t in = {.dark = true, .usb_bus_ms = UINT32_MAX};
+    sleepgate_in_t in = {.saver = true, .dark = true, .usb_bus_ms = UINT32_MAX};
     return in;
 }
 
@@ -27,6 +27,43 @@ TEST_MAIN("sleepgate", {
         /* How long ago the power went does not matter */
         in.usb_power_ms = 100;
         CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_SLEEP);
+    }
+
+    /* --- Battery saver off (the default): never, and never quiet, whatever else holds --- */
+    {
+        sleepgate_in_t in = dark();
+        in.saver = false;
+        CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_OFF);
+        CHECK(!sleepgate_quiet(&in));
+        /* Nothing set at all: what the gate holds before it is told anything */
+        in = (sleepgate_in_t){0};
+        CHECK_EQ_INT(sleepgate(&in), SLEEPGATE_OFF);
+        CHECK(!sleepgate_quiet(&in));
+        /* Every combination of the rest, at each side of the wait after new power and after a computer showed */
+        static const uint32_t MS[] = {0, SLEEPGATE_USB_SETTLE_MS - 1, SLEEPGATE_USB_SETTLE_MS, UINT32_MAX};
+        int asked = 0, slept_on = 0;
+        for (int bits = 0; bits < 32; bits++) {
+            for (int p = 0; p < 4; p++) {
+                for (int b = 0; b < 4; b++) {
+                    in = (sleepgate_in_t){
+                        .dark         = bits & 1,
+                        .held         = bits & 2,
+                        .usb_host     = bits & 4,
+                        .usb_power    = bits & 8,
+                        .usb_ignored  = bits & 16,
+                        .usb_power_ms = MS[p],
+                        .usb_bus_ms   = MS[b],
+                    };
+                    const bool off = sleepgate(&in) == SLEEPGATE_OFF && !sleepgate_quiet(&in);
+                    /* ...and switched on, the same inputs get the answer they always got: never this one */
+                    in.saver = true;
+                    asked += off && sleepgate(&in) != SLEEPGATE_OFF;
+                    slept_on += sleepgate(&in) == SLEEPGATE_SLEEP;
+                }
+            }
+        }
+        CHECK_EQ_INT(asked, 32 * 4 * 4);
+        CHECK(slept_on > 0);
     }
 
     /* --- lit or dimmed: never, whatever else holds --- */

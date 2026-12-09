@@ -2,6 +2,9 @@
 
 sleepgate_t sleepgate(const sleepgate_in_t *in)
 {
+    if (!in->saver) {
+        return SLEEPGATE_OFF;
+    }
     if (!in->dark) {
         return SLEEPGATE_LIT;
     }
@@ -40,6 +43,7 @@ const char *sleepgate_name(sleepgate_t why)
 {
     switch (why) {
     case SLEEPGATE_SLEEP: return "may sleep";
+    case SLEEPGATE_OFF: return "Battery saver is off";
     case SLEEPGATE_LIT: return "the screen is lit";
     case SLEEPGATE_USB_HOST: return "a computer on USB";
     case SLEEPGATE_USB_NEW: return "a computer may be enumerating";

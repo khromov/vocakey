@@ -7,6 +7,9 @@
  * controller has no clock, a computer that talks to the keyboard gets no
  * answer, and nothing on the bus can wake the chip. So:
  *
+ *   - not unless the owner asked for it: "Battery saver" in the settings, off
+ *     by default. Off, the answer is never, and it is never quiet either
+ *     (below): the firmware then runs as it did before it could sleep;
  *   - not while the screen is lit or dimmed: dark only;
  *   - not while a computer has the keyboard on the cable, suspended or not (a
  *     computer that wakes up resumes the bus, and would find nobody);
@@ -47,6 +50,7 @@
 #define SLEEPGATE_USB_SETTLE_MS 5000
 
 typedef struct {
+    bool saver;            /* "Battery saver" is switched on (app_config_t.battery_saver) */
     bool dark;             /* the screen is black: the panel is asleep */
     bool held;             /* a hardware button is down, or its press not yet dealt with */
     bool usb_host;         /* a computer has the keyboard (above) */
@@ -58,6 +62,7 @@ typedef struct {
 
 typedef enum {
     SLEEPGATE_SLEEP,    /* nothing is in the way */
+    SLEEPGATE_OFF,      /* Battery saver is off */
     SLEEPGATE_LIT,      /* the screen is lit or dimmed */
     SLEEPGATE_USB_HOST, /* a computer has the keyboard */
     SLEEPGATE_USB_NEW,  /* the cable has just got power, or a computer just showed on the bus: one may be enumerating */
