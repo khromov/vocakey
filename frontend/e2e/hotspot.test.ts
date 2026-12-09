@@ -906,6 +906,44 @@ describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Battery saver', () => {
     expect((await stored(AP)).saver).toBe(1);
   });
 
+  test('a file without the setting, imported over one that has it or over an edit, leaves the device its own', async () => {
+    await saveDirect(SET_UP_BODY); // the device has it off
+    await load();
+    const notes = () => until('the notes', `document.querySelectorAll('#xm p').length > 0`);
+    // File A switches it on; then file B, from before the setting, replaces A before anything is saved
+    await chooseFile(settingsFile((f) => (f.display.batterySaver = true)));
+    await notes();
+    expect(await prop<boolean>('#bsv', 'checked')).toBe(true);
+    await chooseFile(settingsFile());
+    await notes();
+    expect(await prop<boolean>('#bsv', 'checked')).toBe(false); // as the device has it
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(
+      'ssid=Cabin&pass=pine%20cones&url=https%3A%2F%2Fstt.example.com%2Fv1%2Faudio%2Ftranscriptions' +
+        '&model=whisper-1&lang=de&key=sk-file-1&insecure=1&unasked=0&layout=de&sendkey=2' +
+        '&ph0=Bis%20gleich!&ph1=Danke%20%26%20tsch%C3%BCss&' +
+        EMPTY_PHRASES.replace('ph0=&ph1=&', '') +
+        '&orient=1&bright=2&aon=0&dim=0&beep=0&ble=0',
+    );
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).saver).toBe(0);
+    // The same over a switch thrown by hand, on a device that has it on
+    await saveDirect(SET_UP_BODY + '&saver=1');
+    await load();
+    await page.click('#bsv'); // off, here
+    expect(await prop<boolean>('#bsv', 'checked')).toBe(false);
+    await chooseFile(settingsFile());
+    await notes();
+    expect(await prop<boolean>('#bsv', 'checked')).toBe(true);
+    posts.length = 0;
+    await page.click('#sb');
+    const body = await posted('/save');
+    expect(body).toEndWith('&orient=1&bright=2&aon=0&dim=0&beep=0&ble=0');
+    expect(body).not.toContain('saver');
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).saver).toBe(1);
+  });
+
   test('a settings file from before the setting imports as ever, and leaves it as it is', async () => {
     await saveDirect(SET_UP_BODY + '&saver=1');
     await load();
