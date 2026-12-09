@@ -482,7 +482,7 @@ withFile('hotspot: the settings file', () => {
       },
       keyboard: { layout: 'de', sendKey: 'shift-enter' },
       phrases: ['Hi there', 'Bye'],
-      display: { rotation: 'auto', brightness: 6, alwaysOn: true, dimAfterSeconds: 30 },
+      display: { rotation: 'auto', brightness: 6, alwaysOn: true, dimAfterSeconds: 30, batterySaver: false },
       sound: { volume: 65 },
       bluetooth: { on: true },
       updates: { withoutAsking: true },
@@ -799,5 +799,128 @@ withFile('hotspot: the settings file', () => {
     expect(await text('#xd')).toBe('');
     expect(await page.$('#xw')).toBe(null);
     expect(await visible('#xj')).toBe(false);
+  });
+});
+
+// Not on the old page (E2E_ROOT), which had no such switch.
+describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Battery saver', () => {
+  const NOTE =
+    'Lets the device sleep while the screen is off (Always On off), so the battery lasts longer; if waking it, touch ' +
+    'or USB misbehave, switch it off.';
+
+  test('off unless switched on, with its note; sent only when it was changed here, on or off', async () => {
+    await load();
+    expect(await visible('#bs')).toBe(true);
+    expect(await prop<boolean>('#bsv', 'checked')).toBe(false);
+    expect(await text('#bsh')).toBe(NOTE);
+    // Left alone, a save says nothing of it: the device keeps what it has (off, on a new one)
+    await page.type('#ssid', 'Net');
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(
+      `ssid=Net&pass=&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&lang=&key=&layout=us&sendkey=0&${EMPTY_PHRASES}&orient=0`,
+    );
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).saver).toBe(0);
+    // Switched on: sent, after the rotation, and stored
+    await load();
+    await page.click('#bsv');
+    posts.length = 0;
+    await page.click('#sb');
+    expect(await posted('/save')).toEndWith('&orient=0&saver=1');
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).saver).toBe(1);
+    // The page shows it on, with the same note, and switched off here it is sent as off
+    await load();
+    expect(await prop<boolean>('#bsv', 'checked')).toBe(true);
+    expect(await text('#bsh')).toBe(NOTE);
+    await page.click('#bsv');
+    posts.length = 0;
+    await page.click('#sb');
+    expect(await posted('/save')).toEndWith('&orient=0&saver=0');
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).saver).toBe(0);
+  });
+
+  test('a page opened before the device changed it does not change it back', async () => {
+    await saveDirect(`ssid=Net&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&saver=1`);
+    await load(); // on, as this page shows it
+    expect(await prop<boolean>('#bsv', 'checked')).toBe(true);
+    // Meanwhile it is switched off elsewhere (the device's own switch; here the mock, as a save would)
+    await saveDirect(`ssid=Net&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&saver=0`);
+    expect((await stored(AP)).saver).toBe(0);
+    // A save from the old page, about something else, leaves it off: the field is not sent
+    await retype('#lang', 'sv');
+    await page.click('#sb');
+    expect(await posted('/save')).not.toContain('saver');
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).saver).toBe(0);
+  });
+
+  test('the device refuses anything but 0 or 1, and keeps what it has', async () => {
+    await saveDirect(`ssid=Net&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&saver=1`);
+    for (const bad of ['2', 'on', '']) {
+      const r = await fetch(`${AP}/save`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `ssid=Net&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&saver=${bad}`,
+      });
+      expect(r.status).toBe(400);
+      expect(await r.text()).toBe('The form arrived malformed.');
+    }
+    expect((await stored(AP)).saver).toBe(1);
+  });
+
+  test('the settings file: written as on or off, and set by a file that has it', async () => {
+    await saveDirect(SET_UP_BODY + '&saver=1');
+    await load();
+    await catchDownloads();
+    await page.click('#xe');
+    await page.click('#xo');
+    await untilText('#xd', SAVED_FILE);
+    const [file] = await downloaded();
+    expect(JSON.parse(file.text).display).toEqual({
+      rotation: 'auto',
+      brightness: 6,
+      alwaysOn: true,
+      dimAfterSeconds: 30,
+      batterySaver: true,
+    });
+    // A file that says off, on a device that has it on: the switch follows the file, and the save sends it
+    await chooseFile(settingsFile((f) => (f.display.batterySaver = false)));
+    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
+    expect(await prop<boolean>('#bsv', 'checked')).toBe(false);
+    posts.length = 0;
+    await page.click('#sb');
+    expect(await posted('/save')).toEndWith('&orient=1&saver=0&bright=2&aon=0&dim=0&beep=0&ble=0');
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).saver).toBe(0);
+    // ...and one that says on
+    await load();
+    await chooseFile(settingsFile((f) => (f.display.batterySaver = true)));
+    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
+    expect(await prop<boolean>('#bsv', 'checked')).toBe(true);
+    posts.length = 0;
+    await page.click('#sb');
+    expect(await posted('/save')).toEndWith('&orient=1&saver=1&bright=2&aon=0&dim=0&beep=0&ble=0');
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).saver).toBe(1);
+  });
+
+  test('a settings file from before the setting imports as ever, and leaves it as it is', async () => {
+    await saveDirect(SET_UP_BODY + '&saver=1');
+    await load();
+    // settingsFile() is such a file: its display has no batterySaver
+    expect(JSON.parse(settingsFile()).display.batterySaver).toBeUndefined();
+    await chooseFile(settingsFile());
+    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
+    expect(await text('#xr')).toBe('');
+    expect(await prop<boolean>('#bsv', 'checked')).toBe(true); // as the device has it
+    posts.length = 0;
+    await page.click('#sb');
+    const body = await posted('/save');
+    expect(body).toEndWith('&orient=1&bright=2&aon=0&dim=0&beep=0&ble=0');
+    expect(body).not.toContain('saver');
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).saver).toBe(1);
   });
 });

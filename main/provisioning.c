@@ -442,10 +442,10 @@ static esp_err_t send_config(httpd_req_t *req)
     send_cfg_field(req, "pass", s_stored.wifi_pass);
     char flags[128];
     snprintf(flags, sizeof(flags),
-             "\"sendkey\":%d,\"orient\":%d,\"insecure\":%d,\"unasked\":%d,\"has_pass\":%d,\"has_key\":%d,"
-             "\"lan\":%d",
+             "\"sendkey\":%d,\"orient\":%d,\"insecure\":%d,\"unasked\":%d,\"saver\":%d,\"has_pass\":%d,"
+             "\"has_key\":%d,\"lan\":%d",
              (int)s_stored.send_key, (int)s_stored.orientation, s_stored.stt_insecure ? 1 : 0,
-             s_stored.update_unasked ? 1 : 0,
+             s_stored.update_unasked ? 1 : 0, s_stored.battery_saver ? 1 : 0,
              s_stored.wifi_pass[0] ? 1 : 0, s_stored.api_key[0] ? 1 : 0, s_lan ? 1 : 0);
     memset(&s_stored, 0, sizeof(s_stored));
     httpd_resp_sendstr_chunk(req, flags);
@@ -880,6 +880,12 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
      * its next save. */
     char unaskv[8];
     const int nunask = form_get(body, len, "unasked", unaskv, sizeof(unaskv));
+    /* "Battery saver": as "unasked", and for its reason: sent only when it
+     * was changed on the page, "1" or "0", and absent (also a page cached
+     * from firmware without it) keeps what is stored. Anything else is a
+     * malformed form. */
+    unsigned saver = 0;
+    const int nsaver = form_get_uint(body, len, "saver", 1, &saver);
 
     /* One digit of send_key_t. A missing or bogus value falls back to Enter,
      * which is what cfg was zeroed to -- a bad dropdown must not block saving
@@ -956,7 +962,7 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     } else if (nlang == FORMDEC_BAD) {
         refused = "The language code is too long.";
     } else if (nlayout == FORMDEC_BAD || nclear == FORMDEC_BAD || nclearpass == FORMDEC_BAD ||
-               nins == FORMDEC_BAD || nunask == FORMDEC_BAD || prefs_bad) {
+               nins == FORMDEC_BAD || nunask == FORMDEC_BAD || nsaver == FORMDEC_BAD || prefs_bad) {
         refused = "The form arrived malformed.";
     } else if (nph == PHRASES_TOO_LONG) {
         /* The page refuses this itself, with the same bar; what gets here is
@@ -1010,6 +1016,7 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
         memcpy(cfg.api_key, s_stored.api_key, sizeof(cfg.api_key));
     }
     cfg.update_unasked = nunask == FORMDEC_NOT_FOUND ? s_stored.update_unasked : strcmp(unaskv, "1") == 0;
+    cfg.battery_saver = nsaver == FORMDEC_NOT_FOUND ? s_stored.battery_saver : saver == 1;
     /* On the LAN, a new network means rejoining; anything else applies in place. */
     const bool wifi_changed = strcmp(cfg.wifi_ssid, s_stored.wifi_ssid) != 0 ||
                               strcmp(cfg.wifi_pass, s_stored.wifi_pass) != 0;
