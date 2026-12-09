@@ -39,7 +39,7 @@ static uint32_t upd_quiet_until;     // halo_ms() until which requests are not a
 static bool upd_restarting;          // Restart was tapped: the worker is restarting the device
 static HaloSpring upd_show;          // 0 — not there, 1 — up
 static bool upd_up;                  // the layer is what this frame shows
-static Item upd_title, upd_line1, upd_line2, upd_line3;
+static Item upd_title, upd_line1, upd_line2, upd_line3, upd_line4;
 static Button upd_yes, upd_no;
 
 // Every frame, before the brightness: a request opens the question, unless one is up already (it stays as it is, its
@@ -97,6 +97,9 @@ static void upd_update(float dt) {
     label(upd_line2, v, t24, MID24, "install new firmware", 172, TEXT, a);
     label(upd_line3, v, t20, MID20, "Only if you started it", 214, DIM, a);
   }
+  // The panel keeps this frame while the ROM bootloader waits for the computer: nothing runs there to read a button,
+  // but the power chip still switches the device off on a held PWR
+  label(upd_line4, v, t20, MID20, "To cancel, hold PWR", 284, DIM, upd_restarting ? a : 0);
   // Well apart: 44 pixels between the pills, and between their touch areas (button_update, 6 beyond each) a band
   // that is neither. A finger aimed at one lands on the other otherwise (14 apart, it did)
   const float b = asking ? a : 0;
@@ -106,5 +109,6 @@ static void upd_update(float dt) {
 
 static void upd_draw() {
   halo_item_draw(upd_title), halo_item_draw(upd_line1), halo_item_draw(upd_line2), halo_item_draw(upd_line3);
+  halo_item_draw(upd_line4);
   button_draw(upd_yes), button_draw(upd_no);
 }
