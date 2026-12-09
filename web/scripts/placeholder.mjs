@@ -12,8 +12,8 @@
 //   node scripts/placeholder.mjs http://localhost:5173/placeholder/
 //
 // It writes, in src/lib/stage/placeholder/: intro.webp, the intro's first frame, and rest.webp, the hero pose at rest
-// (the first frame with reduced motion), both with the screen dark, and box.json, the images' size in device heights
-// and in px.
+// (the first frame with reduced motion), both with the screen on Ready, and box.json, the images' size in device
+// heights and in px. Run it again too when boot's still changes (tools/site_screens.py).
 // Headless Chromium has no GPU, so WebGL runs on SwiftShader (software): slow, but the same picture every time.
 import { chromium } from 'playwright';
 import { mkdirSync, writeFileSync } from 'node:fs';

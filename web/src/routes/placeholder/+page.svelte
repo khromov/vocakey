@@ -2,13 +2,15 @@
 	The device placeholder's photo booth (DevicePlaceholder.svelte shows what it takes). scripts/placeholder.mjs opens it
 	and reads window.__placeholder once the page has data-ready.
 
-	It renders the real 3D stage twice, at the size and framing of a phone's portrait stage scaled up, with the screen
-	dark as it is before the stage powers it on: the intro's first frame, which is the stage's first frame, and the hero
-	pose at rest, which is its first frame with reduced motion. It crops both to one box centred on the device's centre,
-	the place the layout rule puts the device, measured in device heights, and encodes them as WebP with alpha.
+	It renders the real 3D stage twice, at the size and framing of a phone's portrait stage scaled up, with the screen on
+	and at rest on Ready, as the stage's first frame has it: the intro's first frame, which is the stage's first frame,
+	and the hero pose at rest, which is its first frame with reduced motion. It crops both to one box centred on the
+	device's centre, the place the layout rule puts the device, measured in device heights, and encodes them as WebP
+	with alpha.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { createScreenPlayer } from '#lib/screen/player.ts';
 	import type { ScreenPlayer } from '#lib/screen/types.ts';
 	import { CASE } from '#lib/stage/device.ts';
 	import { framing } from '#lib/stage/framing.ts';
@@ -23,7 +25,7 @@
 	 * for the device), and soft on a large screen at 2×, for the moment before the 3D takes over there.
 	 */
 	const SIZE = 600;
-	/** WebP quality. Most of the bytes are the alpha (the shadow's), which the encoder keeps lossless whatever this is. */
+	/** WebP quality. Much of the size is the alpha (the shadow's), which the encoder keeps lossless whatever this is. */
 	const QUALITY = 0.8;
 	/** Room left round the device and its shadow, in device heights. */
 	const MARGIN = 0.02;
@@ -39,27 +41,6 @@
 
 	let host: HTMLDivElement;
 	let ready = $state(false);
-
-	/** A dark screen, as the player's is before the stage switches it on. Never ready, so it stays dark. */
-	function darkScreen(): ScreenPlayer {
-		const canvas = document.createElement('canvas');
-		canvas.width = 736;
-		canvas.height = 896;
-		const g = canvas.getContext('2d')!;
-		g.fillStyle = '#000';
-		g.fillRect(0, 0, canvas.width, canvas.height);
-		return {
-			canvas,
-			ready: new Promise(() => {}),
-			powerOn() {},
-			update: () => false,
-			scene: 'boot',
-			time: 0,
-			marks: {},
-			still: () => '',
-			dispose() {}
-		};
-	}
 
 	/** Copies the stage's canvas now, while its drawing buffer still holds the frame just rendered. */
 	function grab(src: HTMLCanvasElement): HTMLCanvasElement {
@@ -100,8 +81,29 @@
 	}
 
 	onMount(() => {
+		// The screen as the stage's first frame shows it: on, at rest on the first scene (boot's Ready). Reduced motion
+		// loads only the stills, and comes to the same picture.
+		const screen = createScreenPlayer({ reducedMotion: true });
+		let gone = false;
+		screen.ready.then(() => {
+			if (gone) return;
+			screen.powerOn();
+			screen.update(0, 0);
+			if (screen.scene !== 'boot' || screen.time === 0) {
+				(window as CaptureWindow).__placeholderError = "the screen's still did not load";
+				return;
+			}
+			capture(screen);
+		});
+		return () => {
+			gone = true;
+			screen.dispose();
+		};
+	});
+
+	function capture(screen: ScreenPlayer): void {
 		const stage = createStage(host, {
-			player: darkScreen(),
+			player: screen,
 			getChapter: () => 0,
 			reducedMotion: false,
 			manual: true
@@ -156,7 +158,7 @@
 		};
 		(window as CaptureWindow).__placeholder = { box: { w, h, width, height }, images };
 		ready = true;
-	});
+	}
 </script>
 
 <svelte:head>

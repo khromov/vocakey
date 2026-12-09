@@ -6,9 +6,10 @@
 //
 // It starts only once the shaders are compiled (compileAsync): with KHR_parallel_shader_compile the browser compiles
 // them in parallel, off the main thread, where the first render would otherwise compile them one by one and freeze
-// the page while it did (a quarter to half a second on an M3 laptop, more on a phone). The first frame is the intro's
-// first pose, which the page's placeholder (DevicePlaceholder.svelte) has shown meanwhile, so the 3D takes over from
-// it unseen.
+// the page while it did (a quarter to half a second on an M3 laptop, more on a phone). It also waits for the screen to
+// be able to come on (player.ready, a still of a few kB). The first frame is then the intro's first pose with the
+// screen at Ready, which the page's placeholder (DevicePlaceholder.svelte) has shown meanwhile, so the 3D takes over
+// from it unseen.
 import {
 	CanvasTexture,
 	DirectionalLight,
@@ -56,7 +57,7 @@ export interface StageOptions {
 	/**
 	 * Only the placeholder's capture passes this (routes/placeholder/, for scripts/placeholder.mjs): the stage runs no
 	 * loop of its own and renders only when draw() is called. Its clock stays at 0, so draw() renders the intro's first
-	 * frame, or with reduced motion the hero pose at rest.
+	 * frame, or with reduced motion the hero pose at rest. The screen shows whatever the player's canvas has.
 	 */
 	manual?: boolean;
 }
@@ -85,7 +86,7 @@ const ELEVATION = 7 * DEG;
 /** The floor, below the device's centre: the device floats this far above it at rest. */
 const FLOOR_Y = -(CASE.h / 2 + 6);
 
-/** The intro: a spin into the hero pose, then the screen wakes up. Seconds. */
+/** The intro: a spin into the hero pose, the screen on from the start. Seconds. */
 const INTRO = 2.4;
 /**
  * Before the spin, the intro's first pose holds this long: the placeholder's pose, so the 3D takes over from the
@@ -95,13 +96,13 @@ const INTRO = 2.4;
  */
 const INTRO_HOLD = 0.3;
 /**
- * The loop starts this long after the shaders were sent to compile even if they have not all said they are done (a
- * driver that never answers): the first render then compiles what is left, as it would without compileAsync.
+ * The loop starts this long after the stage is built even if the shaders have not all said they are compiled (a driver
+ * that never answers) or the screen's still has not come: the first render then compiles what is left, as it would
+ * without compileAsync, and the screen comes on when it can.
  */
-const COMPILE_WAIT_MS = 3000;
+const START_WAIT_MS = 3000;
 /** When the spin has visibly settled (its turn is 99.9 % done by then): onSettled fires. */
 const INTRO_SETTLED = 2.0;
-const POWER_ON_AT = 1.55;
 /** Pose damping while the scroll scrubs it, per second. (Reduced motion cuts from pose to pose instead.) */
 const FOLLOW = 5.5;
 
@@ -245,8 +246,8 @@ function startStage(
 	let pageVisible = !document.hidden;
 	let shown = false;
 	let destroyed = false;
-	/** The shaders have compiled (or COMPILE_WAIT_MS has passed): the loop may run. */
-	let compiled = false;
+	/** The shaders have compiled and the screen can come on (or START_WAIT_MS has passed): the loop may run. */
+	let startable = false;
 	/** The devicePixelRatio the canvas was last sized for. */
 	let ratio = 0;
 	const aim = new Vector3();
@@ -323,7 +324,7 @@ function startStage(
 
 	function schedule(): void {
 		if (destroyed || opts.manual) return;
-		const run = compiled && inView && pageVisible;
+		const run = startable && inView && pageVisible;
 		if (run && !raf) {
 			last = performance.now();
 			raf = requestAnimationFrame(frame);
@@ -381,7 +382,7 @@ function startStage(
 			settled = true;
 			opts.onSettled?.();
 		}
-		if (!poweredOn && ready && introT >= (reduced ? 0 : POWER_ON_AT)) {
+		if (!poweredOn && ready) {
 			poweredOn = true;
 			player.powerOn();
 		}
@@ -474,21 +475,26 @@ function startStage(
 		}
 	}
 
-	// Compile every material in the scene, the ones that come in later in the story included (the laptop's, the
-	// rings'), before the first frame. Without KHR_parallel_shader_compile this resolves at once, and the first render
-	// compiles them, as before.
-	let compileTimer = 0;
+	// Before the first frame: compile every material in the scene, the ones that come in later in the story included
+	// (the laptop's, the rings'), and let the screen's still load. Without KHR_parallel_shader_compile the compile
+	// resolves at once, and the first render compiles them, as before.
+	let startTimer = 0;
+	let waiting = 2;
 	const startLoop = (): void => {
-		if (compiled) return;
-		compiled = true;
-		clearTimeout(compileTimer);
+		if (startable) return;
+		startable = true;
+		clearTimeout(startTimer);
 		schedule();
 	};
-	compileTimer = window.setTimeout(startLoop, COMPILE_WAIT_MS);
-	renderer.compileAsync(scene, camera).then(startLoop, (err: unknown) => {
+	const done = (): void => {
+		if (--waiting === 0) startLoop();
+	};
+	startTimer = window.setTimeout(startLoop, START_WAIT_MS);
+	renderer.compileAsync(scene, camera).then(done, (err: unknown) => {
 		console.warn('The 3D stage could not compile ahead', err);
-		startLoop();
+		done();
 	});
+	player.ready.then(done, done);
 
 	return {
 		setReducedMotion(r: boolean) {
@@ -503,7 +509,7 @@ function startStage(
 		},
 		destroy() {
 			destroyed = true;
-			clearTimeout(compileTimer);
+			clearTimeout(startTimer);
 			if (raf) cancelAnimationFrame(raf);
 			raf = 0;
 			ro.disconnect();

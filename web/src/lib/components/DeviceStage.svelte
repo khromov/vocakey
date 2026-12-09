@@ -52,7 +52,7 @@
 		let stop: (() => void) | undefined;
 		let gone = false;
 		tick().then(() => {
-			if (!gone && screenSlot) stop = runFallback(screenSlot, player, getChapter, reducedMotion);
+			if (!gone && screenSlot) stop = runFallback(screenSlot, player, getChapter);
 		});
 		return () => {
 			gone = true;

@@ -3,9 +3,9 @@
 	(150 kB), the page's scripts and its shaders first, and on a phone that leaves the top of the first screen empty for
 	a while.
 
-	It is the stage's own first frame (scripts/placeholder.mjs renders it from the stage, screen still dark): the intro's
-	first pose, or with reduced motion the hero pose at rest. So the page can swap the canvas in for it at once, unseen
-	(+page.svelte). Decorative, like the stage.
+	It is the stage's own first frame (scripts/placeholder.mjs renders it from the stage, the screen on Ready): the
+	intro's first pose, or with reduced motion the hero pose at rest. So the page can swap the canvas in for it at once,
+	unseen (+page.svelte). Decorative, like the stage.
 
 	The intro's picture is inlined into the page's stylesheet (vite.config.ts), which the first paint waits for anyway:
 	so it is there with the first paint, on any connection. Fetched as an image, it waited for its share of the line with

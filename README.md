@@ -463,7 +463,7 @@ each script's header says how to run it. Whenever `og.png` changes, render
 The picture the home page shows where the 3D device goes, until the 3D has
 drawn it, is rendered the same way, from `/placeholder/` by
 `web/scripts/placeholder.mjs`: render it again whenever the device's model, its
-materials or its first pose changes.
+materials, its first pose or the screen's Ready picture changes.
 
 The site's docs pages (`/docs/`) are `docs/getting-started.md`, `hardware.md`,
 `security.md` and `custom-endpoints.md`, rendered at build time: the Markdown in

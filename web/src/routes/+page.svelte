@@ -340,7 +340,7 @@
 		--fit: 14.5cqi;
 	}
 
-	/* The first screen comes in as the device powers on */
+	/* The first screen's text comes in as the device spins in */
 	.hero > :global(*) {
 		animation: rise 1.1s var(--ease-out) both;
 	}
