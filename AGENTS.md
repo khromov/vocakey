@@ -234,11 +234,12 @@ by `tools/site_screens.py` from captures of `tools/video/scenes/site-*.scene`, `
 `web/static/manifest.json` points at four parts in `firmware/` (bootloader, partition table, blank otadata, app), which
 CI (or `tools/release.sh`) supplies; they are never committed. Each is written at its own offset, never over NVS, so an
 update from the site keeps the settings; ESP Web Tools' own "Erase device" box (`new_install_prompt_erase`) is the fresh
-start. Never point the manifest at the merged image: its padding blanks NVS. ESP Web Tools' last step, an RTS reset
-that leaves this board in the ROM bootloader with the screen dark, is replaced by `web/src/lib/install-reset.ts`: the
-RTC watchdog, armed to fire about 2 s after the install (the `espWebToolsReset` plugin in `web/vite.config.ts` swaps
-it into `esp-web-tools/dist/flash.js`). A new ESP Web Tools whose function differs stops the build until the
-replacement is checked against it. The share image `web/static/og.png` and
+start. Never point the manifest at the merged image: its padding blanks NVS. ESP Web Tools' last step after a
+successful install, an RTS reset that leaves this board in the ROM bootloader with the screen dark, is replaced by
+`web/src/lib/install-reset.ts`: the RTC watchdog, armed to fire about 3 s after the install (the `espWebToolsReset`
+plugin in `web/vite.config.ts` swaps it into `esp-web-tools/dist/flash.js`). Its error paths keep the RTS reset, which
+leaves the board in the bootloader for a retry. A new ESP Web Tools whose code there differs, or that the build takes
+in without the swap, stops the build until the replacement is checked against it. The share image `web/static/og.png` and
 the share video `web/static/og.mp4` (its first frame is the image, which is also its poster) are rendered from the
 `/og/` page by `web/scripts/og.mjs` and `web/scripts/og-video.mjs` (Playwright installed with `--no-save`; the video
 also needs ffmpeg). Whenever `og.png` changes, run `og-video.mjs` too, and commit both.
