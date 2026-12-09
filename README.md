@@ -458,7 +458,8 @@ The share image, `web/static/og.png`, and the share video, `web/static/og.mp4`
 (the same card with the device swaying, the image as its poster), are rendered
 from the site's `/og/` page by `web/scripts/og.mjs` and `web/scripts/og-video.mjs`;
 each script's header says how to run it. Whenever `og.png` changes, render
-`og.mp4` again too.
+`og.mp4` again too. The favicon, `web/static/favicon.ico`, is rendered from
+`favicon.svg` by `web/scripts/favicon.mjs`: run it whenever the SVG changes.
 
 The site's docs pages (`/docs/`) are `docs/getting-started.md`, `hardware.md`,
 `security.md` and `custom-endpoints.md`, rendered at build time: the Markdown in
