@@ -27,9 +27,11 @@
 //   ui key boot|pwr    a press of BOOT or PWR as the button task offers it to the menus (ui_menu_take, core/menukey.h):
 //                      which of the two is the top one follows the rotation. One the menus do not take is not simulated
 //                      (the real press would talk, Send or Undo). Halo's own `pwr` is the real PWR tap
-//   ui saver 0|1       Battery saver switched as its switch in Settings does it (ui_settings.h): the same job, so it is
-//                      stored, and the state machine tells the sleep's gate when it next applies the settings. Not
-//                      in demo mode. `sleep saver` (sleep_gate.c) tells the gate alone and stores nothing
+//   ui saver 0|1 [S]   Battery saver switched as its switch in Settings does it (ui_settings.h): the same job, so it is
+//                      stored, and the state machine tells the sleep's gate when it next applies the settings. With
+//                      S, that many seconds from now, by a timer: a change that arrives in the dark, as a save from
+//                      the settings page can, while the console is silent in a `sleep window`. Not in demo mode.
+//                      `sleep saver` (sleep_gate.c) tells the gate alone and stores nothing
 //   ui model state NAME | clip MS   not an override: what the state machine (ui_set_state) and the capture task
 //                      (ui_set_clip) tell the screen, said by hand, to see what the screen makes of their order.
 //                      Nothing records or types; the state machine itself is not told, and its next transition
@@ -592,8 +594,26 @@ static void dbg_command(const char *a) {
     if (!boot && strcmp(rest, "pwr")) LOG("ui key boot|pwr\n");
     else if (!ui_menu_take(boot)) LOG("ui key: not a menu's press: %s would %s; not simulated\n", boot ? "BOOT" : "PWR", boot ? "talk" : "undo");
   } else if (!strcmp(key, "saver")) {
-    if (dbg.want_demo || (*rest != '0' && *rest != '1')) LOG("ui saver 0|1: not in demo mode\n");
-    else job_saver = *rest == '1', worker_wake();
+    static esp_timer_handle_t later;  // made at the first `ui saver V S`, and kept
+    static volatile int later_val;
+    int val = -1, after = 0;
+    sscanf(rest, "%d %d", &val, &after);
+    if (dbg.want_demo || (val != 0 && val != 1) || after < 0) {
+      LOG("ui saver 0|1 [S]: not in demo mode\n");
+    } else if (!after) {
+      job_saver = val, worker_wake();
+    } else {
+      esp_timer_create_args_t args = {};
+      args.callback = [](void *) { job_saver = later_val, worker_wake(); };
+      args.name = "ui_saver";
+      if (!later && esp_timer_create(&args, &later) != ESP_OK) later = nullptr;
+      if (later) {
+        esp_timer_stop(later);
+        later_val = val;
+        esp_timer_start_once(later, (uint64_t)after * 1000000);
+        LOG("ui saver: %d in %d s\n", val, after);
+      }
+    }
   } else if (!strcmp(key, "model")) {
     char what[8] = "", val[16] = "";
     int st = -2;
