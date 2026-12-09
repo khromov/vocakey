@@ -20,8 +20,10 @@
 		onshown?: () => void;
 		/** The share video's sway (routes/og/ only; StageOptions.sway). */
 		sway?: Sway;
+		/** The page shows DevicePlaceholder until the first frame (StageOptions.placeholder). */
+		placeholder?: boolean;
 	}
-	let { player, getChapter, reducedMotion, onsettled, onshown, sway }: Props = $props();
+	let { player, getChapter, reducedMotion, onsettled, onshown, sway, placeholder }: Props = $props();
 
 	let host: HTMLDivElement;
 	let screenSlot: HTMLDivElement | undefined = $state();
@@ -38,7 +40,8 @@
 				reducedMotion,
 				onSettled: () => onsettled?.(),
 				onShown: () => onshown?.(),
-				sway
+				sway,
+				placeholder
 			});
 		} catch (err) {
 			console.error('The 3D stage did not start', err);

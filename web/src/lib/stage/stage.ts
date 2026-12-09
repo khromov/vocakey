@@ -60,6 +60,12 @@ export interface StageOptions {
 	 * frame, or with reduced motion the hero pose at rest. The screen shows whatever the player's canvas has.
 	 */
 	manual?: boolean;
+	/**
+	 * The page shows the placeholder (DevicePlaceholder.svelte) until the first frame: the camera starts at
+	 * INTRO_DISTANCE, where the placeholder was rendered from. Without it the camera is at the layout's distance
+	 * throughout (the share image).
+	 */
+	placeholder?: boolean;
 }
 
 /** An offset to the pose: turn, tilt and roll in degrees, as in poses.ts, and a lift in millimetres. */
@@ -79,8 +85,22 @@ export interface StageHandle {
 }
 
 const DEG = Math.PI / 180;
-/** Vertical field of view: long-lens product photography, so little perspective distortion. */
+/**
+ * Vertical field of view: long-lens product photography, so little perspective distortion. The camera stands as far
+ * back as the layout needs for the device to be its size with this lens: about 400 mm in a phone's portrait layout,
+ * 221 mm in landscape.
+ */
 const FOV = 20;
+/**
+ * Except for the intro's first frame, which is seen from this far on every screen (mm), with the lens set to keep the
+ * device the layout's size. So that frame, and the placeholder that is a picture of it (DevicePlaceholder.svelte), is
+ * the same picture everywhere but for its size and place: from another distance the device's depth foreshortens
+ * differently, and the picture would not match. About a phone's own distance, so a phone barely moves from it. During
+ * the spin the camera dollies to the layout's distance, the lens keeping the device's size, and the turn hides the
+ * change. With reduced motion it cuts there with the pose, when the reader first leaves the hero. Only on a page with
+ * the placeholder (StageOptions.placeholder).
+ */
+const INTRO_DISTANCE = 400;
 /** The camera looks down at the device this much, so the floor (and the shadow on it) can be seen. */
 const ELEVATION = 7 * DEG;
 /** The floor, below the device's centre: the device floats this far above it at rest. */
@@ -199,6 +219,13 @@ function startStage(
 	const laptop = buildLaptop(renderer.capabilities.getMaxAnisotropy());
 	/** The Bluetooth chapter's composition for this screen (resize). */
 	let pair: PairLayout = { deviceX: 0, fit: 1 };
+	/** The layout's camera (resize): its distance, mm, and the device's scale there, px per mm. */
+	let layoutDistance = INTRO_DISTANCE;
+	let pxPerMm = 1;
+	let viewHeight = 1;
+	/** The camera's distance now, mm; and whether it is still the hero's (INTRO_DISTANCE, or dollying from it). */
+	let cameraDistance = 0;
+	let heroCamera = !!opts.placeholder;
 
 	const shadow = new ContactShadow({
 		size: 110,
@@ -270,20 +297,33 @@ function startStage(
 		const aspect = width / height;
 		const tanHalf = Math.tan((FOV * DEG) / 2);
 		// Far enough that the device is f.height of the stage tall, and no wider than f.maxWidth of it.
-		const dist = Math.max(CASE.h / (2 * f.height * tanHalf), CASE.w / (2 * f.maxWidth * tanHalf * aspect));
+		layoutDistance = Math.max(CASE.h / (2 * f.height * tanHalf), CASE.w / (2 * f.maxWidth * tanHalf * aspect));
+		pxPerMm = height / (2 * layoutDistance * tanHalf);
+		viewHeight = height;
 		camera.aspect = aspect;
-		camera.position.set(0, Math.sin(ELEVATION) * dist, Math.cos(ELEVATION) * dist);
-		camera.lookAt(0, 0, 0);
-		camera.near = dist / 8;
-		camera.far = dist * 6;
 		// Shift the image, not the camera, so the device is seen straight on wherever it sits in the frame.
 		camera.setViewOffset(width, height, width * (0.5 - f.cx), height * (0.5 - f.cy), width, height);
-		camera.updateProjectionMatrix();
-		pair = pairLayout(f, width, height / (2 * dist * tanHalf));
+		placeCamera(heroCamera ? cameraDistance || INTRO_DISTANCE : layoutDistance, true);
+		pair = pairLayout(f, width, pxPerMm);
 		// setSize cleared the canvas, and the observer runs after this frame's render and before paint: draw again now,
 		// or the cleared canvas is what gets shown (a blank frame per resize, a flicker while a window is dragged).
 		if (shown) render();
 	};
+	/**
+	 * Stands the camera `distance` mm from the device, looking down at it by ELEVATION, with the lens that keeps the
+	 * device the size the layout gives it (pxPerMm).
+	 */
+	function placeCamera(distance: number, force = false): void {
+		if (distance === cameraDistance && !force) return;
+		cameraDistance = distance;
+		camera.position.set(0, Math.sin(ELEVATION) * distance, Math.cos(ELEVATION) * distance);
+		camera.lookAt(0, 0, 0);
+		camera.fov = (2 * Math.atan(viewHeight / (2 * distance * pxPerMm))) / DEG;
+		camera.near = distance / 8;
+		camera.far = distance * 6;
+		camera.updateProjectionMatrix();
+	}
+
 	resize();
 	const ro = new ResizeObserver(resize);
 	ro.observe(host);
@@ -362,6 +402,8 @@ function startStage(
 		let ry = cur.ry;
 		let rz = cur.rz;
 		let y = 0;
+		/** The camera's way from INTRO_DISTANCE to the layout's, 0..1: the spin's, so the turn hides it. */
+		let dolly = 1;
 		// The Bluetooth chapter's composition is fitted to the screen (pair.ts): the device's part of it.
 		let s = cur.s * (1 + (pair.fit - 1) * cur.laptop);
 
@@ -377,7 +419,15 @@ function startStage(
 			rx += 14 * (1 - settle);
 			y -= 9 * (1 - settle);
 			s *= 0.84 + 0.16 * settle;
+			dolly = spin;
 		}
+		// The camera: the hero's distance until the spin has taken it to the layout's (with reduced motion, until the
+		// reader first leaves the hero, where the pose cuts too), then the layout's for good.
+		if (heroCamera) {
+			if (reduced) dolly = Math.round(chapter) === 0 ? 0 : 1;
+			if (dolly >= 1) heroCamera = false;
+		}
+		placeCamera(heroCamera ? INTRO_DISTANCE + (layoutDistance - INTRO_DISTANCE) * dolly : layoutDistance);
 		if (!settled && introT >= INTRO_SETTLED) {
 			settled = true;
 			opts.onSettled?.();

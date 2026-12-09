@@ -106,7 +106,8 @@
 			player: screen,
 			getChapter: () => 0,
 			reducedMotion: false,
-			manual: true
+			manual: true,
+			placeholder: true
 		});
 		if (!stage) {
 			(window as CaptureWindow).__placeholderError = 'no WebGL 2';

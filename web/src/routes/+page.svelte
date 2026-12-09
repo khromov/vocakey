@@ -117,6 +117,7 @@
 					{reducedMotion}
 					onsettled={() => (settled = true)}
 					onshown={() => (shown = true)}
+					placeholder
 				/>
 				<ComputerCard {player} {getChapter} {reducedMotion} />
 			{/if}
