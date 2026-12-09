@@ -805,8 +805,8 @@ withFile('hotspot: the settings file', () => {
 // Not on the old page (E2E_ROOT), which had no such switch.
 describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Battery saver', () => {
   const NOTE =
-    'Lets the device sleep while the screen is off (Always On off), so the battery lasts longer; if waking it, touch ' +
-    'or USB misbehave, switch it off.';
+    'Saves battery while the screen is off. Only works when Always On is off. If something doesn\'t work as expected, ' +
+    'turn this off.';
 
   test('off unless switched on, with its note; sent only when it was changed here, on or off', async () => {
     await load();

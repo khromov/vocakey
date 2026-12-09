@@ -296,11 +296,13 @@ switching the setting takes the same two paths and adds none. Power management
 is configured the same at start either way, so there is nothing that only a
 restart could change; and a restart is the fragile thing on this board, where
 `esp_restart()` switches the power chip off (which is why the firmware changes
-networks in place). The switch is there because the sleep changes how the device wakes, how
-the touch chip's interrupt is taken and what a USB cable is taken for, none of
-which could be tried with a hand at the device before it was merged: whoever
-finds that waking, touch or USB misbehave switches it off and has the firmware
-as it was.
+networks in place). The switch is there because the sleep changes how the
+device wakes, how the touch chip's interrupt is taken and what a USB cable is
+taken for, none of which could be tried with a hand at the device before it
+was merged: whoever finds that something does not work as expected turns it
+off and has the firmware as it was. The note under the switch, on the device and on the page:
+"Saves battery while the screen is off. Only works when Always On is off. If
+something doesn't work as expected, turn this off."
 
 Off, the gate's answer is "never" before it asks anything else, and it is
 never "quiet" either (`test_sleepgate.c` goes through every combination of the

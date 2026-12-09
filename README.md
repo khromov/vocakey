@@ -224,16 +224,15 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
   The microphone and the speaker's codec rest with it, and the touch screen
   looks for a finger less often: a very light, quick tap on the black screen
   may take a second one. BOOT still starts a dictation at once, with its tone.
-- **Battery saver:** off by default. Switched on (Settings → Battery saver on
-  the device, or under Display on the settings page; either applies at once),
-  it lets the processor itself sleep while the screen is black: on the battery
-  or a charger, with no computer on the USB cable, between the moments Wi-Fi
-  and Bluetooth need it. Both stay connected (this is a light sleep, not a
-  deep one), and BOOT, a touch or PWR wake everything as before (PWR within a
-  fifth of a second). The screen goes black only with Always On off, so with
-  Always On on the switch changes nothing. If waking the device, touch or USB
-  misbehave with it on, switch it off: the device then runs as it did before
-  it could sleep.
+- **Battery saver:** saves battery while the screen is off. It is off by
+  default. Turn it on in Settings → Battery saver on the device, or under
+  Display on the settings page; it applies at once. It only works when Always
+  On is off, because only then does the screen go fully off. With it on, the
+  processor sleeps while the screen is off and no computer is on the USB
+  cable (on the battery or a charger). Wi-Fi and Bluetooth stay connected,
+  and BOOT, a touch or PWR wake the device as before (PWR within a fifth of a
+  second). If something doesn't work as expected, turn it off: the device
+  then works as it did before.
 - **Orientation:** upright by default, with both buttons under your right
   thumb. Display → Rotation also offers upside down, and Automatic, which uses
   the board's accelerometer to pick between the two.

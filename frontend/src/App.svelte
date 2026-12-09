@@ -634,7 +634,7 @@
       </div>
       <!-- The chip may sleep while the screen is dark and no computer is on the USB cable: ESP-IDF's automatic light
            sleep, with Wi-Fi and Bluetooth still connected (main/sleep_gate.h). Off by default. The same switch as
-           Settings, Battery saver on the device, and the same sentence. No name: save() sends it only when it was
+           Settings, Battery saver on the device, and the same words. No name: save() sends it only when it was
            changed here (saverChanged), as "Update firmware without asking" is. -->
       <label class="o" id="bs"
         >Battery saver<input
@@ -645,8 +645,8 @@
         /></label
       >
       <p class="h" id="bsh">
-        Lets the device sleep while the screen is off (Always On off), so the battery lasts longer; if waking it, touch
-        or USB misbehave, switch it off.
+        Saves battery while the screen is off. Only works when Always On is off. If something doesn't work as expected,
+        turn this off.
       </p>
       <!-- The rest of the Display and Sound settings, and the Bluetooth switch: set on the device itself, so no fields
            here. An imported settings file sends them with the save. -->
