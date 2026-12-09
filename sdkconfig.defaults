@@ -71,7 +71,9 @@ CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 # would round to nothing.
 CONFIG_FREERTOS_HZ=1000
 
-# Light sleep while the screen is dark and no computer is on the USB cable
+# Light sleep, if "Battery saver" is switched on (a setting, off by default:
+# then the lock below is never let go, and the chip never sleeps), while the
+# screen is dark and no computer is on the USB cable
 # (main/sleep_gate.h). ESP-IDF's power management is on for that alone: it is
 # given one CPU frequency for every mode (sleep_gate.c), so it never switches
 # the clock, which stays Halo's to switch (240 MHz lit, 80 dimmed or dark),

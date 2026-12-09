@@ -135,6 +135,7 @@ static void apply_config(void)
 {
     hid_kbd_set_layout(config_kbd_layout(&s_cfg));
     orient_set_mode(s_cfg.orientation);
+    sleep_gate_saver(s_cfg.battery_saver); /* Battery saver: whether the chip may sleep in the dark at all */
     /* A save from an imported settings file brings the preferences set on
      * the device itself too: the screens own them, and take them here, with
      * the rest of the save, never halfway through a dictation. */
@@ -299,8 +300,10 @@ static void run_actions(uint32_t actions)
     if (actions & ACT_PROV_START) {
         /* Setup is also where an erase from the settings page lands: read
          * what is stored now, so that an erased device does not offer a way
-         * Back to a network it no longer knows. */
+         * Back to a network it no longer knows. And Battery saver went with
+         * the rest: the chip stays awake from here, not from the next save. */
         (void)config_load(&s_cfg);
+        sleep_gate_saver(s_cfg.battery_saver);
         prov_info_t info;
         if (provisioning_start(&info) == ESP_OK) {
             /* Paint the setup screen BEFORE the network scan, so entering setup
@@ -670,6 +673,9 @@ static void sm_task(void *arg)
 void app_sm_start(const app_config_t *cfg)
 {
     s_cfg = *cfg;
+    /* What of the stored settings the rest does not read from s_cfg itself
+     * and has not been given by app_main: whether the chip may sleep. */
+    sleep_gate_saver(s_cfg.battery_saver);
 
     s_queue = xQueueCreate(EVENT_QUEUE_DEPTH, sizeof(app_event_t));
     configASSERT(s_queue != NULL);

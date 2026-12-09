@@ -6,8 +6,13 @@
  * own beacons and events), memory stays, and a wake takes about a
  * millisecond. ESP-IDF sleeps by itself whenever no task is due for 8 ms and
  * nobody holds a power-management lock; this file holds one, and lets go of
- * it only when core/sleepgate.h says so: the screen dark, no computer on the
- * USB cable, no button down.
+ * it only when core/sleepgate.h says so: "Battery saver" switched on, the
+ * screen dark, no computer on the USB cable, no button down.
+ *
+ * Battery saver is the owner's setting (app_config_t.battery_saver), off by
+ * default. Off, the lock is never let go and it is never quiet: no sleep, no
+ * loop slowed, no pin armed by its level, and the firmware runs as it did
+ * before it could sleep.
  *
  * The same decision, without the button, is "quiet": for as long as it holds
  * the firmware's own loops stop polling (each is told through a call below)
@@ -20,6 +25,9 @@
  * never changes the clock itself and only puts the chip to sleep.
  *
  * What is told, and from where:
+ *   - the state machine, at the start and whenever it applies the stored
+ *     settings (a save from the settings page, the switch on the device):
+ *     Battery saver;
  *   - the frame task, every frame: whether the screen is dark (ui_power.h);
  *   - the state machine's tick, twice a second: the USB cable (power, and
  *     whether a computer has the keyboard). Also what notices that the wait
@@ -40,8 +48,15 @@ extern "C" {
 #endif
 
 /* Once, early in app_main: power management configured, the lock made and
- * held. Until the screen first goes dark nothing sleeps. */
+ * held. Nothing sleeps until Battery saver is said to be on, and the screen
+ * then goes dark. */
 esp_err_t sleep_gate_init(void);
+
+/* "Battery saver" as it is stored (app_config_t.battery_saver): on, the chip
+ * may sleep while the rest allows; off, never. It applies at once, with no
+ * restart: switched off in the dark, the chip is awake and the loops poll
+ * again when this returns. From a task. */
+void sleep_gate_saver(bool on);
 
 /* The screen is dark (the panel asleep), or no longer. Returns at once when
  * nothing changed. */
@@ -72,10 +87,11 @@ void sleep_gate_stats(uint32_t *naps, uint64_t *asleep_us);
 
 #if !CONFIG_VOCAKEY_ENABLE_HID
 /* A bring-up build's console (`sleep`, ui.cpp): what the gate says and why,
- * the counters, ESP-IDF's own lock table, and a window in which the console's
- * own cable is taken for a charger's, to measure the sleep with it attached
- * (the console's port is silent for that long). Outside that window a
- * bring-up build on a cable never sleeps (hid_kbd_usb_host()). */
+ * the counters, ESP-IDF's own lock table, Battery saver for the gate alone
+ * (nothing stored), and a window in which the console's own cable is taken
+ * for a charger's, to measure the sleep with it attached (the console's port
+ * is silent for that long). Outside that window a bring-up build on a cable
+ * never sleeps (hid_kbd_usb_host()). */
 void sleep_gate_command(const char *args);
 #endif
 

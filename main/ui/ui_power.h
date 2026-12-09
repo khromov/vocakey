@@ -21,10 +21,11 @@
 //   - The touch chip's full-rate scan: dark, it scans by itself, slowly, once it has seen no touch for 2 s
 //     (halo_touch_low_power). A touch still wakes it and the screen, but is noticed later, and a very light, quick tap
 //     may take a second one. Lit or dimmed it scans at full rate, as a touch there presses what it lands on.
-//   - The chip itself, if no computer is on the USB cable: ESP-IDF's automatic light sleep (sleep_gate.h), between
-//     the moments the radios need it. Wi-Fi and the Bluetooth link stay up through it; BOOT, a touch and PWR end it.
-//     What polled by the clock is spaced out or waits for events meanwhile (ui_quiet, ui.h), the frames of this
-//     screen included: a second apart, and at once for whatever lights it.
+//   - The chip itself, if Battery saver is switched on (a setting, off by default) and no computer is on the USB
+//     cable: ESP-IDF's automatic light sleep (sleep_gate.h), between the moments the radios need it. Wi-Fi and the
+//     Bluetooth link stay up through it; BOOT, a touch and PWR end it. What polled by the clock is spaced out or waits
+//     for events meanwhile (ui_quiet, ui.h), the frames of this screen included: a second apart, and at once for
+//     whatever lights it.
 // Halo's own sleep (halo_sleep) is not used: it takes the radios down.
 //
 // A screen that shows the same picture for hours wears its pixels unevenly, so while dimmed the whole picture sits a
@@ -183,7 +184,8 @@ static void power_tick(float dt) {
     halo_touch_low_power(!awake);
     audio_capture_dark(!awake);
   }
-  // And, dark, the chip itself may sleep, if no computer is on USB (sleep_gate.h). Told every frame; it acts on a change
+  // And, dark, the chip itself may sleep, if Battery saver is on and no computer is on USB (sleep_gate.h). Told every
+  // frame; it acts on a change
   sleep_gate_dark(!awake);
   halo_frame_every(pw_mode == PW_DIM || pw_mode == PW_DARK ? PW_STILL_EVERY : 1);
 }

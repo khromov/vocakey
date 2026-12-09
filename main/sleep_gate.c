@@ -33,6 +33,7 @@ static esp_pm_lock_handle_t s_lock;
  * which BOOT's interrupt handler takes too. */
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static struct {
+    bool saver; /* "Battery saver" is on (sleep_gate_saver()); off, nothing below can make it quiet */
     bool dark, held;
     bool usb_power, usb_host;
     int64_t usb_since_us;    /* when the cable got power, or the start */
@@ -58,6 +59,7 @@ static void inputs(sleepgate_in_t *in, int64_t now)
     const int64_t ms = (now - s.usb_since_us) / 1000;
     const int64_t bus_ms = s.usb_seen_us != 0 ? (now - s.usb_seen_us) / 1000 : UINT32_MAX;
     *in = (sleepgate_in_t){
+        .saver        = s.saver,
         .dark         = s.dark,
         .held         = s.held,
         .usb_power    = s.usb_power,
@@ -130,6 +132,20 @@ static void apply(void)
         /* Again: what the gate was told may have changed meanwhile */
     }
     xSemaphoreGive(s_apply);
+}
+
+void sleep_gate_saver(bool on)
+{
+    portENTER_CRITICAL(&s_mux);
+    const bool was = s.saver;
+    s.saver        = on;
+    portEXIT_CRITICAL(&s_mux);
+    if (was == on) {
+        return; /* at every reload of the settings: nothing new */
+    }
+    ESP_LOGI(TAG, "Battery saver %s",
+             on ? "on: the chip may sleep while the screen is dark" : "off: the chip stays awake");
+    apply();
 }
 
 void sleep_gate_dark(bool dark)
@@ -309,7 +325,8 @@ esp_err_t sleep_gate_init(void)
      * never let go. So whichever step fails, the chip stays awake. */
     s_apply = xSemaphoreCreateMutex();
     ESP_RETURN_ON_FALSE(s_apply != NULL, ESP_ERR_NO_MEM, TAG, "no memory for the gate's lock");
-    ESP_LOGI(TAG, "light sleep while the screen is dark and no computer is on USB; awake until then");
+    ESP_LOGI(TAG, "light sleep with Battery saver on, while the screen is dark and no computer is on USB;"
+                  " awake until then");
     return ESP_OK;
 }
 
@@ -321,7 +338,10 @@ esp_err_t sleep_gate_init(void)
  *   sleep window S   for S seconds the console's own cable is taken for a charger's, so that the chip sleeps with it
  *                    attached, if the screen is dark. The console's port is silent for that long (its pad is off) and
  *                    answers again when the window is over, which nothing can hurry. Then `sleep` for what happened
- *   sleep locks      ESP-IDF's table of power-management locks and the time spent in each mode */
+ *   sleep locks      ESP-IDF's table of power-management locks and the time spent in each mode
+ *   sleep saver 0|1  Battery saver for the gate alone, as if the setting were that: nothing is stored, and the stored
+ *                    one is back at the next save of the settings or restart. To measure the sleep on a device whose
+ *                    setting is off (the default) and leave it so */
 void sleep_gate_command(const char *a)
 {
     static uint32_t naps0, refused0, gpio0, ticks0;
@@ -346,6 +366,20 @@ void sleep_gate_command(const char *a)
         apply();
         return;
     }
+    if (!strncmp(a, "saver", 5)) {
+        const char *v = a + 5;
+        while (*v == ' ') {
+            v++;
+        }
+        if (*v != '0' && *v != '1') {
+            printf("sleep: saver 0|1\n");
+            return;
+        }
+        sleep_gate_saver(*v == '1');
+        printf("sleep: Battery saver %s for the gate, until the next save or restart (nothing stored)\n",
+               *v == '1' ? "on" : "off");
+        return;
+    }
     if (!strncmp(a, "locks", 5)) {
 #if CONFIG_PM_PROFILING
         esp_pm_dump_locks(stdout);
@@ -362,9 +396,9 @@ void sleep_gate_command(const char *a)
     const uint64_t asleep = s_asleep_us;
     const bool quiet = s.quiet, locked = s.locked, spent = s.reset_spent;
     portEXIT_CRITICAL(&s_mux);
-    printf("sleep: %s; quiet %d, lock %s; dark %d held %d, usb host %d power %d for %" PRIu32 " ms, a computer on the bus %"
-           PRIu32 " ms ago%s%s\n",
-           sleepgate_name(sleepgate(&in)), quiet, locked ? "held" : "free", in.dark, in.held, in.usb_host,
+    printf("sleep: %s; quiet %d, lock %s; saver %d dark %d held %d, usb host %d power %d for %" PRIu32
+           " ms, a computer on the bus %" PRIu32 " ms ago%s%s\n",
+           sleepgate_name(sleepgate(&in)), quiet, locked ? "held" : "free", in.saver, in.dark, in.held, in.usb_host,
            in.usb_power, in.usb_power_ms, in.usb_bus_ms, spent ? " (by a reset, the next not believed)" : "",
            in.usb_ignored ? ", ignored" : "");
     const double secs = (now - at0) / 1e6;

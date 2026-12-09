@@ -27,9 +27,9 @@ static const char *TAG = "button";
  * the contact closes); more for a release, where a contact that bounces open
  * for a moment must not end the dictation.
  *
- * Except while the board is quiet (sleep_gate.h: the screen dark, no computer
- * on USB), when a task that wakes every 5 ms would keep the chip from ever
- * sleeping. With BOOT up and nothing under way the task then waits instead:
+ * Except while the board is quiet (sleep_gate.h: Battery saver on, the screen
+ * dark, no computer on USB), when a task that wakes every 5 ms would keep the
+ * chip from ever sleeping. With BOOT up and nothing under way the task then waits instead:
  * for BOOT's interrupt, which also wakes the chip (quiet_wait()), for Halo's
  * word that the power chip has reported something about PWR
  * (ui_pwr_notify()), or for the quiet to end. Whatever woke it, the polling

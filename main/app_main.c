@@ -57,8 +57,8 @@ void app_main(void)
 
     /* Before any driver starts: ESP-IDF's power management, configured so
      * that all it ever does is put the chip to sleep, and only once the gate
-     * lets it (sleep_gate.h: the screen dark, no computer on USB). Not
-     * fatal: without it the chip never sleeps, as before. */
+     * lets it (sleep_gate.h: Battery saver on, the screen dark, no computer
+     * on USB). Not fatal: without it the chip never sleeps, as before. */
     if (sleep_gate_init() != ESP_OK) {
         ESP_LOGE(TAG, "no light sleep: the chip stays awake while the screen is dark");
     }

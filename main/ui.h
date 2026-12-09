@@ -158,9 +158,9 @@ uint8_t ui_pwr_event(void);
  * task, as it starts. */
 void ui_pwr_notify(TaskHandle_t task);
 
-/* The board is quiet (sleep_gate.h: the screen dark, no computer on USB), or
- * no longer. Quiet, what the screen's side does by the clock is spaced out so
- * that the chip can sleep in between:
+/* The board is quiet (sleep_gate.h: Battery saver on, the screen dark, no
+ * computer on USB), or no longer. Quiet, what the screen's side does by the
+ * clock is spaced out so that the chip can sleep in between:
  *   - the dark screen's frames, a second apart instead of 15 a second.
  *     Whatever lights the screen wakes the frame task itself, as it always
  *     did (halo_frame_wake);
