@@ -1029,6 +1029,12 @@ extern "C" void ui_phrases_changed(void) {
   worker_wake();
 }
 
+extern "C" void ui_settings_changed(void) {
+  // Not job(), as ui_phrases_changed: in demo mode the worker's findings are not shown, and are taken afresh when it ends
+  __atomic_fetch_or(&jobs, JOB_INFO, __ATOMIC_RELAXED);
+  worker_wake();
+}
+
 extern "C" void ui_pwr_notify(TaskHandle_t task) {
   if (start_ok) halo_pwr_notify(task);
 }

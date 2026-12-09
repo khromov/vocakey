@@ -117,6 +117,13 @@ void ui_set_prefs(const ui_prefs_t *prefs, uint32_t erase_count);
  * screen reads them again. */
 void ui_phrases_changed(void);
 
+/* The stored settings were applied again (the state machine, after a save
+ * from the settings page or from the device): the screens' copy of them is
+ * read again now, so that a Settings screen left open through a save from
+ * the page, dark or lit, shows what is stored, and a tap on one of its
+ * switches starts from that. */
+void ui_settings_changed(void);
+
 /* The computer asked over the keyboard's console to restart into the
  * bootloader, to flash it (core/updreq.h, tools/flash.sh). The screen asks the
  * person at the device, over whatever is open, and lights if it was dark;

@@ -136,6 +136,11 @@ static void apply_config(void)
     hid_kbd_set_layout(config_kbd_layout(&s_cfg));
     orient_set_mode(s_cfg.orientation);
     sleep_gate_saver(s_cfg.battery_saver); /* Battery saver: whether the chip may sleep in the dark at all */
+    /* The screens keep a copy of some of these (the layout, the Send key,
+     * the rotation, the two switches) and read it when a Settings screen
+     * opens. One left open through this save would show the old ones, and
+     * a tap on its switch would start from them. */
+    ui_settings_changed();
     /* A save from an imported settings file brings the preferences set on
      * the device itself too: the screens own them, and take them here, with
      * the rest of the save, never halfway through a dictation. */
