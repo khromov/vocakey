@@ -367,7 +367,8 @@ tools/flash.sh
 > [!NOTE]
 > **This board has no RESET button** — `CHIP_PU` is driven by the AXP2101. And
 > once the firmware runs, it owns the USB port as a keyboard. So
-> `tools/flash.sh` *asks* it to restart into the bootloader: the device shows
+> `tools/flash.sh`, like the installer on the website, *asks* it to restart
+> into the bootloader: the device shows
 > the question, and **you tap Restart on its screen**. Once it is up, nothing
 > else on the computer can make it restart, unless you switch on **Update
 > firmware without asking** (Settings → Updates, or the settings page). In the

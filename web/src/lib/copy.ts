@@ -64,6 +64,32 @@ export interface SiteCopy {
 			erase: string;
 			updating: string;
 		};
+		/**
+		 * The dialog between the button and ESP Web Tools' own when the port picked is a running VocaKey
+		 * (UpdateDialog.svelte): it is asked to restart into its bootloader, and its screen asks the person first, with
+		 * Restart and Not now (main/ui/ui_update.h), named as it shows them.
+		 */
+		update: {
+			title: string;
+			/** While the request goes out, and for a moment after (it may restart without asking); then once it has left. */
+			asking: string;
+			restarting: string;
+			/** Waiting for the tap, and the two other ways it goes. */
+			tap: string;
+			unasked: string;
+			older: string;
+			/** It restarted, and the browser has to be allowed its bootloader: one more pick, after a click. */
+			pick: string;
+			pickButton: string;
+			/** No restart in ANSWER_MS (#lib/installer.ts). */
+			timeout: string;
+			/** The port would not open, or the write failed; the browser's message follows. */
+			failed: string;
+			/** A browser that cannot ask it (Chrome on Android, over WebUSB): the buttons instead. */
+			noAsk: string;
+			cancel: string;
+			close: string;
+		};
 		/** Under the setup step: where every step is spelled out. Links the guide (LINKED.guide). */
 		setup: Words & { guide: string };
 	};
@@ -193,7 +219,24 @@ const text: SiteCopy = {
 			erase:
 				'The installer asks whether to erase the device first. Leave “Erase device” unticked to keep your settings. Tick it to start fresh, and on a board that is new to you: new, second-hand, or one that ran other firmware.',
 			updating:
-				'Updating? Switch it off (hold PWR until the screen goes dark), then hold BOOT, tap PWR, let go of BOOT, and install.'
+				'Updating? Leave it on and plugged in. Click Install VocaKey, pick it in the list, and tap Restart on its screen when it asks.'
+		},
+		update: {
+			title: 'Update VocaKey',
+			asking: 'Asking VocaKey to restart for the update…',
+			restarting: 'VocaKey is restarting for the update…',
+			tap: 'Tap Restart on VocaKey’s screen.',
+			unasked: 'If it’s set to update without asking, it restarts by itself.',
+			older:
+				'No question on its screen? Its firmware is older. Switch it off (hold PWR until the screen goes dark), then hold BOOT, tap PWR, let go of BOOT, and click Install VocaKey again.',
+			pick: 'VocaKey is ready. Click Continue and pick it in the list. Your browser asks for this only once.',
+			pickButton: 'Continue',
+			timeout: 'VocaKey didn’t restart. It stops asking after 30 seconds. Click Install VocaKey to ask again.',
+			failed: 'Couldn’t reach VocaKey. Close any other app that uses it, and try again.',
+			noAsk:
+				'This browser can’t ask VocaKey to restart for the update. Switch it off (hold PWR until the screen goes dark), then hold BOOT, tap PWR, let go of BOOT, and click Install VocaKey again.',
+			cancel: 'Cancel',
+			close: 'Close'
 		},
 		setup: {
 			title: 'Scan the code',

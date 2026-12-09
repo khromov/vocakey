@@ -34,9 +34,10 @@ Both buttons are on the board's right edge: **BOOT** above the USB port, and
 download mode and try again: switch it off (hold PWR until the screen goes
 dark), then hold BOOT, tap PWR, and let go of BOOT.
 
-If the screen stays dark once the install is done, switch the board off and on:
-hold PWR for six seconds, then tap it. Without a battery, unplugging the cable
-and plugging it in again does the same.
+A few seconds after the installer says the install is complete, the board
+starts VocaKey by itself. If the screen stays dark, switch the board off
+and on: hold PWR for six seconds, then tap it. Without a battery, unplugging the
+cable and plugging it in again does the same.
 
 ## 2. Set it up
 
@@ -141,15 +142,24 @@ New versions install from the same
 [install page](https://vocakey.dev/#install), and your settings
 stay: Wi-Fi, API key, PIN, phrases, preferences and the Bluetooth pairing.
 
-1. Switch the device off (hold PWR until the screen goes dark). Then hold
-   BOOT, tap PWR, and let go of BOOT.
-2. Click **Install VocaKey**, pick the board, and click **Connect**.
-3. In the installer's window, click **Install VocaKey**.
-4. When the installer asks whether to erase the device, leave **Erase device**
+1. Leave the device on, plugged into your computer.
+2. Click **Install VocaKey**, pick VocaKey in the list, and click **Connect**.
+3. The page asks the device to restart for the update. Tap **Restart** on its
+   screen. (If it is set to update without asking, it restarts by itself.)
+4. The first time, the page then asks you to pick it once more: click
+   **Continue**, pick it, and click **Connect**. Your browser remembers it after
+   that.
+5. In the installer's window, click **Install VocaKey**.
+6. When the installer asks whether to erase the device, leave **Erase device**
    unticked, and click **Next**. Ticking it erases everything, your settings
    included, for a fresh start.
-5. Click **Install**. The device starts again with your settings. If the
+7. Click **Install**. The device starts again with your settings. If the
    screen stays dark, switch it off and on as in [Install](#1-install-vocakey).
+
+No question on its screen? Its firmware is older than the question. Start it in
+download mode with the buttons instead, as in [Install](#1-install-vocakey):
+switch it off (hold PWR until the screen goes dark), then hold BOOT, tap PWR,
+and let go of BOOT. Then click **Install VocaKey**.
 
 A copy of your settings is still worth keeping: **Export settings**, as above.
 After an erase, the device starts with its setup screen, and **Import
