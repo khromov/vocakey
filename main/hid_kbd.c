@@ -7,6 +7,7 @@
 #include "core/keymap.h"
 #include "core/pace.h"
 #include "core/phrases.h"
+#include "core/sleepgate.h"
 #include "core/typeplan.h"
 #include "core/textnorm.h"
 #include "core/updreq.h"
@@ -73,15 +74,18 @@ static volatile bool s_usb_power = true;
  * it. Cleared by the state machine's task too, but only once the cable is
  * surely out: after an unplug TinyUSB still says "mounted", of a computer
  * that is gone, and a host configures the keyboard once, so a flag cleared on
- * a wrong reading would stay wrong for as long as that computer has it. */
-static volatile bool s_usb_host;
-/* The looks at the cable's power in a row that found none
- * (hid_kbd_set_usb_power(), the state machine's task only). One is not an
- * unplug: the power chip can read low for a moment, a read can fail, and the
- * reading can be from just before the cable went in. USB_UNPLUG_LOOKS of
- * them, half a second apart, are. */
-#define USB_UNPLUG_LOOKS 2
-static uint8_t s_usb_absent;
+ * a wrong reading would stay wrong for as long as that computer has it.
+ *
+ * The flag, and the looks at the cable's power in a row that found none
+ * (hid_kbd_set_usb_power()): one is not an unplug, SLEEPGATE_UNPLUG_LOOKS of
+ * them, half a second apart, are. core/sleepgate.h keeps both and says why
+ * the count starts over when a computer configures the keyboard. The two
+ * tasks are on two cores, so every use is under s_usb_host_mux: a computer
+ * that arrives while the other task is about to call the cable pulled is
+ * either counted out first and then set, or set first and then not counted
+ * out. */
+static sleepgate_host_t s_usb_host;
+static portMUX_TYPE s_usb_host_mux = portMUX_INITIALIZER_UNLOCKED;
 
 /* Set at boot, before the typing task exists, and by the state machine when
  * the settings change, which it applies only in a quiet state (sm_is_quiet()),
@@ -125,7 +129,9 @@ static void usb_event(tinyusb_event_t *event, void *arg)
          * configures the keyboard is on it. The gate is told at once, not at
          * the state machine's next look (tud_event_hook_cb() has told it of
          * the requests before this one, too). */
-        s_usb_host = event->id == TINYUSB_EVENT_ATTACHED;
+        portENTER_CRITICAL_SAFE(&s_usb_host_mux);
+        sleepgate_host_configured(&s_usb_host, event->id == TINYUSB_EVENT_ATTACHED);
+        portEXIT_CRITICAL_SAFE(&s_usb_host_mux);
         sleep_gate_usb_seen(true);
         s_usb_mounts++;
         /* A line half written by one computer is not finished by the next
@@ -427,17 +433,18 @@ void hid_kbd_set_bluetooth(bool on) { s_bluetooth = on; }
 void hid_kbd_set_usb_power(bool present)
 {
     s_usb_power = present; /* typing over USB stops at the first look that finds none, as it always did */
-    if (present) {
-        s_usb_absent = 0;
-    } else if (s_usb_absent < USB_UNPLUG_LOOKS && ++s_usb_absent == USB_UNPLUG_LOOKS) {
-        s_usb_host = false; /* unplugged: once, as the count gets there, not at every look after */
-    }
+    portENTER_CRITICAL(&s_usb_host_mux);
+    sleepgate_host_power(&s_usb_host, present);
+    portEXIT_CRITICAL(&s_usb_host_mux);
 }
 
 bool hid_kbd_usb_host(void)
 {
+    portENTER_CRITICAL(&s_usb_host_mux);
+    const sleepgate_host_t now = s_usb_host;
+    portEXIT_CRITICAL(&s_usb_host_mux);
 #if CONFIG_VOCAKEY_ENABLE_HID
-    return s_usb_host;
+    return now.host;
 #else
     /* A bring-up build is on a computer's cable whenever it is on one at
      * all: its console. Whether that computer is listening just now is not
@@ -448,7 +455,7 @@ bool hid_kbd_usb_host(void)
      * port would never come back. Seen on the board, after a measuring
      * window of seven minutes. So: the cable has power, by the same count
      * that makes an unplug above. */
-    return s_usb_absent < USB_UNPLUG_LOOKS;
+    return now.absent < SLEEPGATE_UNPLUG_LOOKS;
 #endif
 }
 

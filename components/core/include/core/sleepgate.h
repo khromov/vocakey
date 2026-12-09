@@ -97,5 +97,32 @@ typedef enum {
  * keep: false at the start, and set false again when the cable gets power. */
 bool sleepgate_bus(sleepgate_bus_t sign, bool *reset_spent);
 
+/* "A computer has the keyboard" (usb_host above), and when to stop believing
+ * it, kept here for the caller. Two tasks tell it, on two cores: the USB
+ * stack's, as a computer configures the keyboard or lets go of it, and
+ * whoever reads the power chip. The caller makes each call, and each look at
+ * `host`, under one lock.
+ *
+ * A computer configures a keyboard once, so the flag is cleared only when
+ * the cable is surely out: SLEEPGATE_UNPLUG_LOOKS looks at its power in a
+ * row that found none, counted since the computer configured the keyboard. A
+ * look from before that says nothing of this computer's cable (the reading
+ * may be from just before the cable went in), and counted, one more stale
+ * reading after it would forget a computer that has only just arrived, for
+ * as long as it has the keyboard. */
+#define SLEEPGATE_UNPLUG_LOOKS 2
+
+typedef struct {
+    bool host;      /* a computer has the keyboard */
+    uint8_t absent; /* looks in a row without power on the cable, since a computer last configured the keyboard */
+} sleepgate_host_t;
+
+/* A computer configured the keyboard (true), or let go of it. */
+void sleepgate_host_configured(sleepgate_host_t *h, bool configured);
+
+/* A look at the cable's power. One that finds none is not an unplug: the
+ * power chip can read low for a moment, and a read can fail. */
+void sleepgate_host_power(sleepgate_host_t *h, bool present);
+
 /* For the log */
 const char *sleepgate_name(sleepgate_t why);

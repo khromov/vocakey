@@ -39,6 +39,23 @@ bool sleepgate_bus(sleepgate_bus_t sign, bool *reset_spent)
     return true;
 }
 
+void sleepgate_host_configured(sleepgate_host_t *h, bool configured)
+{
+    h->host = configured;
+    if (configured) {
+        h->absent = 0; /* the looks before it were not at this computer's cable */
+    }
+}
+
+void sleepgate_host_power(sleepgate_host_t *h, bool present)
+{
+    if (present) {
+        h->absent = 0;
+    } else if (h->absent < SLEEPGATE_UNPLUG_LOOKS && ++h->absent == SLEEPGATE_UNPLUG_LOOKS) {
+        h->host = false; /* unplugged: once, as the count gets there, not at every look after */
+    }
+}
+
 const char *sleepgate_name(sleepgate_t why)
 {
     switch (why) {

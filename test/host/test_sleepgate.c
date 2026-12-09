@@ -211,6 +211,69 @@ TEST_MAIN("sleepgate", {
         CHECK(!sleepgate_bus(SLEEPGATE_BUS_RESET, &spent));
     }
 
+    /* --- "a computer has the keyboard": kept through one bad reading of the cable's power, let go of at two --- */
+    {
+        sleepgate_host_t h = {0};
+        sleepgate_host_power(&h, true);
+        sleepgate_host_configured(&h, true);
+        CHECK(h.host);
+        /* One reading without power (a dip, a read that failed): still there. Power again: the count starts over */
+        sleepgate_host_power(&h, false);
+        CHECK(h.host);
+        sleepgate_host_power(&h, true);
+        sleepgate_host_power(&h, false);
+        CHECK(h.host);
+        /* Two in a row: the cable is out, though the USB stack still says "configured" */
+        sleepgate_host_power(&h, false);
+        CHECK(!h.host);
+        CHECK_EQ_INT(h.absent, SLEEPGATE_UNPLUG_LOOKS);
+        /* On the battery from here: the count stays where it is */
+        for (int i = 0; i < 300; i++) {
+            sleepgate_host_power(&h, false);
+        }
+        CHECK_EQ_INT(h.absent, SLEEPGATE_UNPLUG_LOOKS);
+
+        /* The cable goes into a computer, which configures the keyboard before the power chip has been read again:
+         * the looks from before do not count against it. One stale reading after it, and it is kept... */
+        sleepgate_host_configured(&h, true);
+        CHECK_EQ_INT(h.absent, 0);
+        sleepgate_host_power(&h, false);
+        CHECK(h.host);
+        sleepgate_host_power(&h, true);
+        CHECK(h.host);
+        CHECK_EQ_INT(h.absent, 0);
+
+        /* ...and the case that lost it: exactly one look without power (the cable out for a moment, or one tick on
+         * the battery after the start), then a computer, then one more stale reading. A computer configures a
+         * keyboard once: cleared here, the flag would stay wrong for as long as that computer has it */
+        h = (sleepgate_host_t){0};
+        sleepgate_host_power(&h, false);
+        CHECK_EQ_INT(h.absent, 1);
+        sleepgate_host_configured(&h, true);
+        sleepgate_host_power(&h, false);
+        CHECK(h.host);
+        sleepgate_host_power(&h, true);
+        CHECK(h.host);
+        /* A real unplug after that still takes two looks, no more */
+        sleepgate_host_power(&h, false);
+        CHECK(h.host);
+        sleepgate_host_power(&h, false);
+        CHECK(!h.host);
+
+        /* The computer lets go of the keyboard itself: gone at once, and the count is not its business */
+        h = (sleepgate_host_t){0};
+        sleepgate_host_power(&h, true);
+        sleepgate_host_configured(&h, true);
+        sleepgate_host_power(&h, false);
+        sleepgate_host_configured(&h, false);
+        CHECK(!h.host);
+        CHECK_EQ_INT(h.absent, 1);
+        /* ...and takes it again */
+        sleepgate_host_configured(&h, true);
+        CHECK(h.host);
+        CHECK_EQ_INT(h.absent, 0);
+    }
+
     /* --- every answer has a name for the log --- */
     for (int why = SLEEPGATE_SLEEP; why <= SLEEPGATE_HELD; why++) {
         CHECK(sleepgate_name((sleepgate_t)why)[0] != '?');
