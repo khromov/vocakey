@@ -8,9 +8,9 @@
 // It starts only once the shaders are compiled (compileAsync): with KHR_parallel_shader_compile the browser compiles
 // them in parallel, off the main thread, where the first render would otherwise compile them one by one and freeze
 // the page while it did (a quarter to half a second on an M3 laptop, more on a phone). It also waits for the screen to
-// be able to come on (player.ready, a still of a few kB). The first frame is then the intro's first pose with the
-// screen at Ready, which the page's placeholder (DevicePlaceholder.svelte) has shown meanwhile, so the 3D takes over
-// from it unseen: the canvas fades in over it as it fades out (+page.svelte), while the 3D holds that pose.
+// be able to come on (player.ready: the frames' manifest and one still). The first frame is then the intro's first
+// pose with the screen at Ready, which the page's placeholder (DevicePlaceholder.svelte) has shown meanwhile, so the 3D
+// takes over from it unseen: the canvas fades in over it as it fades out (+page.svelte), while the 3D holds that pose.
 import {
 	CanvasTexture,
 	DirectionalLight,
@@ -98,8 +98,10 @@ const FOV = 20;
  * the same picture everywhere but for its size and place: from another distance the device's depth foreshortens
  * differently, and the picture would not match. About a phone's own distance, so a phone barely moves from it. During
  * the spin the camera dollies to the layout's distance, the lens keeping the device's size, and the turn hides the
- * change. With reduced motion it cuts there with the pose, when the reader first leaves the hero. Only on a page with
- * the placeholder (StageOptions.placeholder).
+ * change. With reduced motion it cuts there with the pose, when the reader first leaves the hero; and outside the spin
+ * with motion (switched back on after it), it dollies as the device turns away from the hero pose. Only on a page with
+ * the placeholder (StageOptions.placeholder), opened at the hero: further down the story the 3D's first frame is not
+ * the placeholder's picture, and the hero's camera would only misframe the laptop's chapter.
  */
 const INTRO_DISTANCE = 400;
 /** The camera looks down at the device this much, so the floor (and the shadow on it) can be seen. */
@@ -111,9 +113,10 @@ const FLOOR_Y = -(CASE.h / 2 + 6);
 const INTRO = 2.4;
 /**
  * Before the spin, the intro's first pose holds this long: the placeholder's pose, while the canvas fades in over the
- * placeholder and the placeholder fades out (0.5 s, DeviceStage.svelte and +page.svelte), so that the two show the
- * same picture throughout. Nothing moves meanwhile: the idle float's clock waits at the picture's moment, and the
- * pointer's parallax waits too. It also lets the first frames' stalls pass (the first renders the contact shadow's
+ * placeholder and the placeholder fades out (0.5 s: DeviceStage.svelte, DevicePlaceholder.svelte, and +page.svelte's
+ * removal of the placeholder after 600 ms; change them together), so that the two show the same picture throughout.
+ * Nothing moves meanwhile: the idle float's clock waits at the picture's moment, and the pointer's parallax waits
+ * too. It also lets the first frames' stalls pass (the first renders the contact shadow's
  * shaders, and dt is clamped at 0.1 s), which would otherwise jerk the spin's fast start. The intro's clock (and so
  * onSettled) waits with it. Not with reduced motion, which has no intro.
  */
@@ -237,7 +240,7 @@ function startStage(
 	let viewHeight = 1;
 	/** The camera's distance now, mm; and whether it is still the hero's (INTRO_DISTANCE, or dollying from it). */
 	let cameraDistance = 0;
-	let heroCamera = !!opts.placeholder;
+	let heroCamera = false;
 
 	const shadow = new ContactShadow({
 		size: 110,
@@ -266,6 +269,7 @@ function startStage(
 	const cur = stageState();
 	const first = getChapter();
 	sampleStage(Number.isFinite(first) ? first : 0, cur);
+	heroCamera = !!opts.placeholder && Math.round(Number.isFinite(first) ? first : 0) === 0;
 	let introT = reduced ? INTRO : 0;
 	let hold = reduced ? 0 : INTRO_HOLD;
 	let settled = false;
@@ -464,8 +468,8 @@ function startStage(
 		let ry = cur.ry;
 		let rz = cur.rz;
 		let y = 0;
-		/** The camera's way from INTRO_DISTANCE to the layout's, 0..1: the spin's, so the turn hides it. */
-		let dolly = 1;
+		/** The camera's way from INTRO_DISTANCE to the layout's, 0..1: the spin's, so the turn hides it (-1: no spin). */
+		let dolly = -1;
 		// The Bluetooth chapter's composition is fitted to the screen (pair.ts): the device's part of it.
 		let s = cur.s * (1 + (pair.fit - 1) * cur.laptop);
 
@@ -483,10 +487,11 @@ function startStage(
 			s *= 0.84 + 0.16 * settle;
 			dolly = spin;
 		}
-		// The camera: the hero's distance until the spin has taken it to the layout's (with reduced motion, until the
-		// reader first leaves the hero, where the pose cuts too), then the layout's for good.
+		// The camera: the hero's distance until the spin has taken it to the layout's, then the layout's for good.
+		// Outside the spin, until the reader leaves the hero: with reduced motion it cuts there with the pose; with
+		// motion (switched back on after the spin) it dollies as the device turns away from the hero pose.
 		if (heroCamera) {
-			if (reduced) dolly = Math.round(chapter) === 0 ? 0 : 1;
+			if (dolly < 0) dolly = reduced ? (Math.round(chapter) === 0 ? 0 : 1) : smoothstep(0.2, 0.5, chapter);
 			if (dolly >= 1) heroCamera = false;
 		}
 		placeCamera(heroCamera ? INTRO_DISTANCE + (layoutDistance - INTRO_DISTANCE) * dolly : layoutDistance);
@@ -579,8 +584,9 @@ function startStage(
 	}
 
 	function render(): void {
-		// Asleep, or waking but not restored yet: there is no context to draw with
-		if (asleep) return;
+		// Asleep, waking but not restored yet, or lost: there is no context to draw with, and nothing has been shown (the
+		// placeholder stays until there is)
+		if (asleep || renderer.getContext().isContextLost()) return;
 		shadow.render(renderer, scene);
 		renderer.render(scene, camera);
 		if (!shown) {
@@ -608,10 +614,14 @@ function startStage(
 		if (--waiting === 0) startLoop();
 	};
 	startTimer = window.setTimeout(startLoop, START_WAIT_MS);
-	renderer.compileAsync(scene, camera).then(done, (err: unknown) => {
-		console.warn('The 3D stage could not compile ahead', err);
-		done();
-	});
+	// Called from the chain, so that a throw (a context lost on the way: three.js compiles with no guard for it) is
+	// caught there: thrown here, it would leave this half-started stage's observers and timer running
+	Promise.resolve()
+		.then(() => renderer.compileAsync(scene, camera))
+		.then(done, (err: unknown) => {
+			console.warn('The 3D stage could not compile ahead', err);
+			done();
+		});
 	player.ready.then(done, done);
 
 	return {

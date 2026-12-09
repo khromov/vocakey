@@ -140,6 +140,11 @@
 		let hy = 0;
 		for (const shot of [intro, rest]) {
 			const b = opaqueBounds(shot);
+			// Nothing drawn (a renderer that failed quietly) would make an empty box, and blank pictures
+			if (b.x1 <= b.x0 || b.y1 <= b.y0) {
+				(window as CaptureWindow).__placeholderError = 'the stage drew nothing';
+				return;
+			}
 			hx = Math.max(hx, cx - b.x0, b.x1 - cx);
 			hy = Math.max(hy, cy - b.y0, b.y1 - cy);
 		}

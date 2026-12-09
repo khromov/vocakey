@@ -5,15 +5,16 @@
 // output canvas with a cross-fade, the touch indicator and the power-on ramp on top. update() draws only when one of
 // those changed, so a scene at rest costs nothing and the stage uploads its texture only when it must.
 //
-// The screen comes on already showing its first scene at rest, from that scene's still: the page's placeholder shows
-// the device with that picture on it (DevicePlaceholder.svelte), and the 3D's first frame must be the same. Scrolled
-// back to, the scene plays as any other does.
+// At the first chapter the screen comes on already showing its scene at rest, from that scene's still: the page's
+// placeholder shows the device with that picture on it (DevicePlaceholder.svelte), and the 3D's first frame must be
+// the same. Scrolled back to, the scene plays as any other does. Coming on at any other chapter (a scroll position
+// restored on load), the screen powers on and plays that chapter's scene, as it always did.
 //
-// Files load as they are needed: every scene's still (a few kB each) first, which is all `ready` waits for; once the
-// screen is on, the frames of the chapter the scroll is at and of the one after it, and the rest while the browser is
-// idle. A scene
-// whose frames are late or failed (they are asked for again, less and less often) shows its still meanwhile, so the
-// screen, and what reads it (the cable, the BOOT key, the computer card), always follow the chapter.
+// Files load as they are needed: every scene's still (a few kB each) first, and `ready` waits for the manifest and the
+// first scene's still; once the screen is on, the frames of the chapter the scroll is at and of the one after it, and
+// the rest while the browser is idle. A scene whose frames are late or failed (they are asked for again, less and less
+// often) shows its still meanwhile, so the screen, and what reads it (the cable, the BOOT key, the computer card),
+// always follow the chapter.
 //
 // A chapter whose scene the manifest does not have (its take is recorded and cut after the chapter is written) has no
 // still either: it stands in with the scene of the nearest chapter before it that has one. Scrolled to, the screen so
@@ -393,8 +394,8 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 			}
 
 			let started = false;
-			if (!data && stills.has(want)) {
-				// The screen comes on already showing the chapter's scene at rest, as the placeholder does
+			if (!data && at === 0 && sceneData(want) && stills.has(want)) {
+				// At the first chapter the screen comes on already showing its scene at rest, as the placeholder does
 				start(want, true, true);
 				started = changed = true;
 			} else if (want !== scene || !data || standIn) {

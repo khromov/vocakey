@@ -91,8 +91,8 @@
 		container-type: size;
 	}
 
-	/* Fades in as the home page's placeholder fades out on the same curve (+page.svelte), while the 3D holds its first
-	   pose (INTRO_HOLD, stage.ts): change the three together. */
+	/* Fades in as the home page's placeholder fades out on the same curve (DevicePlaceholder.svelte; +page.svelte removes
+	   it after 600 ms), while the 3D holds its first pose (INTRO_HOLD, stage.ts): change them together. */
 	.stage :global(.stage-canvas) {
 		display: block;
 		width: 100%;

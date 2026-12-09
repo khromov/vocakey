@@ -1,7 +1,8 @@
 // Renders the device placeholder (src/lib/stage/placeholder/): the picture the home page shows where the 3D device
 // goes until the stage has drawn its first frame, which is the same picture. It is photographed from the site's
-// /placeholder/ page (src/routes/placeholder/), which renders the real stage. Run it again whenever the device's model,
-// its materials, the hero pose, the intro's first pose or INTRO_DISTANCE (stage.ts) change, and commit what it writes.
+// /placeholder/ page (src/routes/placeholder/), which renders the real stage. Run it again, and commit what it writes,
+// whenever the stage's first frame changes: the device's model or materials, the hero pose, the intro's first pose,
+// the camera (INTRO_DISTANCE, ELEVATION, the framing rule), the lights or reflections, or the idle float.
 //
 // Playwright is not one of the site's dependencies (nothing else needs it), so install it without saving, once:
 //

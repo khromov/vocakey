@@ -115,7 +115,8 @@
 <main>
 	<section class="story" bind:this={story} aria-label="What it does">
 		<div class="stage" class:handover={!placeholderGone} aria-hidden="true">
-			<!-- The 3D cross-fades in from the placeholder from the frame its canvas first shows, the same picture -->
+			<!-- The 3D cross-fades in from the placeholder from the frame its canvas first shows, the same picture. A screen
+			     player that cannot start leaves no stage: the picture then stays, a still device for the story. -->
 			{#if !placeholderGone}<DevicePlaceholder out={shown} />{/if}
 			{#if player}
 				<DeviceStage
@@ -386,7 +387,7 @@
 		--fit: 14.5cqi;
 	}
 
-	/* The first screen's text comes in as the device spins in */
+	/* The first screen's text comes in */
 	.hero > :global(*) {
 		animation: rise 1.1s var(--ease-out) both;
 	}

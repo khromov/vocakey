@@ -56,7 +56,7 @@
 	}
 	const box = stageBox();
 
-	/** After the screen has started at rest: its cross-fade from black (0.2 s), and a frame or two to show it. */
+	/** After the screen has started at rest: a frame or two to show it, and the canvas's fade-in (0.5 s, DeviceStage). */
 	const SETTLE_MS = 600;
 
 	/** The share video's loop, s: one sway each way and back. */
