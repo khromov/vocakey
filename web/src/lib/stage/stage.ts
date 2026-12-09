@@ -2,7 +2,8 @@
 //
 // One loop does everything per frame: read the scroll position, damp the pose towards that chapter's, add the intro
 // spin, pointer parallax and idle float on top, let the player draw, then render the contact shadow and the scene.
-// It runs only while the stage is on screen and the tab is visible, and allocates nothing per frame.
+// It runs only while the stage is on screen and the tab is visible, and allocates nothing per frame. Left off screen
+// for a while, it gives its WebGL context back (sleep), and asks for it again as the story comes back near (wake).
 //
 // It starts only once the shaders are compiled (compileAsync): with KHR_parallel_shader_compile the browser compiles
 // them in parallel, off the main thread, where the first render would otherwise compile them one by one and freeze
@@ -135,6 +136,15 @@ const CABLE_AWAY = 280;
 const TALK_PRESS_LEAD = 0.05;
 /** How fast BOOT's glow comes up and goes, per second: softer than the key's own travel. */
 const GLOW_RATE = 10;
+
+/**
+ * Off screen this long, and more than a screen's height away, the stage gives its WebGL context back: at a large
+ * window's pixel ratio its buffers are hundreds of MB of GPU memory (about 440 MB at 1440 × 900 at 2×, measured in
+ * Chrome). A visitor who scrolls straight back up within this time finds it as it was.
+ */
+const SLEEP_AFTER_MS = 15_000;
+/** How far off screen the stage counts as near: within it, it stays awake, and a sleeping one wakes. */
+const NEAR_MARGIN = '100% 0px';
 
 /** Where the laptop comes in from, relative to its place (pair.ts): lower, to the right, further back and turned a
  * little more. */
@@ -277,6 +287,15 @@ function startStage(
 	let destroyed = false;
 	/** The shaders have compiled and the screen can come on (or START_WAIT_MS has passed): the loop may run. */
 	let startable = false;
+	/** The canvas has shown a picture once: onShown has been called (a wake shows it again, without it). */
+	let everShown = false;
+	/** Within NEAR_MARGIN of the screen. */
+	let near = true;
+	let sleepTimer = 0;
+	/** The context was given back (sleep) and has not been restored yet: nothing renders. */
+	let asleep = false;
+	/** Its restore has been asked for. */
+	let waking = false;
 	/** The devicePixelRatio the canvas was last sized for. */
 	let ratio = 0;
 	const aim = new Vector3();
@@ -333,9 +352,14 @@ function startStage(
 	// ---- A lost context, restored: three.js rebuilds its own state (its listener was added first, so it has by now),
 	// but the reflections are a render target baked once, which it never uploads again. Bake them again.
 	const onRestored = (): void => {
+		asleep = false;
+		waking = false;
 		envMap = studioEnvironment(renderer);
 		scene.environment = envMap;
 		device.setEnvironment(envMap);
+		// A frame now, while the stage may still be off screen: the shaders compile and the textures upload here, not in
+		// the first frame the visitor sees. It also shows the canvas again (render), fading in as it did at first.
+		if (!destroyed) render();
 	};
 	canvas.addEventListener('webglcontextrestored', onRestored);
 
@@ -363,6 +387,40 @@ function startStage(
 		schedule();
 	};
 	document.addEventListener('visibilitychange', onVisibility);
+
+	// ---- Sleep while far off screen for a while, wake on the way back
+	const nearIo = new IntersectionObserver(
+		(entries) => {
+			near = entries[entries.length - 1].isIntersecting;
+			if (near) {
+				clearTimeout(sleepTimer);
+				sleepTimer = 0;
+				wake();
+			} else if (!asleep && !sleepTimer) {
+				sleepTimer = window.setTimeout(sleep, SLEEP_AFTER_MS);
+			}
+		},
+		{ rootMargin: NEAR_MARGIN }
+	);
+	nearIo.observe(host);
+
+	/** Gives the context back. three.js keeps everything it needs to build its state again on restore. */
+	function sleep(): void {
+		sleepTimer = 0;
+		if (destroyed || near || asleep) return;
+		asleep = true;
+		// Hidden until the first frame after waking, which fades it back in
+		shown = false;
+		canvas.classList.remove('is-shown');
+		renderer.forceContextLoss();
+	}
+
+	/** Asks for the context back; onRestored picks up from there. */
+	function wake(): void {
+		if (!asleep || waking || destroyed) return;
+		waking = true;
+		renderer.forceContextRestore();
+	}
 
 	function schedule(): void {
 		if (destroyed || opts.manual) return;
@@ -521,12 +579,17 @@ function startStage(
 	}
 
 	function render(): void {
+		// Asleep, or waking but not restored yet: there is no context to draw with
+		if (asleep) return;
 		shadow.render(renderer, scene);
 		renderer.render(scene, camera);
 		if (!shown) {
 			shown = true;
 			canvas.classList.add('is-shown');
-			opts.onShown?.();
+			if (!everShown) {
+				everShown = true;
+				opts.onShown?.();
+			}
 		}
 	}
 
@@ -572,6 +635,8 @@ function startStage(
 			raf = 0;
 			ro.disconnect();
 			io.disconnect();
+			nearIo.disconnect();
+			clearTimeout(sleepTimer);
 			window.removeEventListener('pointermove', onPointer);
 			document.removeEventListener('visibilitychange', onVisibility);
 			canvas.removeEventListener('webglcontextrestored', onRestored);
@@ -587,7 +652,8 @@ function startStage(
 			laptop.dispose();
 			shadow.dispose();
 			renderer.dispose();
-			renderer.forceContextLoss(); // browsers cap live contexts; give this one back now, not at GC
+			// Browsers cap live contexts: give this one back now, not at GC (asleep, it is already given back)
+			if (!asleep) renderer.forceContextLoss();
 			canvas.remove();
 		}
 	};

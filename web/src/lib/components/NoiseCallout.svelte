@@ -18,16 +18,18 @@
 	The panels sit side by side from 760 px, before on the left, and stack on phones, before on top. Each has its name
 	and a small level meter over its wave.
 
-	While it is on screen and the tab is visible, both panels record the dictation at once, in step, a playhead running
-	across each. After's runs smoothly: an emerald wash behind it, each bar rising out of it with a glow, emerald, and
-	cooling to ink, a soft emerald halo filling in around the words, and its meter following the voice. Before's
-	picture moves on only in uneven jerks, its newest bars flicker, and its meter barely stirs for the speech and jumps
-	for the beeps. Once the recording is done, the meters show the whole clip's level; both hold, fade, and record the
+	It waits, both panels empty and nothing drawn, until it first comes into view (its top a fifth of the way up the
+	screen). Then both panels record the dictation at once, in step, a playhead running across each, and from then on it
+	loops while it is on screen and the tab is visible. After's runs smoothly: an emerald wash behind it, each bar
+	rising out of it with a glow, emerald, and cooling to ink, a soft emerald halo filling in around the words, and its
+	meter following the voice. Before's picture moves on only in uneven jerks, its newest bars flicker, and its meter
+	barely stirs for the speech and jumps for the beeps. Once the recording is done, the meters show the whole clip's level; both hold, fade, and record the
 	dictation again.
 
 	With reduced motion asked for, both are a still of the whole dictation, the meters at the clip's level. Before the
 	scripts run, and without them, the same still is inline SVG rendered at build time; the canvases take its place at
-	the same size, so the page never changes height when its scripts start, and their first moment is that still.
+	the same size, so the page never changes height when its scripts start. Already in view when they start (a page
+	opened at #noise), the canvases begin on that still and fade it out into the first recording.
 -->
 <script lang="ts" module>
 	/** Columns of data across a panel; the page merges them down to its own bar count */
@@ -318,8 +320,10 @@
 		const HOLD = 2.6;
 		const OUT = 0.6;
 		const PASS = LEAD + DRAW + HOLD + OUT;
-		/** The first moment drawn: in the hold, the whole dictation in both, as the SVG showed it */
-		const START = LEAD + DRAW + HOLD - 1.6;
+		/** In view as the scripts start: the first moment drawn is the whole dictation, as the SVG showed it, fading out */
+		const FROM_STILL = LEAD + DRAW + HOLD;
+		/** Where the screen must be before the first recording starts: its top a fifth of the way up */
+		const SEEN_MARGIN = '0px 0px -20% 0px';
 		/** After: a bar rises to its height over GROW once the playhead is on it, and cools from emerald over COOL */
 		const GROW = 0.16;
 		const COOL = 1.2;
@@ -415,8 +419,11 @@
 		let halo: Path2D | null = null;
 		let haloFill: CanvasGradient | string = EMERALD;
 
-		// Animation
-		let time = START;
+		// Animation: nothing runs until it has been seen. Until then it waits at the start, both panels empty, unless it
+		// is already in view now (then it starts on the still that was showing).
+		const box = picture.getBoundingClientRect();
+		let seen = box.top < innerHeight * 0.8 && box.bottom > 0;
+		let time = seen ? FROM_STILL : 0;
 		let last = 0;
 		let raf = 0;
 		let onScreen = false;
@@ -753,9 +760,9 @@
 			paint(dt);
 		}
 
-		/** Animate only while it can be seen and motion is welcome */
+		/** Animate only once it has been seen, while it can be seen, and while motion is welcome */
 		function run() {
-			const go = onScreen && !reduced && !document.hidden;
+			const go = seen && onScreen && !reduced && !document.hidden;
 			if (go && !raf) {
 				last = 0;
 				raf = requestAnimationFrame(frame);
@@ -787,6 +794,20 @@
 			{ rootMargin: '60px 0px' }
 		);
 		io.observe(picture);
+		// The first sight, once: from its start, so the recording is what the visitor sees first
+		const firstSight = new IntersectionObserver(
+			(entries) => {
+				if (!entries[entries.length - 1].isIntersecting) return;
+				firstSight.disconnect();
+				if (!seen) {
+					seen = true;
+					time = 0;
+				}
+				run();
+			},
+			{ rootMargin: SEEN_MARGIN }
+		);
+		if (!seen) firstSight.observe(picture);
 
 		const onVisibility = () => run();
 		document.addEventListener('visibilitychange', onVisibility);
@@ -800,6 +821,7 @@
 		return () => {
 			ro.disconnect();
 			io.disconnect();
+			firstSight.disconnect();
 			document.removeEventListener('visibilitychange', onVisibility);
 			motion.removeEventListener('change', onMotion);
 			cancelAnimationFrame(raf);

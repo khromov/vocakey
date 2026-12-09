@@ -13,7 +13,7 @@
 	import { copy } from '#lib/copy.ts';
 	import type { ScreenPlayer } from '#lib/screen/types.ts';
 	import { createScreenPlayer } from '#lib/screen/player.ts';
-	import { trackChapter, snapToSteps, smoothstep, type ChapterTracker } from '#lib/scroll.ts';
+	import { trackChapter, snapInStory, smoothstep, type ChapterTracker } from '#lib/scroll.ts';
 	import DeviceStage from '#lib/components/DeviceStage.svelte';
 	import DevicePlaceholder from '#lib/components/DevicePlaceholder.svelte';
 	import ComputerCard from '#lib/components/ComputerCard.svelte';
@@ -55,7 +55,7 @@
 		motion.addEventListener('change', onMotion);
 		tracker = trackChapter(story);
 		const stop = tracker.subscribe((c) => (chapter = c));
-		const unsnap = snapToSteps(tracker, { reducedMotion: () => reducedMotion });
+		const unsnap = snapInStory(tracker);
 		// The story reads fine without the device, so a player that cannot start costs only the stage
 		let screen: ScreenPlayer | undefined;
 		try {
@@ -91,7 +91,9 @@
 	 * A step's text is held in place (sticky) while its chapter is within a quarter of the scroll position, and fades
 	 * over the next stretch, so neighbouring steps never show together. It also slides a little: up from below as it
 	 * arrives, on up as it leaves. Faded text stays in the accessibility tree (opacity only): it carries the story.
-	 * The fade starts 0.14 from the step, which is as far from one as snapToSteps lets the scroll rest (its tolerance).
+	 * The scroll comes to rest on a step's centre (the scroll snapping in the styles below), so at rest one step's text
+	 * shows; the fade starts 0.14 from the step so that a scroll a little off, while it moves or where the browser rounds,
+	 * still shows it whole.
 	 */
 	function copyStyle(i: number, c: number) {
 		const d = c - i;
@@ -146,6 +148,8 @@
 							<p class="lede">{words.body}</p>
 						</div>
 					</div>
+					<!-- At the story's end, where its snapping lets go: the styles' .beyond -->
+					{#if i === CHAPTERS.length - 1}<div class="beyond" aria-hidden="true"></div>{/if}
 					{#if i === 0 && player}
 						<!-- After the hero's text, so a screen reader hears the price after the headline. Only with the
 						     device, since it is stuck on the device. It lands once the stage's intro spin (2.4 s, all but
@@ -216,9 +220,41 @@
 		pointer-events: none;
 	}
 
+	/*
+	 * The browser's own scroll snapping ends every scroll in the story on a step's centre, where chapter is a whole
+	 * number and the step's text fully shown: a fling is aimed there as the finger lifts, so it is one motion (snapInStory
+	 * in #lib/scroll.ts has the rest). Mandatory, because proximity would leave the middle third between two steps
+	 * unsnapped (Chrome snaps within a third of the viewport, Safari and Firefox within 0.3), and there neither step's
+	 * text shows. scroll-snap-stop stays normal, so a hard fling can pass several steps. On the root scroller (html), and
+	 * only on this page: the docs have no steps. snapInStory switches it off past the story's end (.unsnapped).
+	 */
+	:global(html:has([data-step]):not(.unsnapped)) {
+		scroll-snap-type: y mandatory;
+	}
+
+	/* Centred in the snapport, the viewport: on a phone whose toolbar has slid away that is taller than the step
+	   (100svh), and the step's centre is still at the viewport's centre, which is where chapter counts it whole */
 	.step {
 		position: relative;
 		height: 100svh;
+		scroll-snap-align: center;
+	}
+
+	/* The free area after the story: a snap area from the story's end (the install steps' top, where the header's
+	   Install link lands) to past the end of the page. A snap area taller than the viewport is a valid rest wherever it
+	   covers the viewport, so mandatory snapping lets the sections after the story scroll freely, and a fling out of
+	   the story ends where its momentum does. Its start is a snap position too, the story's last stop: between the last
+	   step and the install steps the scroll settles on one or the other, so a nudge down from the last step goes on to
+	   the install steps rather than leaving its text half faded over them, and a nudge back up returns to it.
+	   scroll-margin makes the area that tall without making the page any longer. */
+	.beyond {
+		position: absolute;
+		top: 100%;
+		left: 0;
+		width: 1px;
+		height: 1px;
+		scroll-snap-align: start;
+		scroll-margin-bottom: 100000px;
 	}
 
 	/* The sticky text's track: it spans the held position plus a dwell either side, so the text stays put for half a

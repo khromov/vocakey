@@ -4,7 +4,8 @@
 // The step centres are measured on resize (and when the page's size changes), so a scroll only reads scrollY: no
 // layout work per frame. Scroll and resize are passive and throttled to one update per animation frame.
 //
-// snapToSteps() then keeps the scroll from coming to rest between two steps, where neither step's text shows.
+// The browser keeps the scroll from coming to rest between two steps, where neither step's text shows: the page's CSS
+// snaps it to the steps (+page.svelte). snapInStory() looks after that snapping.
 
 export interface ChapterTracker {
 	/** The latest value. A plain property, mutated in place, cheap to read every frame (the 3D stage does). */
@@ -124,12 +125,12 @@ export function trackChapter(root: ParentNode = document): ChapterTracker {
 	return state;
 }
 
-/** How long a scrollend must go unfollowed by more scrolling to count, ms (see onScrollEnd). */
-const CONFIRM_MS = 90;
+/** Further than this past the story's end, px, the scroll is in the sections after the story (snapInStory). */
+const PAST = 4;
+/** How long after the last scroll event the scroll counts as resting, ms. */
+const SETTLE_MS = 150;
 /** How long after the last resize the layout counts as settled, ms: a rotation can arrive as several resizes. */
 const RELAYOUT_MS = 250;
-/** Closer than this to a step's centre, in steps, the scroll is on the step (9px of a 900px step). */
-const ON_STEP = 0.01;
 /** The blocks after the story, in document order: the install steps, each callout (Callouts.svelte), the footer. */
 const BLOCKS = '#install, #more > *, footer';
 
@@ -146,65 +147,54 @@ interface Block {
 	height: number;
 }
 
-export interface SnapOptions {
-	/** Read at each snap: smooth scrolling unless the visitor has asked for less motion. */
-	reducedMotion: () => boolean;
-	/**
-	 * How far from a step's centre, in steps, the scroll may rest without a snap. Within it the step's text is fully
-	 * shown: copyStyle (+page.svelte) starts fading it at 0.14.
-	 */
-	tolerance?: number;
-	/** Where the browser has no `scrollend` event: how long after the last scroll event the scroll counts as resting, ms. */
-	settle?: number;
-}
-
 /**
- * When the scroll comes to rest between two steps, where neither step's text is fully shown, it carries on to a step's
- * centre: the nearest one, or after a short nudge (less than half a step since the last rest: a wheel notch, an arrow
- * key, a small swipe) the next one in the nudge's direction. Snapping to the nearest step after a nudge would undo
- * it, and a mouse wheel turned a notch at a time could then never leave a step. A longer move (a page key, a fling)
- * that ends close to a step, its text already shown, still finishes on it: a page key scrolls a little less than a
- * step, and without this each press would leave the scroll further off.
+ * The story snaps by itself: the page's CSS (+page.svelte) makes the root scroller a mandatory snap container with a
+ * snap position at each step's centre, so the browser ends every scroll in the story on a step. That is part of the
+ * scroll, not a second one after it: a fling's momentum is aimed at the step when the finger lifts (Chrome, Safari),
+ * a mouse wheel's notch or an arrow key goes to the next step, and a slow drag or a trackpad swipe that ends between
+ * two steps settles on the nearer one.
+ * From the story's end (the install steps' top) an empty snap area (.beyond) runs to the end of the page; any position
+ * inside a snap area taller than the viewport is a valid rest (CSS Scroll Snap 1, "Snapping Boxes that Overflow the
+ * Scrollport"), so the sections after the story scroll freely, and a fling out of the story ends where its momentum
+ * takes it. The area's start is the story's last stop: between the last step and the install steps the scroll settles
+ * on one or the other, never with the last step's text half faded over the install steps.
  *
- * Only between the first step and the last, so it never pulls anyone out of the sections after the story, and never
- * while a finger or a mouse button is down. Its own scroll comes to rest on a step centre, which needs no snap, and
- * any input during it hands the scroll back to the visitor.
+ * What is left to do here:
  *
- * Two more ways to end up somewhere without scrolling there, both put right at once (no glide: the page moved, not
- * the visitor). A resize or a rotation that changes the steps' height keeps the scroll offset but moves everything
- * under it, so once the layout settles the scroll goes back to where it rested before: its step, or in the sections
- * the block the reader was on, at the same place. And a position restored on load (SvelteKit restores it, as a jump,
- * before the page mounts, so no scroll event says so) gets one look.
+ * The snapping is switched off (html.unsnapped) once the scroll is past the story's end, and back on when it comes back
+ * into the story; and for a link to a place on this page (the header's Install link and its wordmark), from the click
+ * until that scroll has come to rest. Snapping on the root scroller has had bugs in WebKit that this keeps out of the
+ * sections and out of those jumps. Before Safari 27 a layout change put a scroll that rested inside a tall snap area
+ * back to the area's start (https://bugs.webkit.org/show_bug.cgi?id=317067), which would pull a reader of the
+ * install steps back to the story's end whenever the page laid out again. And on iOS a smooth programmatic scroll,
+ * or a jump to an anchor, could be snapped back to where it started (https://bugs.webkit.org/show_bug.cgi?id=245722,
+ * 272079). Switching it is safe in both directions: past the story's end there is nothing left to snap to, and coming
+ * back the switch is made as the scroll crosses into the story, before it comes to rest.
+ *
+ * A resize or a rotation that changes the steps' height keeps the scroll offset but moves everything under it. In the
+ * story the browser snaps back to a stop, but not always the one it was on (the old offset can be nearer another, or
+ * inside the free area, a valid rest), and in the sections nothing snaps. So the scroll goes back to where it rested
+ * before, at each resize and again once the layout has settled: its step, the story's end, or in the sections the
+ * block the reader was on, at the same place. As a jump, not a glide: the page moved, not the visitor.
+ *
+ * A position restored on load needs nothing: SvelteKit puts it back with a scroll, which the browser snaps like any
+ * other.
  *
  * Returns a function that stops it.
  */
-export function snapToSteps(tracker: ChapterTracker, options: SnapOptions): () => void {
-	const { reducedMotion, tolerance = 0.14, settle = 150 } = options;
-	const native = 'onscrollend' in window;
-
+export function snapInStory(tracker: ChapterTracker): () => void {
+	const html = document.documentElement;
+	/** Snapping is off: the scroll is past the story's end, or `jumping`. */
+	let free = false;
+	/** A link on this page has been followed and its scroll has not come to rest yet. */
+	let jumping = false;
+	let frame = 0;
 	let timer = 0;
-	let touches = 0;
-	let pressed = false;
-	/** A rest came while a finger or button was down; it is looked at again on release. */
-	let deferred = false;
-	/**
-	 * Where the visitor's current movement started: the last rest, or where they took over from a snap. A position
-	 * restored on load is already in place (smooth scrolling starts after it: base.css), so it is no movement.
-	 */
-	let anchor = scrollY;
-	/** Where the snap in flight is heading, if one is. */
-	let target: number | null = null;
 	/** Where the scroll rests (placeNow); null while it moves. */
 	let here: Place | null = null;
-	/**
-	 * Where the scroll in flight is heading: a snap's step, or the place a resize goes back to. It stands in for `here`
-	 * until a rest or the visitor's input replaces it, so a resize that comes before that rest (a window drag that
-	 * pauses for a moment, then goes on) still goes back to it.
-	 */
-	let pending: Place | null = null;
 	/** From the first step's centre to the last's, px: a resize that changes it has moved the steps. */
 	let length = storyLength();
-	/** Running while a resize that moved the steps goes on: rests wait for its end. */
+	/** Running while a resize that moved the steps goes on. */
 	let relayout = 0;
 	/** Where to go back to once the new layout has settled. */
 	let restore: Place | null = null;
@@ -213,25 +203,38 @@ export function snapToSteps(tracker: ChapterTracker, options: SnapOptions): () =
 		return tracker.offsetOf(tracker.steps - 1) - tracker.offsetOf(0);
 	}
 
-	/** How far the scroll at offset `y` is from step `i`'s centre, in steps. Unlike chapterAt, it does not stop at the
-	 *  last step, so a scroll down in the sections is far from it. */
-	function distance(y: number, i: number): number {
-		const at = tracker.offsetOf(i);
-		const span = tracker.steps > 1 ? Math.abs(tracker.offsetOf(i > 0 ? i - 1 : 1) - at) : innerHeight;
-		return Math.abs(y - at) / (span || 1);
+	/** A step's height: the steps are back to back, so it is the distance between two centres. */
+	function span(): number {
+		const last = tracker.steps - 1;
+		return last > 0 ? tracker.offsetOf(last) - tracker.offsetOf(last - 1) : innerHeight;
 	}
 
-	/** The scroll offset at the story's end, where the sections begin. The steps are back to back, so each is as tall
-	 *  as the distance between two centres. */
+	/**
+	 * The scroll offset at the story's end, which puts the install steps' top at the viewport's top: where the free area
+	 * (.beyond) starts, and where the header's Install link lands.
+	 */
 	function storyEnd(): number {
-		const last = tracker.steps - 1;
-		const span = last > 0 ? tracker.offsetOf(last) - tracker.offsetOf(last - 1) : innerHeight;
-		return tracker.offsetOf(last) + innerHeight / 2 + span / 2;
+		return tracker.offsetOf(tracker.steps - 1) + innerHeight / 2 + span() / 2;
+	}
+
+	/** Snapping off past the story's end, on again in the story (not during a jump); in between (a few px) it stays. */
+	function check() {
+		frame = 0;
+		if (tracker.steps === 0) return;
+		const y = scrollY;
+		const end = storyEnd();
+		setFree(y > end + PAST || jumping ? true : y <= end ? false : free);
+	}
+
+	function setFree(next: boolean) {
+		if (next === free) return;
+		free = next;
+		html.classList.toggle('unsnapped', free);
 	}
 
 	/** The fixed header's height (--header-h), px: the reader's view of the page starts under it. */
 	function headerLine(): number {
-		return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--header-h')) || 0;
+		return parseFloat(getComputedStyle(html).getPropertyValue('--header-h')) || 0;
 	}
 
 	/** The block under the header's bottom edge or, when that edge is over the gap between two, the one after it. */
@@ -259,103 +262,49 @@ export function snapToSteps(tracker: ChapterTracker, options: SnapOptions): () =
 		return scrollY + r.top - top;
 	}
 
-	/** The scroll offset that goes back to `place` in the current layout; null if the scroll at `y` is there. */
-	function offsetOfPlace(place: Place, y: number): number | null {
-		if ('step' in place) return distance(y, place.step) > tolerance ? tracker.offsetOf(place.step) : null;
-		return (place.block && offsetOfBlock(place.block)) ?? storyEnd() + place.below;
-	}
-
-	/** Where the scroll rests now: the step whose text is fully shown, or a place in the sections; null between. */
+	/**
+	 * Where the scroll rests now: a step in the story (where snapping has put it), the story's end, or a place in the
+	 * sections.
+	 */
 	function placeNow(): Place | null {
 		if (tracker.steps === 0) return null;
 		const y = scrollY;
-		const c = tracker.chapterAt(y);
-		const step = Math.round(c);
-		if (distance(y, step) <= tolerance) return { step };
-		return c >= tracker.steps - 1 ? { below: y - storyEnd(), block: blockAt() } : null;
+		const end = storyEnd();
+		if (y < end - PAST) return { step: Math.round(tracker.chapterAt(y)) };
+		if (y <= end + PAST) return { below: 0, block: null };
+		return { below: y - end, block: blockAt() };
 	}
 
-	/** Where a visitor's rest at `y` should carry on to, after moving `moved` px since the last one; null to stay. */
-	function pick(y: number, moved: number): number | null {
-		const last = tracker.steps - 1;
-		const c = tracker.chapterAt(y);
-		if (c <= 0 || c >= last) return null;
-		const nearest = Math.round(c);
-		const below = Math.floor(c);
-		const span = tracker.offsetOf(below + 1) - tracker.offsetOf(below);
-		// Half a step or more since the last rest: a page key, a fling, the scrollbar. Less is a nudge, and no move at
-		// all (the look on load) is neither
-		const long = Math.abs(moved) >= span / 2;
-		const off = Math.abs(c - nearest);
-		if (off <= tolerance) return long && off > ON_STEP ? nearest : null;
-		return moved !== 0 && !long ? (moved > 0 ? below + 1 : below) : nearest;
+	/** Scrolls back to `place` in the current layout. */
+	function putBack(place: Place) {
+		const to =
+			'step' in place
+				? tracker.offsetOf(place.step)
+				: ((place.block && offsetOfBlock(place.block)) ?? storyEnd() + place.below);
+		const top = Math.min(Math.max(0, to), html.scrollHeight - innerHeight);
+		if (Math.abs(top - scrollY) >= 1) scrollTo({ top, behavior: 'instant' });
 	}
 
-	function rest(instant = false) {
-		clearTimeout(timer);
+	function rest() {
 		timer = 0;
 		// The steps are still moving under the scroll: the end of the resize looks again
 		if (relayout) return;
-		if (touches > 0 || pressed) {
-			deferred = true;
-			return;
-		}
-		deferred = false;
-		const y = scrollY;
-		const moved = y - anchor;
-		anchor = y;
-
-		/** Where the scroll goes on to, and that place's offset; null to stay. */
-		let heading: Place | null = null;
-		let to: number | null = null;
-		if (restore !== null) {
-			// After a resize: back to where the scroll rested before it
-			heading = restore;
-			restore = null;
-			to = offsetOfPlace(heading, y);
-			instant = true;
-		} else {
-			// A snap that arrived needs nothing more; one the visitor's input took over leaves a rest of theirs
-			const arrived = target !== null && Math.abs(y - target) < 2;
-			target = null;
-			const step = arrived ? null : pick(y, moved);
-			if (step !== null) {
-				heading = { step };
-				to = tracker.offsetOf(step);
-			}
-		}
-
-		const top = to === null ? y : Math.min(Math.max(0, to), document.documentElement.scrollHeight - innerHeight);
-		if (Math.abs(top - y) < 1) {
-			here = placeNow();
-			pending = null;
-			return;
-		}
-		target = top;
-		pending = heading;
-		scrollTo({ top, behavior: instant || reducedMotion() ? 'instant' : 'smooth' });
+		here = placeNow();
+		if (!jumping) return;
+		jumping = false;
+		check();
 	}
 
 	function onScroll() {
 		here = null;
+		frame ||= requestAnimationFrame(check);
 		clearTimeout(timer);
-		// With scrollend the browser says when the scroll (and any fling after it) is over
-		timer = native ? 0 : window.setTimeout(rest, settle);
-	}
-
-	/**
-	 * Believed only if nothing scrolls for a moment after it: WebKit fires scrollend after every step of its animated
-	 * keyboard scroll, and snapping on the first would fight the rest of that animation.
-	 */
-	function onScrollEnd() {
-		clearTimeout(timer);
-		timer = window.setTimeout(rest, CONFIRM_MS);
+		timer = window.setTimeout(rest, SETTLE_MS);
 	}
 
 	/**
 	 * Only a resize that changes the steps' height counts. A phone's toolbar sliding away as the visitor scrolls
-	 * resizes the window too, but the steps are sized to the small viewport (svh) and stay put; a snap back to where
-	 * that scroll began would fight it.
+	 * resizes the window too, but the steps are sized to the small viewport (svh) and stay put.
 	 */
 	function onResize() {
 		tracker.measure();
@@ -363,92 +312,63 @@ export function snapToSteps(tracker: ChapterTracker, options: SnapOptions): () =
 		if (Math.abs(now - length) < 1) return;
 		length = now;
 		// The first resize of a burst: the scroll events this one causes come after it, so `here` is still where the
-		// scroll rested in the old layout (or `pending`, where it was heading). A place still waiting from an earlier
-		// burst (a finger was down) is kept.
-		if (!relayout) restore ??= here ?? pending;
-		clearTimeout(timer);
-		timer = 0;
+		// scroll rested in the old layout
+		if (!relayout) restore ??= here;
+		// At once, so that no frame shows the wrong place, and again when the layout has settled
+		if (restore) putBack(restore);
 		clearTimeout(relayout);
 		relayout = window.setTimeout(afterResize, RELAYOUT_MS);
 	}
 
 	function afterResize() {
 		relayout = 0;
-		// The last rest's offset and any snap in flight belong to the old layout
-		anchor = scrollY;
-		target = null;
-		rest();
+		if (restore) putBack(restore);
+		restore = null;
+		check();
+		clearTimeout(timer);
+		timer = window.setTimeout(rest, SETTLE_MS);
 	}
 
-	/** Any input hands the scroll to the visitor: a snap running stops being one, and no resize sends them back. */
+	/** Any input hands the scroll to the visitor: no resize sends them back, and a jump has ended. */
 	function takeOver() {
 		restore = null;
-		pending = null;
-		if (target === null) return;
-		target = null;
-		anchor = scrollY;
+		if (!jumping) return;
+		jumping = false;
+		frame ||= requestAnimationFrame(check);
 	}
 
-	function release() {
-		if (touches > 0 || pressed || !deferred) return;
-		// A fling may follow the finger; its scroll events cancel this, and its own rest comes after
-		clearTimeout(timer);
-		timer = window.setTimeout(rest, settle);
+	/**
+	 * A link to this page: the router scrolls to its anchor (or the top), smoothly, after this. Snapping goes off before
+	 * it starts. Only a plain click, which the router handles; one that opens a new tab leaves this page alone.
+	 */
+	function onClick(e: MouseEvent) {
+		if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+		const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
+		if (!(a instanceof HTMLAnchorElement) || (a.target && a.target !== '_self')) return;
+		const url = new URL(a.href);
+		if (url.origin !== location.origin || url.pathname !== location.pathname) return;
+		jumping = true;
+		setFree(true);
 	}
-
-	const onTouch = (e: TouchEvent) => {
-		touches = e.touches.length;
-		if (e.type === 'touchstart') takeOver();
-		else release();
-	};
-	const onPointerDown = (e: PointerEvent) => {
-		if (e.pointerType === 'touch') return; // touches are counted above; a scrolling touch cancels its pointer
-		pressed = true;
-		takeOver();
-	};
-	const onPointerUp = (e: PointerEvent) => {
-		if (e.pointerType === 'touch') return;
-		pressed = false;
-		release();
-	};
-	const onBlur = () => {
-		touches = 0;
-		pressed = false;
-		release();
-	};
 
 	const passive = { passive: true } as const;
 	addEventListener('scroll', onScroll, passive);
-	if (native) addEventListener('scrollend', onScrollEnd, passive);
 	addEventListener('resize', onResize, passive);
-	addEventListener('wheel', takeOver, passive);
-	addEventListener('keydown', takeOver, passive);
-	addEventListener('touchstart', onTouch, passive);
-	addEventListener('touchend', onTouch, passive);
-	addEventListener('touchcancel', onTouch, passive);
-	addEventListener('pointerdown', onPointerDown, passive);
-	addEventListener('pointerup', onPointerUp, passive);
-	addEventListener('pointercancel', onPointerUp, passive);
-	addEventListener('blur', onBlur);
-
-	// The look at a restored position. Any scroll before it cancels it, and that scroll's own rest looks instead.
-	timer = window.setTimeout(() => rest(true), settle);
+	for (const type of ['wheel', 'keydown', 'touchstart', 'pointerdown'] as const)
+		addEventListener(type, takeOver, passive);
+	addEventListener('click', onClick, { capture: true, passive: true });
+	check();
+	rest();
 
 	return () => {
+		cancelAnimationFrame(frame);
 		clearTimeout(timer);
 		clearTimeout(relayout);
 		removeEventListener('scroll', onScroll);
-		removeEventListener('scrollend', onScrollEnd);
 		removeEventListener('resize', onResize);
-		removeEventListener('wheel', takeOver);
-		removeEventListener('keydown', takeOver);
-		removeEventListener('touchstart', onTouch);
-		removeEventListener('touchend', onTouch);
-		removeEventListener('touchcancel', onTouch);
-		removeEventListener('pointerdown', onPointerDown);
-		removeEventListener('pointerup', onPointerUp);
-		removeEventListener('pointercancel', onPointerUp);
-		removeEventListener('blur', onBlur);
+		for (const type of ['wheel', 'keydown', 'touchstart', 'pointerdown'] as const) removeEventListener(type, takeOver);
+		removeEventListener('click', onClick, { capture: true });
+		html.classList.remove('unsnapped');
 	};
 }
 
