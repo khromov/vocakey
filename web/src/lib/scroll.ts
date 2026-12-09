@@ -4,7 +4,8 @@
 // The step centres are measured on resize (and when the page's size changes), so a scroll only reads scrollY: no
 // layout work per frame. Scroll and resize are passive and throttled to one update per animation frame.
 //
-// snapToSteps() then keeps the scroll from coming to rest between two steps, where neither step's text shows.
+// snapToSteps() then keeps the scroll from coming to rest between two steps, where neither step's text shows, or
+// between the last step and the install steps after the story.
 
 export interface ChapterTracker {
 	/** The latest value. A plain property, mutated in place, cheap to read every frame (the 3D stage does). */
@@ -132,6 +133,8 @@ const RELAYOUT_MS = 250;
 const ON_STEP = 0.01;
 /** The blocks after the story, in document order: the install steps, each callout (Callouts.svelte), the footer. */
 const BLOCKS = '#install, #more > *, footer';
+/** The section after the story: its top is the snap's last stop (the header's Install link lands there too). */
+const AFTER_STORY = '#install';
 
 /**
  * Where the scroll rests: on a step, or in the sections after the story. There it is the block the reader was on
@@ -166,7 +169,9 @@ export interface SnapOptions {
  * that ends close to a step, its text already shown, still finishes on it: a page key scrolls a little less than a
  * step, and without this each press would leave the scroll further off.
  *
- * Only between the first step and the last, so it never pulls anyone out of the sections after the story, and never
+ * The last step has one more stop after it: the install steps' top, where the header's Install link lands, so the
+ * last step is not left half scrolled away by a nudge meant to go on, and a nudge back up from there returns to it.
+ * Only between the first step and that stop, so it never pulls anyone out of the sections after the story, and never
  * while a finger or a mouse button is down. Its own scroll comes to rest on a step centre, which needs no snap, and
  * any input during it hands the scroll back to the visitor.
  *
@@ -229,6 +234,29 @@ export function snapToSteps(tracker: ChapterTracker, options: SnapOptions): () =
 		return tracker.offsetOf(last) + innerHeight / 2 + span / 2;
 	}
 
+	/**
+	 * The scroll offsets the scroll can be carried on to, in order: each step's centre, then the top of the section
+	 * after the story (as its anchor puts it, scroll-margin and all), when there is one below the last step.
+	 */
+	function stops(): number[] {
+		const out = Array.from({ length: tracker.steps }, (_, i) => tracker.offsetOf(i));
+		const after = document.querySelector(AFTER_STORY);
+		if (after && out.length) {
+			const margin = parseFloat(getComputedStyle(after).scrollMarginTop) || 0;
+			const at = scrollY + after.getBoundingClientRect().top - margin;
+			if (at > out[out.length - 1] + 1) out.push(at);
+		}
+		return out;
+	}
+
+	/**
+	 * The place a snap to stop `i` (at offset `top`) heads for: a step, or the stop after the story, kept as its
+	 * distance from the story's end, which a new layout keeps (the section follows the story directly).
+	 */
+	function placeOfStop(i: number, top: number): Place {
+		return i < tracker.steps ? { step: i } : { below: top - storyEnd(), block: null };
+	}
+
 	/** The fixed header's height (--header-h), px: the reader's view of the page starts under it. */
 	function headerLine(): number {
 		return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--header-h')) || 0;
@@ -275,14 +303,18 @@ export function snapToSteps(tracker: ChapterTracker, options: SnapOptions): () =
 		return c >= tracker.steps - 1 ? { below: y - storyEnd(), block: blockAt() } : null;
 	}
 
-	/** Where a visitor's rest at `y` should carry on to, after moving `moved` px since the last one; null to stay. */
-	function pick(y: number, moved: number): number | null {
-		const last = tracker.steps - 1;
-		const c = tracker.chapterAt(y);
-		if (c <= 0 || c >= last) return null;
+	/**
+	 * Which of `at` (stops()) a visitor's rest at `y` should carry on to, after moving `moved` px since the last one;
+	 * null to stay.
+	 */
+	function pick(at: number[], y: number, moved: number): number | null {
+		const last = at.length - 1;
+		if (last < 1 || y <= at[0] || y >= at[last]) return null;
+		let below = 0;
+		while (below + 1 < last && at[below + 1] <= y) below++;
+		const span = at[below + 1] - at[below];
+		const c = below + (y - at[below]) / (span || 1);
 		const nearest = Math.round(c);
-		const below = Math.floor(c);
-		const span = tracker.offsetOf(below + 1) - tracker.offsetOf(below);
 		// Half a step or more since the last rest: a page key, a fling, the scrollbar. Less is a nudge, and no move at
 		// all (the look on load) is neither
 		const long = Math.abs(moved) >= span / 2;
@@ -318,10 +350,11 @@ export function snapToSteps(tracker: ChapterTracker, options: SnapOptions): () =
 			// A snap that arrived needs nothing more; one the visitor's input took over leaves a rest of theirs
 			const arrived = target !== null && Math.abs(y - target) < 2;
 			target = null;
-			const step = arrived ? null : pick(y, moved);
-			if (step !== null) {
-				heading = { step };
-				to = tracker.offsetOf(step);
+			const at = stops();
+			const stop = arrived ? null : pick(at, y, moved);
+			if (stop !== null) {
+				to = at[stop];
+				heading = placeOfStop(stop, to);
 			}
 		}
 
