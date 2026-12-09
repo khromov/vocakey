@@ -170,7 +170,8 @@ root. A patch that stops applying fails the build and names itself.
 - A computer on the cable is known two ways. TinyUSB tells the gate from its interrupt handler
   (`tud_event_hook_cb()`, `sleep_gate_usb_seen()`): a request and a configuration always count, a reset of the bus
   once. The state machine's tick reads the power chip twice a second; "a computer has the keyboard"
-  (`hid_kbd_usb_host()`) ends only at two readings in a row without power, never at one.
+  (`hid_kbd_usb_host()`) ends only at two readings in a row without power, never at one, and they are counted from
+  when the computer configured the keyboard (`sleepgate_host_t` in core; both tasks use it under one lock).
 - ESP-IDF's power management is on for the sleep alone. It is given one CPU frequency for every mode, so it never
   switches the clock, which stays Halo's (`components/halo/shim/arduino_shim.cpp`). Never give `esp_pm_configure()`
   a range of frequencies.

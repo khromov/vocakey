@@ -361,7 +361,12 @@ finds no power is not believed either: a host configures a keyboard once, so
 a flag cleared by a reading that was wrong (a dip, a read that failed, a
 reading from the moment before the plug) would stay cleared, and the chip
 would sleep under a computer that is polling it. Two readings in a row, half
-a second apart, are an unplug. So a cable moved from a computer to a charger
+a second apart, are an unplug, and they are counted from the moment the
+computer configured the keyboard: a reading from before that is of a cable
+this computer was not yet on, and counted, one more stale reading after it
+would let go of a computer that had only just arrived (`sleepgate_host_t` in
+`core/sleepgate.c`, in `test_sleepgate.c`; the USB stack's task and the state
+machine's are on two cores and use it under one lock). So a cable moved from a computer to a charger
 has to be out for a second or more, or the charger is taken for the computer
 until it is.
 
@@ -576,6 +581,15 @@ tried: a tap on the device's own switch outside demo mode
 (the switch was tapped in demo mode, where nothing is stored), and a save of
 the setting from the settings page to this board, which needs its PIN: the
 page's part is tested against the mock device, exact bodies included.
+
+After a second review the same was done with the delayed `ui saver` storing
+exactly as a page save does (the store written, the state machine told, the
+screens not), in windows of 60 s: switched on 14 s into one, the chip slept
+32.0 s, 70 % of the 45 s that were left; switched off 14 s into the next, it
+slept 10.0 s, all of it before the change. And with the Battery saver screen
+left open on the device, such a change turned its switch on, and off again:
+the screens read the stored settings again whenever the state machine applies
+them.
 
 **The shipping build** has no console command to open a window with, and
 with a computer on the cable it does not sleep: dark on the Mac's cable its
