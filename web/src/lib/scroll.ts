@@ -125,7 +125,7 @@ export function trackChapter(root: ParentNode = document): ChapterTracker {
 	return state;
 }
 
-/** Further than this past the free area's start, px, the scroll is in the sections after the story (snapInStory). */
+/** Further than this past the story's end, px, the scroll is in the sections after the story (snapInStory). */
 const PAST = 4;
 /** How long after the last scroll event the scroll counts as resting, ms. */
 const SETTLE_MS = 150;
@@ -153,27 +153,29 @@ interface Block {
  * scroll, not a second one after it: a fling's momentum is aimed at the step when the finger lifts (Chrome, Safari),
  * a mouse wheel's notch or an arrow key goes to the next step, and a slow drag or a trackpad swipe that ends between
  * two steps settles on the nearer one.
- * After the last step an empty snap area (.beyond) runs to the end of the page; any position inside a snap area taller
- * than the viewport is a valid rest (CSS Scroll Snap 1, "Snapping Boxes that Overflow the Scrollport"), so the
- * sections after the story scroll freely, and a fling out of the story ends where its momentum takes it.
+ * From the story's end (the install steps' top) an empty snap area (.beyond) runs to the end of the page; any position
+ * inside a snap area taller than the viewport is a valid rest (CSS Scroll Snap 1, "Snapping Boxes that Overflow the
+ * Scrollport"), so the sections after the story scroll freely, and a fling out of the story ends where its momentum
+ * takes it. The area's start is the story's last stop: between the last step and the install steps the scroll settles
+ * on one or the other, never with the last step's text half faded over the install steps.
  *
  * What is left to do here:
  *
- * The snapping is switched off (html.unsnapped) once the scroll is past the last step, and back on when it comes back
+ * The snapping is switched off (html.unsnapped) once the scroll is past the story's end, and back on when it comes back
  * into the story; and for a link to a place on this page (the header's Install link and its wordmark), from the click
  * until that scroll has come to rest. Snapping on the root scroller has had bugs in WebKit that this keeps out of the
  * sections and out of those jumps. Before Safari 27 a layout change put a scroll that rested inside a tall snap area
  * back to the area's start (https://bugs.webkit.org/show_bug.cgi?id=317067), which would pull a reader of the
  * install steps back to the story's end whenever the page laid out again. And on iOS a smooth programmatic scroll,
  * or a jump to an anchor, could be snapped back to where it started (https://bugs.webkit.org/show_bug.cgi?id=245722,
- * 272079). Switching it is safe in both directions: past the last step there is nothing left to snap to, and coming
+ * 272079). Switching it is safe in both directions: past the story's end there is nothing left to snap to, and coming
  * back the switch is made as the scroll crosses into the story, before it comes to rest.
  *
  * A resize or a rotation that changes the steps' height keeps the scroll offset but moves everything under it. In the
- * story the browser snaps back to the step it was on, except on the last (whose new offset can be inside the free
- * area, a valid rest), and in the sections nothing snaps. So the scroll goes back to where it rested before, at each
- * resize and again once the layout has settled: its step, or in the sections the block the reader was on, at the
- * same place. As a jump, not a glide: the page moved, not the visitor.
+ * story the browser snaps back to a stop, but not always the one it was on (the old offset can be nearer another, or
+ * inside the free area, a valid rest), and in the sections nothing snaps. So the scroll goes back to where it rested
+ * before, at each resize and again once the layout has settled: its step, the story's end, or in the sections the
+ * block the reader was on, at the same place. As a jump, not a glide: the page moved, not the visitor.
  *
  * A position restored on load needs nothing: SvelteKit puts it back with a scroll, which the browser snaps like any
  * other.
@@ -182,7 +184,7 @@ interface Block {
  */
 export function snapInStory(tracker: ChapterTracker): () => void {
 	const html = document.documentElement;
-	/** Snapping is off: the scroll is past the last step, or `jumping`. */
+	/** Snapping is off: the scroll is past the story's end, or `jumping`. */
 	let free = false;
 	/** A link on this page has been followed and its scroll has not come to rest yet. */
 	let jumping = false;
@@ -207,24 +209,21 @@ export function snapInStory(tracker: ChapterTracker): () => void {
 		return last > 0 ? tracker.offsetOf(last) - tracker.offsetOf(last - 1) : innerHeight;
 	}
 
-	/** The scroll offset that puts the last step's top at the viewport's top, where the free area (.beyond) starts. The
-	 *  last step is centred there, or a little before it when the viewport is taller than the step (100svh). */
-	function freeAt(): number {
-		return tracker.offsetOf(tracker.steps - 1) + innerHeight / 2 - span() / 2;
-	}
-
-	/** The scroll offset at the story's end, where the sections begin. */
+	/**
+	 * The scroll offset at the story's end, which puts the install steps' top at the viewport's top: where the free area
+	 * (.beyond) starts, and where the header's Install link lands.
+	 */
 	function storyEnd(): number {
-		return freeAt() + span();
+		return tracker.offsetOf(tracker.steps - 1) + innerHeight / 2 + span() / 2;
 	}
 
-	/** Snapping off past the last step, on again in the story (not during a jump); in between (a few px) it stays. */
+	/** Snapping off past the story's end, on again in the story (not during a jump); in between (a few px) it stays. */
 	function check() {
 		frame = 0;
 		if (tracker.steps === 0) return;
 		const y = scrollY;
-		const at = freeAt();
-		setFree(y > at + PAST || jumping ? true : y <= at ? false : free);
+		const end = storyEnd();
+		setFree(y > end + PAST || jumping ? true : y <= end ? false : free);
 	}
 
 	function setFree(next: boolean) {
@@ -263,12 +262,17 @@ export function snapInStory(tracker: ChapterTracker): () => void {
 		return scrollY + r.top - top;
 	}
 
-	/** Where the scroll rests now: a step in the story (where snapping has put it), or a place in the sections. */
+	/**
+	 * Where the scroll rests now: a step in the story (where snapping has put it), the story's end, or a place in the
+	 * sections.
+	 */
 	function placeNow(): Place | null {
 		if (tracker.steps === 0) return null;
 		const y = scrollY;
-		if (y <= freeAt() + PAST) return { step: Math.round(tracker.chapterAt(y)) };
-		return { below: y - storyEnd(), block: blockAt() };
+		const end = storyEnd();
+		if (y < end - PAST) return { step: Math.round(tracker.chapterAt(y)) };
+		if (y <= end + PAST) return { below: 0, block: null };
+		return { below: y - end, block: blockAt() };
 	}
 
 	/** Scrolls back to `place` in the current layout. */

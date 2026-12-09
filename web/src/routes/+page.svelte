@@ -130,7 +130,7 @@
 							<p class="lede">{words.body}</p>
 						</div>
 					</div>
-					<!-- Where the story's snapping lets go: the styles' .beyond -->
+					<!-- At the story's end, where its snapping lets go: the styles' .beyond -->
 					{#if i === CHAPTERS.length - 1}<div class="beyond" aria-hidden="true"></div>{/if}
 					{#if i === 0 && player}
 						<!-- After the hero's text, so a screen reader hears the price after the headline. Only with the
@@ -195,7 +195,7 @@
 	 * in #lib/scroll.ts has the rest). Mandatory, because proximity would leave the middle third between two steps
 	 * unsnapped (Chrome snaps within a third of the viewport, Safari and Firefox within 0.3), and there neither step's
 	 * text shows. scroll-snap-stop stays normal, so a hard fling can pass several steps. On the root scroller (html), and
-	 * only on this page: the docs have no steps. snapInStory switches it off past the last step (.unsnapped).
+	 * only on this page: the docs have no steps. snapInStory switches it off past the story's end (.unsnapped).
 	 */
 	:global(html:has([data-step]):not(.unsnapped)) {
 		scroll-snap-type: y mandatory;
@@ -209,15 +209,16 @@
 		scroll-snap-align: center;
 	}
 
-	/* The free area after the story: a snap area from the last step's top to past the end of the page. A snap area
-	   taller than the viewport is a valid rest wherever it covers the viewport, so mandatory snapping lets the sections
-	   after the story scroll freely, and a fling out of the story ends where its momentum does. It starts where the
-	   last step is centred (on a phone whose toolbar has slid away, a little after): starting any later, a page key or
-	   an arrow on the last step would only go as far as its start. scroll-margin makes the area that tall without
-	   making the page any longer. */
+	/* The free area after the story: a snap area from the story's end (the install steps' top, where the header's
+	   Install link lands) to past the end of the page. A snap area taller than the viewport is a valid rest wherever it
+	   covers the viewport, so mandatory snapping lets the sections after the story scroll freely, and a fling out of
+	   the story ends where its momentum does. Its start is a snap position too, the story's last stop: between the last
+	   step and the install steps the scroll settles on one or the other, so a nudge down from the last step goes on to
+	   the install steps rather than leaving its text half faded over them, and a nudge back up returns to it.
+	   scroll-margin makes the area that tall without making the page any longer. */
 	.beyond {
 		position: absolute;
-		top: 0;
+		top: 100%;
 		left: 0;
 		width: 1px;
 		height: 1px;
