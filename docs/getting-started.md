@@ -21,8 +21,10 @@ to your first dictation.
 1. Plug the board into your computer.
 2. Open the [install page](https://khromov.github.io/vocakey/#install) in
    Chrome or Edge, and click **Install VocaKey**.
-3. Pick the board in the list the browser shows, and let the install finish.
-   It takes about a minute.
+3. Pick the board in the list the browser shows.
+4. The installer asks whether to erase the device first. On a new board, tick
+   **Erase device**, so nothing of its old firmware stays behind. Then let the
+   install finish. It takes a minute or two.
 
 Both buttons are on the board's right edge: **BOOT** above the USB port, and
 **PWR** below it. If the installer can't connect to the board, start it in
@@ -133,20 +135,24 @@ in from a file.
 ## 6. Update
 
 New versions install from the same
-[install page](https://khromov.github.io/vocakey/#install). An install from
-the browser replaces everything on the device, including your settings. So:
+[install page](https://khromov.github.io/vocakey/#install), and your settings
+stay: Wi-Fi, API key, PIN, phrases, preferences and the Bluetooth pairing.
 
-1. Save your settings to a file first: **Export settings**, as above.
-2. Switch the device off (hold PWR until the screen goes dark). Then hold
+1. Switch the device off (hold PWR until the screen goes dark). Then hold
    BOOT, tap PWR, and let go of BOOT.
-3. Click **Install VocaKey**, and pick the board.
-4. The device starts with its setup screen again. If the screen stays dark,
-   switch it off and on as in [Install](#1-install-vocakey). On the setup page,
-   **Import settings** fills everything in from your file. Then tap **Save and
-   connect**. If your phone can't open the file there, use **Paste a file's
-   text instead** and paste the file's text.
-5. If you use Bluetooth, remove VocaKey from your computer's Bluetooth
-   settings and pair it again. The pairing is never in the file.
+2. Click **Install VocaKey**, and pick the board.
+3. When the installer asks whether to erase the device, leave **Erase device**
+   unticked. Ticking it erases everything, your settings included, for a fresh
+   start.
+4. The device starts again with your settings. If the screen stays dark,
+   switch it off and on as in [Install](#1-install-vocakey).
+
+A copy of your settings is still worth keeping: **Export settings**, as above.
+After an erase, the device starts with its setup screen, and **Import
+settings** on the setup page fills everything in from the file. If your phone
+can't open the file there, use **Paste a file's text instead**. The Bluetooth
+pairing is never in the file: remove VocaKey from your computer's Bluetooth
+settings and pair it again.
 
 Building VocaKey yourself? `tools/flash.sh` updates it over the same cable and
 keeps your settings. It asks the device first: tap **Restart** on its screen.

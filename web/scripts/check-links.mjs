@@ -6,7 +6,7 @@
 // file or folder that exists in this checkout, outside its submodules (GitHub shows those as links to their own
 // repositories), and an anchor into a Markdown file must be one of its headings' (the docs' own ids:
 // src/lib/server/headings.js). Other sites are not fetched. An empty address fails, as does a javascript: or vbscript:
-// one anywhere, or a data: link. The firmware image is CI's to add, after the build, so firmware/ is not checked.
+// one anywhere, or a data: link. The firmware is CI's to add, after the build, so firmware/ is not checked.
 //
 // The docs' own links are checked as the docs are rendered (src/lib/server/docs.ts); this checks what came out.
 

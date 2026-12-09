@@ -103,6 +103,15 @@ static esp_err_t get_str(nvs_handle_t h, const char *key, char *out, size_t cap)
         out[0] = '\0';
         return ESP_OK;
     }
+    /* A value this firmware cannot hold (longer than its field, or stored as
+     * another type) counts as not stored. An install from the browser keeps
+     * NVS, so it can hold what other firmware wrote under this namespace
+     * (TapTalk's, a later VocaKey's), and a failed load stops the boot. */
+    if (err == ESP_ERR_NVS_INVALID_LENGTH || err == ESP_ERR_NVS_TYPE_MISMATCH) {
+        ESP_LOGW(TAG, "stored %s unreadable (%s): taken as not set", key, esp_err_to_name(err));
+        out[0] = '\0';
+        return ESP_OK;
+    }
     if (err != ESP_OK) {
         out[0] = '\0';
     }

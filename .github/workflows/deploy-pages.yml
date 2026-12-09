@@ -5,9 +5,9 @@ on:
     branches: [main]
   # A pull request runs the host tests, both firmware builds, the size report,
   # builds the website and checks the assembled site, and stops there: only
-  # main deploys.
+  # main deploys. Pull requests into website too, while the site is built there.
   pull_request:
-    branches: [main]
+    branches: [main, website]
   workflow_dispatch:
 
 # Jobs get only what they need. The site and frontend jobs install npm
@@ -84,8 +84,10 @@ jobs:
     needs: [host-tests, frontend]
     container: espressif/idf:v6.1.1
     env:
-      # The name web/static/manifest.json points at (under firmware/).
-      IMAGE: vocakey-v1.0.0-esp32s3-merged.bin
+      # The four parts the installer writes, at the names web/static/manifest.json gives them, and the merged image
+      # beside them: all under firmware/ on the site.
+      PARTS: build/site/firmware
+      MERGED: vocakey-v1.0.0-esp32s3-merged.bin
     outputs:
       size-comment: ${{ steps.size.outputs.comment }}
     steps:
@@ -147,27 +149,32 @@ jobs:
           fi
           exit $status
 
-      # esptool in the v6.1.1 image is 5.x: merge-bin and --flash-mode /
-      # --flash-freq / --flash-size, with hyphens. (4.x, in the v5.5 images,
-      # spelled them with underscores.) Pinning the container pins the syntax.
+      # The installer writes the bootloader, the partition table, a blank
+      # otadata and the app, each at its own offset, as idf.py flash does
+      # (build/flash_args, which tools/web_firmware.py holds the manifest to),
+      # and nothing in between: the settings in the nvs partition survive an
+      # update. "Erase device" in the installer is the fresh start.
+      - name: The installer's parts, where the manifest points
+        run: |
+          python3 tools/web_firmware.py assemble build build/site --manifest web/static/manifest.json
+          python3 tools/web_firmware.py check build/site --manifest web/static/manifest.json
+
+      # The same four in one file, for other flashers: written at 0x0, its 0xFF
+      # between the parts blanks the settings, so the installer does not use
+      # it. esptool in the v6.1.1 image is 5.x (merge-bin, --flash-mode with
+      # hyphens, as flash_args spells them); pinning the container pins that.
       - name: Merge into a single flashable image
         shell: bash
         run: |
           . "$IDF_PATH/export.sh"
-          esptool --chip esp32s3 merge-bin \
-            -o "build/$IMAGE" \
-            --flash-mode dio --flash-freq 80m --flash-size 16MB \
-            0x0     build/bootloader/bootloader.bin \
-            0x8000  build/partition_table/partition-table.bin \
-            0xf000  build/ota_data_initial.bin \
-            0x20000 build/vocakey.bin
+          cd build && esptool --chip esp32s3 merge-bin -o "../$PARTS/$MERGED" @flash_args
 
-      # The assemble job puts it next to the site's manifest. On a pull
-      # request, this is also where to download the image to try it.
+      # The assemble job puts them next to the site's manifest. On a pull
+      # request, this is also where to download the firmware to try it.
       - uses: actions/upload-artifact@v7
         with:
           name: firmware
-          path: build/${{ env.IMAGE }}
+          path: ${{ env.PARTS }}
           if-no-files-found: error
 
   # The website (web/, SvelteKit) needs nothing from the firmware build, so it
@@ -212,7 +219,7 @@ jobs:
           path: web/build
           if-no-files-found: error
 
-  # One Pages deployment holds both: ESP Web Tools fetches the image the
+  # One Pages deployment holds both: ESP Web Tools fetches the parts the
   # manifest names relative to the manifest, so they must be served together.
   assemble:
     runs-on: ubuntu-latest
@@ -221,6 +228,12 @@ jobs:
       contents: read
       pages: write
     steps:
+      # Only the check below; nothing from npm runs in this job.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/web_firmware.py
+          sparse-checkout-cone-mode: false
+
       - uses: actions/download-artifact@v8
         with:
           name: site
@@ -231,16 +244,13 @@ jobs:
           name: firmware
           path: site/firmware
 
-      - name: Check the merged image is what the manifest promises
-        shell: bash
+      # Each part is there, at its partition's offset in the partition table it
+      # writes; the bootloader and the app start with 0xE9, the ESP image magic;
+      # nothing touches the nvs partition; the installer asks before it erases.
+      - name: Check the installer writes what the manifest promises, and never the settings
         run: |
-          BIN=$(python3 -c "import json;print(json.load(open('site/manifest.json'))['builds'][0]['parts'][0]['path'])")
-          test -f "site/$BIN" || { echo "::error::manifest points at site/$BIN, which was not built"; exit 1; }
-          OFF=$(python3 -c "import json;print(json.load(open('site/manifest.json'))['builds'][0]['parts'][0]['offset'])")
-          test "$OFF" = "0" || { echo "::error::a merged image must be flashed at offset 0"; exit 1; }
-          # 0xE9 is the ESP image magic; a merged image starts with the bootloader.
-          head -c1 "site/$BIN" | od -An -tx1 | grep -q e9 || { echo "::error::merged image lacks the 0xE9 magic byte"; exit 1; }
-          ls -l "site/$BIN"
+          python3 tools/web_firmware.py check site
+          ls -l site/firmware
 
       # The repo's Pages source starts out as "legacy" (serve the branch root,
       # which renders README.md). This flips it to Actions so the website is

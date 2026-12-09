@@ -392,6 +392,16 @@ Then flash. The browser installer needs the buttons too. `tools/flash.sh` passes
 does not re-sample the strapping pins, so without it the chip can get stuck in
 download mode.
 
+**What a flash writes.** `tools/flash.sh` and the browser installer write the
+same four parts, each at its own offset (`build/flash_args`, against
+`partitions.csv`): the bootloader at 0x0, the partition table at 0x8000, a
+blank otadata at 0xF000 (so the bootloader starts the app in `ota_0`) and the
+app at 0x20000. Nothing goes between them, so the settings in NVS
+(0x9000–0xEFFF) survive an update. The installer's **Erase device** box erases
+the whole chip first. The site also has the four as one merged image, for
+other flashers; written at 0x0, it blanks NVS with the padding between the
+parts. CI checks the site's parts with `tools/web_firmware.py`.
+
 **The shipping build takes no console input** but the one line above. Halo has
 commands for taps, swipes and screenshots, but on the shipping build the
 console is the keyboard's own CDC interface, and any computer it is plugged

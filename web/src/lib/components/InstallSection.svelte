@@ -74,6 +74,9 @@
 					</div>
 					<!-- No browser named here: where it cannot install, the button shows the "unsupported" note -->
 					<p class="small">{t.flash.cable}</p>
+					<!-- The installer writes the firmware's parts at their own offsets and never the settings (NVS), unless
+					     its "Erase device" box is ticked: then it erases the whole chip first -->
+					<p class="small">{t.flash.erase}</p>
 					<!-- A running VocaKey reads BOOT as talk and PWR as Undo; only BOOT held while it powers up enters
 					     download mode -->
 					<p class="small">{t.flash.updating}</p>

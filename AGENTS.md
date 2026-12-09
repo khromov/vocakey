@@ -36,7 +36,7 @@ cd frontend && bun run test && bun run e2e  # unit tests; the page in headless C
 python3 tools/preview_portal.py             # settings page from a mock device: hotspot :4174, LAN :4175
 cd frontend && bun run dev                  # the page, rebuilt and reloaded on save: :5174 hotspot, :5175 PIN step
 tools/ui_assets.sh                          # regenerate main/ui/src/halo_assets.* from main/ui/assets/halo.conf
-tools/release.sh                            # reproduce CI's merged image into web/static/firmware/
+tools/release.sh                            # reproduce CI's firmware parts and merged image into web/static/firmware/
 tools/idf.sh size --format json2 --output-file build/size.json \
     && python3 tools/size_report.py build --size-json build/size.json   # CI's size report on build/ (ceilings: tools/size_budget.json)
 
@@ -63,10 +63,12 @@ build if `main/secrets.h` exists:
 
 - The bring-up build is the only one that compiles the harness's firmware side and the debug code. Nothing of it
   is published.
-- The shipping build reports its size and merges the image.
+- The shipping build reports its size, copies the installer's parts where `web/static/manifest.json` points
+  (`tools/web_firmware.py assemble`, held to `build/flash_args`), and merges them into one image.
 
-The website builds alongside them (`npm run check`, `npm run build`). The merged image is then put next to the site's
-`manifest.json` and checked, and on `main` only `web/build` plus the image deploy to GitHub Pages.
+The website builds alongside them (`npm run check`, `npm run build`). The firmware is then put next to the site's
+`manifest.json` and checked (`tools/web_firmware.py check`), and on `main` only `web/build` plus the firmware deploy to
+GitHub Pages.
 
 The size report is report-only and never fails CI. It compares the image and the static RAM (DIRAM
 .text/.data/.bss, `_heap_start`, IRAM, PSRAM .bss) with the ceilings in `tools/size_budget.json`. The table goes on
@@ -218,11 +220,13 @@ SvelteKit 3 in `web/`: config in `web/vite.config.ts` (no `svelte.config.js`), S
 prerendered page. Imports use the `#lib` alias with the file extension (`'#lib/story.ts'`). The chapters in
 `web/src/lib/story.ts` drive the copy, the three.js stage and the screen player. The device's screen plays frames cut
 by `tools/site_screens.py` from captures of `tools/video/scenes/site-*.scene`, `dictation` and `undo`.
-`web/static/manifest.json` points at `firmware/<image>`, which CI (or `tools/release.sh`) supplies; it is never
-committed. The share image `web/static/og.png` and the share video `web/static/og.mp4` (its first frame is the image,
-which is also its poster) are rendered from the `/og/` page by `web/scripts/og.mjs` and `web/scripts/og-video.mjs`
-(Playwright installed with `--no-save`; the video also needs ffmpeg). Whenever `og.png` changes, run `og-video.mjs`
-too, and commit both.
+`web/static/manifest.json` points at four parts in `firmware/` (bootloader, partition table, blank otadata, app), which
+CI (or `tools/release.sh`) supplies; they are never committed. Each is written at its own offset, never over NVS, so an
+update from the site keeps the settings; ESP Web Tools' own "Erase device" box (`new_install_prompt_erase`) is the fresh
+start. Never point the manifest at the merged image: its padding blanks NVS. The share image `web/static/og.png` and
+the share video `web/static/og.mp4` (its first frame is the image, which is also its poster) are rendered from the
+`/og/` page by `web/scripts/og.mjs` and `web/scripts/og-video.mjs` (Playwright installed with `--no-save`; the video
+also needs ffmpeg). Whenever `og.png` changes, run `og-video.mjs` too, and commit both.
 
 The docs pages (`/docs/<slug>/`) render `docs/*.md` at build time (`web/src/lib/server/docs.ts`, with `marked`), so
 the Markdown stays the one source and reads the same on GitHub. Headings get GitHub's ids (`server/headings.js`, which

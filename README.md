@@ -350,8 +350,10 @@ write the bytes.
 
 ### Flash
 
-The browser installer is the easy path. From a terminal, note that Docker on
-macOS cannot see the USB port, so building and flashing are separate steps:
+The browser installer is the easy path. Like `tools/flash.sh`, it keeps the
+settings, unless you tick **Erase device** in it. From a terminal, note that
+Docker on macOS cannot see the USB port, so building and flashing are separate
+steps:
 
 ```sh
 python3 -m pip install --user esptool esp-idf-monitor   # once
@@ -435,14 +437,17 @@ it.
 ### Website
 
 The website and its browser installer are a SvelteKit app in `web/`. CI builds
-it and publishes it to GitHub Pages with the firmware image beside it. Needs
-Node 22.17 or later, or Node 24+.
+it and publishes it to GitHub Pages with the firmware beside it: the four parts
+`web/static/manifest.json` names, each written at its own offset so the
+settings survive an update ([what a flash writes](docs/hardware.md#usb-the-console-and-reflashing)),
+and the same as one merged image for other flashers. Needs Node 22.17 or later,
+or Node 24+.
 
 ```sh
 cd web && npm ci && npm run dev
 ```
 
-After `tools/release.sh`, the local site's installer flashes the image it built.
+After `tools/release.sh`, the local site's installer flashes the firmware it built.
 
 The share image, `web/static/og.png`, and the share video, `web/static/og.mp4`
 (the same card with the device swaying, the image as its poster), are rendered
