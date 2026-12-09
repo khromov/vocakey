@@ -1,0 +1,8 @@
+# The website's setup step: the setup screen with its QR code. 1.6 s.
+# The network and password are made up; the QR code joins nothing real.
+
+hotspot VocaKey-5E1A 27183645
+
+0      state ready
+0.3    setup on
+1.6    end

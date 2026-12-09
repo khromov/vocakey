@@ -56,7 +56,8 @@ def main():
         return 0
     if not keyboards:
         sys.exit("no board found: neither its bootloader or bring-up console (303a:1001) nor the VocaKey keyboard "
-                 "(303a:4004). Hold BOOT, tap PWR, release BOOT, and try again.")
+                 "(303a:4004). Switch it off (hold PWR until the screen goes dark), then hold BOOT, tap PWR, "
+                 "release BOOT, and try again.")
     keyboard = keyboards[0]
     print(f"Asking the device to restart into update mode: tap Restart on its screen (waiting {a.wait:.0f} s; "
           "set to update without asking, it restarts by itself).", file=sys.stderr, flush=True)
@@ -80,7 +81,8 @@ def main():
             print(new[0])
             return 0
     sys.exit("no answer from the device: Restart was not tapped (or Not now was). Nothing was changed. "
-             "Or hold BOOT, tap PWR, release BOOT, and try again.")
+             "Or switch it off (hold PWR until the screen goes dark), then hold BOOT, tap PWR, release BOOT, and "
+             "try again.")
 
 
 if __name__ == "__main__":

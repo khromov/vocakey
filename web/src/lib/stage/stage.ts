@@ -1,0 +1,488 @@
+// The 3D stage: the device on a transparent canvas, posed by the scroll, its screen fed by the ScreenPlayer.
+//
+// One loop does everything per frame: read the scroll position, damp the pose towards that chapter's, add the intro
+// spin, pointer parallax and idle float on top, let the player draw, then render the contact shadow and the scene.
+// It runs only while the stage is on screen and the tab is visible, and allocates nothing per frame.
+import {
+	CanvasTexture,
+	DirectionalLight,
+	Group,
+	LinearMipmapLinearFilter,
+	type Material,
+	Mesh,
+	NeutralToneMapping,
+	PerspectiveCamera,
+	Scene,
+	SRGBColorSpace,
+	type Texture,
+	Vector3,
+	WebGLRenderer
+} from 'three';
+import type { ScreenPlayer } from '#lib/screen/types.ts';
+import { buildCable } from './cable.ts';
+import { CASE, buildDevice } from './device.ts';
+import { studioEnvironment } from './environment.ts';
+import { framing } from './framing.ts';
+import { buildHalo } from './halo.ts';
+import { buildLaptop, type LinkStatus } from './laptop.ts';
+import { LAPTOP_AT, pairLayout, type PairLayout } from './pair.ts';
+import { chapterStage, damp, dampStage, sampleStage, stageState } from './poses.ts';
+import { buildRings } from './rings.ts';
+import { ContactShadow } from './shadow.ts';
+
+export interface StageOptions {
+	player: ScreenPlayer;
+	/** The scroll position as a chapter number (story.ts), read every frame. */
+	getChapter: () => number;
+	reducedMotion: boolean;
+	/**
+	 * Called once, when the intro spin has come to rest (straight away with reduced motion), so what sits on the hero
+	 * (the price sticker) lands on a still device. Timed by the stage's own clock, which pauses with the stage.
+	 */
+	onSettled?: () => void;
+	/**
+	 * Only the share video passes this (routes/og/ with ?video, for scripts/og-video.mjs): a sway its owner writes and
+	 * the stage adds to the pose every frame, on top of everything else.
+	 */
+	sway?: Sway;
+}
+
+/** An offset to the pose: turn, tilt and roll in degrees, as in poses.ts, and a lift in millimetres. */
+export interface Sway {
+	rx: number;
+	ry: number;
+	rz: number;
+	y: number;
+}
+
+export interface StageHandle {
+	setReducedMotion(reduced: boolean): void;
+	/** Steps and renders a frame now, with no time passing, instead of waiting for the loop: a capture that has just
+	 * written the sway photographs exactly that pose. */
+	draw(): void;
+	destroy(): void;
+}
+
+const DEG = Math.PI / 180;
+/** Vertical field of view: long-lens product photography, so little perspective distortion. */
+const FOV = 20;
+/** The camera looks down at the device this much, so the floor (and the shadow on it) can be seen. */
+const ELEVATION = 7 * DEG;
+/** The floor, below the device's centre: the device floats this far above it at rest. */
+const FLOOR_Y = -(CASE.h / 2 + 6);
+
+/** The intro: a spin into the hero pose, then the screen wakes up. Seconds. */
+const INTRO = 2.4;
+/** When the spin has visibly settled (its turn is 99.9 % done by then): onSettled fires. */
+const INTRO_SETTLED = 2.0;
+const POWER_ON_AT = 1.55;
+/** Pose damping while the scroll scrubs it, per second. (Reduced motion cuts from pose to pose instead.) */
+const FOLLOW = 5.5;
+
+/** Where the cable waits, mm out of the port: hovering before the plug goes in, and far out of frame. */
+const CABLE_HOVER = 16;
+const CABLE_AWAY = 280;
+/** BOOT goes down this long before the talk scene's press mark, so the key leads what the screen does. */
+const TALK_PRESS_LEAD = 0.05;
+/** How fast BOOT's glow comes up and goes, per second: softer than the key's own travel. */
+const GLOW_RATE = 10;
+
+/** Where the laptop comes in from, relative to its place (pair.ts): lower, to the right, further back and turned a
+ * little more. */
+const LAPTOP_FROM = { x: 16, y: -12, z: -40, ry: -12 } as const;
+/** Tipped towards the camera, so the deck shows. Radians. */
+const LAPTOP_TILT = 9 * DEG;
+
+export function createStage(host: HTMLElement, opts: StageOptions): StageHandle | null {
+	// Ask for the context ourselves: without WebGL 2 this returns null quietly (three.js would log errors), and the
+	// component falls back to the flat device.
+	const canvas = document.createElement('canvas');
+	const attributes: WebGLContextAttributes = {
+		alpha: true,
+		antialias: true,
+		stencil: true, // the USB-C port is drawn through a stencil (device.ts)
+		depth: true,
+		premultipliedAlpha: true,
+		powerPreference: 'high-performance'
+	};
+	let context: WebGL2RenderingContext | null = null;
+	try {
+		context = canvas.getContext('webgl2', attributes);
+	} catch {
+		context = null;
+	}
+	if (!context || context.isContextLost()) return null;
+	// three.js can still throw while it sets up: a context lost on the way, a driver it cannot read (a null shader
+	// precision format). Give the context back and rethrow; the component then shows the flat device.
+	let renderer: WebGLRenderer | undefined;
+	try {
+		renderer = new WebGLRenderer({ canvas, context, ...attributes });
+		return startStage(host, canvas, renderer, opts);
+	} catch (err) {
+		renderer?.dispose();
+		context.getExtension('WEBGL_lose_context')?.loseContext();
+		canvas.remove();
+		throw err;
+	}
+}
+
+/** Everything after the renderer. Its own function so createStage can undo a start that fails part way. */
+function startStage(
+	host: HTMLElement,
+	canvas: HTMLCanvasElement,
+	renderer: WebGLRenderer,
+	opts: StageOptions
+): StageHandle {
+	const { player, getChapter, sway } = opts;
+	let reduced = opts.reducedMotion;
+
+	canvas.setAttribute('aria-hidden', 'true');
+	canvas.className = 'stage-canvas';
+	renderer.setClearColor(0x000000, 0);
+	renderer.toneMapping = NeutralToneMapping;
+	renderer.toneMappingExposure = 1;
+	renderer.outputColorSpace = SRGBColorSpace;
+	host.appendChild(canvas);
+
+	// ---- Scene
+	const scene = new Scene();
+	let envMap = studioEnvironment(renderer);
+	scene.environment = envMap;
+
+	const key = new DirectionalLight(0xffffff, 0.8);
+	key.position.set(-60, 90, 80);
+	scene.add(key);
+
+	const screenTexture = new CanvasTexture(player.canvas);
+	screenTexture.colorSpace = SRGBColorSpace;
+	screenTexture.minFilter = LinearMipmapLinearFilter;
+	screenTexture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+
+	const device = buildDevice(screenTexture, envMap);
+	const cable = buildCable();
+	device.port.add(cable.group);
+	cable.setOut(CABLE_AWAY);
+
+	const rings = buildRings();
+	rings.mesh.position.z = -6;
+
+	const halo = buildHalo();
+	device.bootAnchor.add(halo.mesh);
+
+	const laptop = buildLaptop(renderer.capabilities.getMaxAnisotropy());
+	/** The Bluetooth chapter's composition for this screen (resize). */
+	let pair: PairLayout = { deviceX: 0, fit: 1 };
+
+	const shadow = new ContactShadow({
+		size: 110,
+		height: 24,
+		resolution: 512,
+		blur: 2.6,
+		darkness: 1.2,
+		opacity: 0.32
+	});
+	for (const m of device.casters) shadow.cast(m);
+	for (const m of cable.meshes) shadow.cast(m);
+
+	// rig: the framing nudge and scale (the rings come along); lift: the intro's rise and the idle float. The shadow
+	// follows the rig by hand (ContactShadow.setScale says why).
+	const rig = new Group();
+	const lift = new Group();
+	device.root.rotation.order = 'YXZ'; // turn about the vertical last, so tilt and roll stay the device's own
+	lift.add(device.root);
+	rig.add(lift, rings.mesh);
+	scene.add(rig, shadow.group, laptop.group);
+
+	const camera = new PerspectiveCamera(FOV, 1, 10, 4000);
+
+	// ---- State, all allocated once
+	const target = stageState();
+	const cur = stageState();
+	const first = getChapter();
+	sampleStage(Number.isFinite(first) ? first : 0, cur);
+	let introT = reduced ? INTRO : 0;
+	let settled = false;
+	let poweredOn = false;
+	let ready = false;
+	let clock = 0;
+	let press = 0;
+	let glow = 0;
+	let seat = 0;
+	let px = 0;
+	let py = 0;
+	let pointerX = 0;
+	let pointerY = 0;
+	let raf = 0;
+	let last = 0;
+	let inView = true;
+	let pageVisible = !document.hidden;
+	let shown = false;
+	let destroyed = false;
+	/** The devicePixelRatio the canvas was last sized for. */
+	let ratio = 0;
+	const aim = new Vector3();
+
+	player.ready.then(
+		() => (ready = true),
+		() => (ready = true) // a failed load still gets a dark screen switched "on"; the player decides what it shows
+	);
+
+	// ---- Size and framing
+	const resize = (): void => {
+		const width = Math.max(1, host.clientWidth);
+		const height = Math.max(1, host.clientHeight);
+		const coarse = matchMedia('(pointer: coarse)').matches || width < 700;
+		ratio = window.devicePixelRatio || 1;
+		renderer.setPixelRatio(Math.min(ratio, coarse ? 1.75 : 2));
+		renderer.setSize(width, height, false);
+
+		const f = framing(width, height);
+		const aspect = width / height;
+		const tanHalf = Math.tan((FOV * DEG) / 2);
+		// Far enough that the device is f.height of the stage tall, and no wider than f.maxWidth of it.
+		const dist = Math.max(CASE.h / (2 * f.height * tanHalf), CASE.w / (2 * f.maxWidth * tanHalf * aspect));
+		camera.aspect = aspect;
+		camera.position.set(0, Math.sin(ELEVATION) * dist, Math.cos(ELEVATION) * dist);
+		camera.lookAt(0, 0, 0);
+		camera.near = dist / 8;
+		camera.far = dist * 6;
+		// Shift the image, not the camera, so the device is seen straight on wherever it sits in the frame.
+		camera.setViewOffset(width, height, width * (0.5 - f.cx), height * (0.5 - f.cy), width, height);
+		camera.updateProjectionMatrix();
+		pair = pairLayout(f, width, height / (2 * dist * tanHalf));
+		// setSize cleared the canvas, and the observer runs after this frame's render and before paint: draw again now,
+		// or the cleared canvas is what gets shown (a blank frame per resize, a flicker while a window is dragged).
+		if (shown) render();
+	};
+	resize();
+	const ro = new ResizeObserver(resize);
+	ro.observe(host);
+
+	// ---- A lost context, restored: three.js rebuilds its own state (its listener was added first, so it has by now),
+	// but the reflections are a render target baked once, which it never uploads again. Bake them again.
+	const onRestored = (): void => {
+		envMap = studioEnvironment(renderer);
+		scene.environment = envMap;
+		device.setEnvironment(envMap);
+	};
+	canvas.addEventListener('webglcontextrestored', onRestored);
+
+	// ---- Pointer parallax, fine pointers only
+	const fine = matchMedia('(pointer: fine)');
+	const onPointer = (e: PointerEvent): void => {
+		if (e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
+		pointerX = (e.clientX / window.innerWidth) * 2 - 1;
+		pointerY = (e.clientY / window.innerHeight) * 2 - 1;
+	};
+	window.addEventListener('pointermove', onPointer, { passive: true });
+
+	// ---- Run only when it can be seen
+	// -1px: an edge that only touches the viewport (the story's bottom at y=0 after a jump to #install) is not seen
+	const io = new IntersectionObserver(
+		(entries) => {
+			inView = entries[entries.length - 1].isIntersecting;
+			schedule();
+		},
+		{ rootMargin: '-1px 0px' }
+	);
+	io.observe(host);
+	const onVisibility = (): void => {
+		pageVisible = !document.hidden;
+		schedule();
+	};
+	document.addEventListener('visibilitychange', onVisibility);
+
+	function schedule(): void {
+		if (destroyed) return;
+		const run = inView && pageVisible;
+		if (run && !raf) {
+			last = performance.now();
+			raf = requestAnimationFrame(frame);
+		} else if (!run && raf) {
+			cancelAnimationFrame(raf);
+			raf = 0;
+		}
+	}
+
+	function frame(now: number): void {
+		raf = requestAnimationFrame(frame);
+		// Clamped, so a stall (or a resumed tab) does not jump the animation.
+		const dt = Math.min(Math.max((now - last) / 1000, 0), 0.1);
+		last = now;
+		// A window moved to a display with another pixel ratio keeps its CSS size, so the observer never hears of it.
+		if ((window.devicePixelRatio || 1) !== ratio) resize();
+		step(dt);
+		render();
+	}
+
+	function step(dt: number): void {
+		clock += dt;
+		let chapter = getChapter();
+		if (!Number.isFinite(chapter)) chapter = 0;
+
+		// The pose: scrubbed by the scroll, or (reduced motion) the nearest chapter's, cut to at the chapter boundary
+		// (where neither chapter's text shows) without turning on the way. The cable and the rings cut with it.
+		if (reduced) chapterStage(Math.round(chapter), cur);
+		else {
+			sampleStage(chapter, target);
+			dampStage(cur, target, FOLLOW, dt);
+		}
+
+		let rx = cur.rx;
+		let ry = cur.ry;
+		let rz = cur.rz;
+		let y = 0;
+		// The Bluetooth chapter's composition is fitted to the screen (pair.ts): the device's part of it.
+		let s = cur.s * (1 + (pair.fit - 1) * cur.laptop);
+
+		// The intro, on top of the scroll pose: whatever the scroll does meanwhile, the spin settles onto it.
+		if (introT < INTRO) {
+			introT = Math.min(INTRO, introT + dt);
+			const k = introT / INTRO;
+			const spin = 1 - Math.pow(1 - k, 4);
+			const settle = 1 - Math.pow(1 - Math.min(1, k / 0.8), 3);
+			ry -= 360 * (1 - spin);
+			rx += 14 * (1 - settle);
+			y -= 9 * (1 - settle);
+			s *= 0.84 + 0.16 * settle;
+		}
+		if (!settled && introT >= INTRO_SETTLED) {
+			settled = true;
+			opts.onSettled?.();
+		}
+		if (!poweredOn && ready && introT >= (reduced ? 0 : POWER_ON_AT)) {
+			poweredOn = true;
+			player.powerOn();
+		}
+
+		// Parallax and the idle float: small, and none at all with reduced motion.
+		const live = !reduced;
+		px = damp(px, live && fine.matches ? pointerX : 0, 3, dt);
+		py = damp(py, live && fine.matches ? pointerY : 0, 3, dt);
+		// Turn a little towards the pointer.
+		ry += px * 4;
+		rx -= py * 3;
+		if (live) {
+			y += Math.sin(clock * 0.9) * 0.6;
+			rz += Math.sin(clock * 0.55 + 1) * 0.5;
+			rx += Math.sin(clock * 0.7) * 0.4;
+		}
+		if (sway) {
+			rx += sway.rx;
+			ry += sway.ry;
+			rz += sway.rz;
+			y += sway.y;
+		}
+
+		// The device makes room for the laptop as it comes in.
+		const rigX = cur.x + pair.deviceX * cur.laptop;
+		const rigY = cur.y;
+		rig.position.set(rigX, rigY, 0);
+		rig.scale.setScalar(s);
+		shadow.group.position.set(rigX, rigY + FLOOR_Y * s, 0);
+		shadow.setScale(s);
+		lift.position.y = y;
+		// Positive rx in the poses means "face looks up", which is a negative turn about x.
+		device.root.rotation.set(-rx * DEG, ry * DEG, rz * DEG);
+		// The streak in the glass slides with the turn and tilt, and fades as the device faces the viewer.
+		device.setStreak(0.35 + (ry + 27) / 70 - (rx - 10) / 90, 0.012 + 0.04 * Math.min(1, Math.abs(ry) / 40));
+
+		// BOOT: pressed while the talk scene is listening (from just before its press mark), released when it moves on.
+		const pressAt = (player.marks.talk?.press ?? 0.4) - TALK_PRESS_LEAD;
+		const listening = player.scene === 'talk' && (reduced || player.time >= pressAt);
+		press = damp(press, listening ? cur.boot : 0, 28, dt);
+		device.setBoot(press);
+		// ... and lights up while it is held, with a halo round it (still, with reduced motion).
+		glow = damp(glow, listening ? cur.boot : 0, GLOW_RATE, dt);
+		device.setBootGlow(glow);
+		halo.update(clock, glow, reduced);
+
+		// The cable: comes into frame with the usb chapter, waits by the port, and goes in as the screen says so.
+		let seatTarget = cur.cable < 0.02 ? 0 : seat;
+		if (player.scene === 'usb') {
+			const plugged = player.marks.usb?.plugged ?? 1;
+			seatTarget = reduced ? 1 : smoothstep(plugged - 0.55, plugged - 0.04, player.time);
+		}
+		seat = reduced ? seatTarget : damp(seat, seatTarget, 16, dt);
+		const away = 1 - cur.cable;
+		cable.setOut(CABLE_HOVER * (1 - seat) + CABLE_AWAY * away * away);
+
+		// The laptop: rises in from behind on the right as the Bluetooth chapter arrives (reduced motion: it is there
+		// or it is not, cut with the pose), and says Connected when the device's screen does.
+		const inK = cur.laptop;
+		const from = 1 - inK * inK * (3 - 2 * inK);
+		laptop.group.position.set(
+			pair.deviceX + pair.fit * (LAPTOP_AT.x + LAPTOP_FROM.x * from),
+			pair.fit * (LAPTOP_AT.y + LAPTOP_FROM.y * from),
+			LAPTOP_AT.z + LAPTOP_FROM.z * from
+		);
+		laptop.group.rotation.set(LAPTOP_TILT, (LAPTOP_AT.ry + LAPTOP_FROM.ry * from) * DEG, 0);
+		laptop.group.scale.setScalar(pair.fit * LAPTOP_AT.scale);
+		laptop.setPresence(smoothstep(0.15, 0.85, inK));
+		const connectedAt = player.marks.pair?.connected ?? 1.7;
+		const link: LinkStatus = player.scene !== 'pair' ? 'off' : player.time >= connectedAt ? 'connected' : 'ready';
+		laptop.setStatus(link);
+
+		rings.update(clock, cur.rings, reduced);
+		if (cur.rings > 0.002) {
+			// Aimed at the laptop's screen, in the rings' own plane (the rig's, so undo its place and scale).
+			laptop.screenCentre.getWorldPosition(aim);
+			rings.setAim((aim.x - rigX) / s, (aim.y - rigY) / s, 1);
+		}
+
+		if (player.update(chapter, dt)) screenTexture.needsUpdate = true;
+	}
+
+	function render(): void {
+		shadow.render(renderer, scene);
+		renderer.render(scene, camera);
+		if (!shown) {
+			shown = true;
+			canvas.classList.add('is-shown');
+		}
+	}
+
+	schedule();
+
+	return {
+		setReducedMotion(r: boolean) {
+			if (r === reduced) return;
+			reduced = r;
+			if (r) introT = INTRO;
+		},
+		draw() {
+			if (destroyed) return;
+			step(0);
+			render();
+		},
+		destroy() {
+			destroyed = true;
+			if (raf) cancelAnimationFrame(raf);
+			raf = 0;
+			ro.disconnect();
+			io.disconnect();
+			window.removeEventListener('pointermove', onPointer);
+			document.removeEventListener('visibilitychange', onVisibility);
+			canvas.removeEventListener('webglcontextrestored', onRestored);
+			const materials = new Set<Material>();
+			const textures = new Set<Texture>([screenTexture, envMap]);
+			scene.traverse((o) => {
+				if (!(o instanceof Mesh)) return;
+				o.geometry.dispose();
+				for (const m of Array.isArray(o.material) ? o.material : [o.material]) materials.add(m);
+			});
+			for (const m of materials) m.dispose();
+			for (const t of textures) t.dispose();
+			laptop.dispose();
+			shadow.dispose();
+			renderer.dispose();
+			renderer.forceContextLoss(); // browsers cap live contexts; give this one back now, not at GC
+			canvas.remove();
+		}
+	};
+}
+
+function smoothstep(a: number, b: number, x: number): number {
+	const t = Math.min(Math.max((x - a) / (b - a), 0), 1);
+	return t * t * (3 - 2 * t);
+}

@@ -1,0 +1,43 @@
+/*
+ * The display face: Instrument Serif. Everything set in it reads these variables, so changing the face is only this
+ * block.
+ *
+ * --display-scale sizes the face against the column: a serif this narrow at a given nominal size leaves the column
+ * short, so headline sizes are multiplied by it until the longest chapter line fills the column.
+ * --display-scale-small does the same, more gently, for short display text (the wordmark, titles, numerals).
+ * --display-accent is the style of the second line of a two-line headline: the italic.
+ */
+:root {
+	--display-family: 'Instrument Serif', 'Times New Roman', serif;
+	--display-weight: 400;
+	--display-stretch: 100%;
+	--display-tracking: -0.025em;
+	--display-case: none;
+	--display-leading: 0.9;
+	--display-scale: 1.304;
+	--display-scale-small: 1.24;
+	--display-accent: italic;
+	/* Smaller display text (titles, numerals) needs less negative tracking to stay readable */
+	--display-tracking-small: -0.01em;
+}
+
+/* Everything in the display face */
+.display {
+	font-family: var(--display-family);
+	font-weight: var(--display-weight);
+	font-stretch: var(--display-stretch);
+	letter-spacing: var(--display-tracking);
+	text-transform: var(--display-case);
+	line-height: var(--display-leading);
+	font-kerning: normal;
+	font-optical-sizing: auto;
+}
+
+/* Small labels, counters and captions */
+.mono {
+	font-family: var(--font-mono);
+	font-size: 0.75rem;
+	font-weight: 450;
+	letter-spacing: 0.02em;
+	line-height: 1.4;
+}

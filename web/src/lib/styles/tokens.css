@@ -1,0 +1,39 @@
+/* Design tokens. Light only, on purpose: the device is a black slab and reads best on paper. */
+:root {
+	color-scheme: light only;
+
+	/* Paper and ink */
+	--paper: #f3f3ef;
+	--paper-raised: #ffffff;
+	--ink: #0d0d0c;
+	--ink-2: #55554f; /* secondary text: 6.8:1 on --paper */
+	--ink-3: #6b6b64; /* small print: 4.8:1 on --paper */
+	--rule: #d6d6cf;
+
+	/* The device's own colours (main/ui/ui.cpp): its emerald and the red of "Listening" */
+	--device-mint: #3ddc97;
+	--device-red: #f2645a;
+	/* The emerald, deep enough for text on paper (4.6:1) */
+	--accent-ink: #0a7d4f;
+
+	/* Type families; the display face comes from the type theme (typography.css) */
+	--font-body: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	--font-mono: 'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+	/* Layout */
+	--gutter: clamp(20px, 5vw, 72px);
+	--maxw: 1280px;
+	/* The story's box: on wider screens the text column and the device stay this close together, centred.
+	   Must equal STORY_MAX in #lib/layout.ts, which the 3D stage frames by. */
+	--story-max: 1560px;
+	/* The sections under the story (install, callouts, footer): the story box less its gutters, so the header, the
+	   chapter text and the sections share one left and right edge at every width */
+	--section-max: calc(var(--story-max) - 2 * 72px);
+	--radius: 12px;
+	--header-h: 64px;
+	--hairline: 1px solid var(--rule);
+
+	/* Motion */
+	--ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+	--ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+}

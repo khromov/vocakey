@@ -1,0 +1,397 @@
+name: Build firmware and website, deploy to CapRover
+
+on:
+  push:
+    branches: [main]
+  # A pull request runs the host tests, both firmware builds, the size report,
+  # builds the website, checks the assembled site and builds its image, and
+  # stops there: only main deploys. Pull requests into website too, while the
+  # site is built there. A manual run deploys the branch it is run on.
+  pull_request:
+    branches: [main, website]
+  workflow_dispatch:
+
+# Jobs get only what they need. The site and frontend jobs install npm
+# packages, which run third-party code, so they must not hold a package token
+# or the CapRover one; assemble and deploy ask for those themselves.
+permissions:
+  contents: read
+
+env:
+  # The merged image's name under firmware/ on the site, beside the four parts
+  # the installer writes: the firmware job makes it, the assemble job checks it
+  # again. tools/release.sh names it the same.
+  MERGED: firmware/vocakey-v1.0.0-esp32s3-merged.bin
+  # The site's image (web/Dockerfile) on GHCR, and the CapRover app that runs
+  # it at https://vocakey.dev/ (SITE in web/src/lib/site.ts).
+  IMAGE: ghcr.io/khromov/vocakey-site
+  CAPROVER_APP: vocakey
+
+# A queued deploy should supersede a running one, but never cancel a deploy
+# that is already under way. Pull requests queue on their own, per PR.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'deploy' }}
+  cancel-in-progress: false
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Pure-core unit, fuzz and interop tests
+        run: make -C test/host test
+      # The measurement harness (test/device/perf_run.py) only ever runs against a
+      # board, so here it is only compiled and started: the top-level --help and
+      # every subcommand's, which builds the whole command line. pyserial, its one
+      # dependency, goes into a throwaway venv.
+      - name: The measurement harness compiles and its command line parses
+        run: |
+          python3 -m venv "$RUNNER_TEMP/harness"
+          PY="$RUNNER_TEMP/harness/bin/python"
+          "$PY" -m pip install --quiet --disable-pip-version-check pyserial==3.5
+          "$PY" -m py_compile test/device/perf_run.py
+          cmds=$("$PY" test/device/perf_run.py --help | grep -m1 -o '{[a-z,-]*}' | tr -d '{}' | tr , ' ')
+          test -n "$cmds" || { echo "::error::no subcommands in perf_run.py --help"; exit 1; }
+          for c in $cmds; do
+            echo "perf_run.py $c --help"
+            "$PY" test/device/perf_run.py "$c" --help > /dev/null
+          done
+
+  # The settings page: a Svelte app in frontend/, built by Bun into main/settings_page.html, which the firmware
+  # embeds. The file is not in git and the IDF container has no Bun, so it is built here and handed to both firmware
+  # builds as an artifact. Then the types, the unit tests, and that page in headless Chrome (the runner's own)
+  # against the mock device, tools/preview_portal.py.
+  frontend:
+    runs-on: ubuntu-latest
+    # It runs third-party packages from npm: none of the workflow's package and deploy rights.
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: frontend/package.json
+      - run: bun install --frozen-lockfile
+      - name: Build the settings page
+        run: bun run build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: settings-page
+          path: main/settings_page.html
+          if-no-files-found: error
+          retention-days: 7
+      - run: bun run typecheck
+      - run: bun run test
+      - name: The page in Chrome against the mock device
+        env:
+          CHROME: /usr/bin/google-chrome
+        run: bun run e2e
+
+  firmware:
+    runs-on: ubuntu-latest
+    needs: [host-tests, frontend]
+    container: espressif/idf:v6.1.1
+    env:
+      # The site's firmware/: the four parts the installer writes, at the names web/static/manifest.json gives them,
+      # and the merged image beside them.
+      SITE: build/site
+    outputs:
+      size-comment: ${{ steps.size.outputs.comment }}
+    steps:
+      # The container runs as root and the workspace belongs to the runner's
+      # user, so git refuses it as "dubious ownership" -- and the build runs git
+      # for its version stamp (CMakeLists.txt), whose `git status` also reads
+      # the submodule. A throwaway container can trust every path.
+      - name: Trust the workspace
+        run: git config --global --add safe.directory '*'
+
+      # The display engine (Halo) is built from the third_party/HaloWatch
+      # submodule, at the commit this tree records.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+
+      # The settings page the frontend job built (main/CMakeLists.txt stops without it).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: settings-page
+          path: main
+
+      # A published binary must never carry anyone's credentials. secrets.h is
+      # gitignored, so this should be impossible -- which is exactly why it is
+      # worth asserting rather than assuming.
+      - name: Refuse to build a release image from a tree with credentials
+        run: |
+          if [ -f main/secrets.h ]; then
+            echo "::error::main/secrets.h is present; a binary built from this tree would embed credentials"
+            exit 1
+          fi
+
+      - name: Build
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py build
+
+      # Report-only: the image and its static RAM against the ceilings in
+      # tools/size_budget.json, as a table on this job's summary and, on a pull
+      # request from this repository, in the one size comment (size-comment job).
+      # Neither a figure over its ceiling nor a report that cannot be made fails
+      # the build; the summary says so loudly instead.
+      - name: Size report
+        id: size
+        continue-on-error: true
+        shell: bash
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null || true
+          status=0
+          python3 tools/size_report.py build --sha "${SHA::7}" \
+            --summary "$GITHUB_STEP_SUMMARY" --comment "$RUNNER_TEMP/size-comment.md" || status=$?
+          if [ -s "$RUNNER_TEMP/size-comment.md" ]; then
+            { echo 'comment<<SIZE_COMMENT_EOF'; cat "$RUNNER_TEMP/size-comment.md"; echo 'SIZE_COMMENT_EOF'; } >> "$GITHUB_OUTPUT"
+          else
+            echo '### Firmware size: the report failed, see the "Size report" step' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit $status
+
+      # The installer writes the bootloader, the partition table, a blank
+      # otadata and the app, each at its own offset, as idf.py flash does
+      # (build/flash_args, which tools/web_firmware.py holds the manifest to),
+      # and nothing in between: the settings in the nvs partition survive an
+      # update. "Erase device" in the installer is the fresh start. assemble
+      # checks the parts as check does before it copies any.
+      - name: The installer's parts, where the manifest points
+        run: python3 tools/web_firmware.py assemble build "$SITE" --manifest web/static/manifest.json
+
+      # The same four in one file, for other flashers: written at 0x0, its 0xFF
+      # between the parts blanks the settings, so the installer does not use
+      # it. esptool in the v6.1.1 image is 5.x (merge-bin, --flash-mode with
+      # hyphens, as flash_args spells them); pinning the container pins that.
+      - name: Merge into a single flashable image
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          cd build && esptool --chip esp32s3 merge-bin -o "../$SITE/$MERGED" @flash_args
+
+      - name: Check the parts and the merged image
+        run: python3 tools/web_firmware.py check "$SITE" --manifest web/static/manifest.json --merged "$MERGED"
+
+      # The assemble job puts them next to the site's manifest. On a pull
+      # request, this is also where to download the firmware to try it.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: firmware
+          path: ${{ env.SITE }}/firmware
+          if-no-files-found: error
+
+  # The website (web/, SvelteKit) needs nothing from the firmware build, so it
+  # builds alongside it.
+  site:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+
+      - name: Type-check
+        run: npm run check
+
+      # Served from the root of https://vocakey.dev/, so no BASE_PATH
+      # (web/vite.config.ts).
+      - name: Build
+        run: npm run build
+
+      # Every link and anchor in the built pages, the docs' included, resolves
+      # (scripts/check-links.mjs).
+      - name: Check the site's links
+        run: npm run check:links
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: web/build
+          if-no-files-found: error
+
+  # One image holds both: ESP Web Tools fetches the parts the manifest names
+  # relative to the manifest, so they must be served together. The image is
+  # nginx with the checked site in it (web/Dockerfile, web/nginx.conf); a pull
+  # request builds it too, to see the configuration break, but only pushes and
+  # manual runs push it to GHCR.
+  assemble:
+    runs-on: ubuntu-latest
+    needs: [firmware, site]
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # Only the check below, the partition table it holds the firmware to,
+      # and what the image is built from; nothing from npm runs in this job.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            tools/web_firmware.py
+            /partitions.csv
+            /web/Dockerfile
+            /web/.dockerignore
+            /web/nginx.conf
+          sparse-checkout-cone-mode: false
+
+      # Where `npm run build` and tools/release.sh put them locally, so the
+      # image builds the same from a checkout.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: web/build
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: firmware
+          path: web/build/firmware
+
+      # Each part is there, whole, and is what it should be, at its
+      # partition's offset; the partition table is partitions.csv's, with nvs
+      # where installed boards keep it, and nothing touches it; the installer
+      # asks before it erases; the merged image is the same parts.
+      - name: Check the installer writes what the manifest promises, and never the settings
+        run: |
+          python3 tools/web_firmware.py check web/build --merged "$MERGED"
+          ls -l web/build/firmware
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Tagged with the branch and the full commit; deploy hands CapRover the
+      # commit's tag.
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: meta
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=ref,event=branch
+            type=sha,format=long
+
+      - if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: web
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  # The bring-up build (sdkconfig.bringup: no USB keyboard) is the only one that
+  # compiles the measurement harness's firmware side and the debug code
+  # (perf_bench.c, the bench routing, ui_debug.h, Halo's console commands), so
+  # CI builds it too, to see them break. Nothing of it is merged or published.
+  build-bringup:
+    runs-on: ubuntu-latest
+    needs: [host-tests, frontend]
+    container: espressif/idf:v6.1.1
+    steps:
+      - name: Trust the workspace
+        run: git config --global --add safe.directory '*'
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+
+      # The settings page the frontend job built (main/CMakeLists.txt stops without it).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: settings-page
+          path: main
+
+      - name: Refuse to build from a tree with credentials
+        run: |
+          if [ -f main/secrets.h ]; then
+            echo "::error::main/secrets.h is present; a binary built from this tree would embed credentials"
+            exit 1
+          fi
+
+      - name: Build (bring-up)
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py -B build-bringup -DSDKCONFIG=build-bringup/sdkconfig \
+            -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.bringup" build
+          grep -qx '# CONFIG_VOCAKEY_ENABLE_HID is not set' build-bringup/sdkconfig || {
+            echo "::error::the bring-up build has the USB keyboard on: sdkconfig.bringup did not apply"
+            exit 1
+          }
+
+  # The size report as one comment on the pull request, which each push edits
+  # (found by the marker tools/size_report.py puts first). Not for pull requests
+  # from forks, whose token cannot comment, nor for pushes to main. A comment
+  # that cannot be posted is a warning, never a failure.
+  size-comment:
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.firmware.outputs.size-comment != ''
+    runs-on: ubuntu-latest
+    needs: firmware
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Post the size comment, or edit the one already there
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BODY: ${{ needs.firmware.outputs.size-comment }}
+          REPO: repos/${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          jq -n --arg body "$BODY" '{body: $body}' > "$RUNNER_TEMP/payload.json"
+          mine='.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- vocakey-size-report -->"))) | .id'
+          if ! ids=$(gh api --paginate "$REPO/issues/$PR/comments" --jq "$mine"); then
+            echo "::warning title=Size comment::could not read the pull request's comments; the table is on the firmware job's summary"
+            exit 0
+          fi
+          id=${ids%%$'\n'*}
+          if [ -n "$id" ]; then
+            gh api -X PATCH "$REPO/issues/comments/$id" --input "$RUNNER_TEMP/payload.json" --jq '"edited " + .html_url'
+          else
+            gh api -X POST "$REPO/issues/$PR/comments" --input "$RUNNER_TEMP/payload.json" --jq '"posted " + .html_url'
+          fi || echo "::warning title=Size comment::could not post the size comment; the table is on the firmware job's summary"
+
+  # CapRover pulls the image this commit pushed and runs it. This job holds the
+  # app's token (secrets CAPROVER_SERVER, CAPROVER_APP_TOKEN) and nothing else:
+  # no checkout, no GitHub token rights.
+  deploy:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    needs: assemble
+    permissions: {}
+    environment:
+      name: production
+      url: https://vocakey.dev/
+    steps:
+      - name: Deploy to CapRover
+        env:
+          CAPROVER_URL: ${{ secrets.CAPROVER_SERVER }}
+          APP_TOKEN: ${{ secrets.CAPROVER_APP_TOKEN }}
+        run: |
+          npm install --global caprover@2.4.4
+          caprover deploy \
+            --caproverUrl "$CAPROVER_URL" \
+            --appToken "$APP_TOKEN" \
+            --appName "$CAPROVER_APP" \
+            --imageName "$IMAGE:sha-$GITHUB_SHA"

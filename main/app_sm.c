@@ -115,7 +115,7 @@ static const char *not_ready_reason(void)
 {
     return !s_usb      ? "No computer connected"
          : !s_wifi_up  ? "Wi-Fi not connected"
-                       : NULL;
+                       : cfgread_upload_refusal(s_cfg.unreadable);
 }
 
 /* Bluetooth is switched on and a computer is paired: typing has somewhere to
@@ -224,6 +224,9 @@ static sm_guards_t current_guards(void)
         .usb_mounted  = s_usb,
         .clip_usable  = audio_clip_usable(),
         .has_pending  = undo_depth(&s_undo) > 0,
+        /* An endpoint or key stored by other firmware and too long to read
+         * here: never the default in its place (core/cfgread.h). */
+        .upload_refused = cfgread_upload_refusal(s_cfg.unreadable) != NULL,
         .wifi_retries = net_wifi_retries(),
     };
     return g;

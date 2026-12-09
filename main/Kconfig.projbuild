@@ -8,10 +8,10 @@ menu "VocaKey"
 
             Turning this OFF is a bring-up aid: TinyUSB takes over the USB PHY
             from the USB-Serial-JTAG controller, so with it on you can no
-            longer flash over USB while the app runs (hold BOOT, tap PWR), and
-            the console moves to the composite CDC interface. With it off,
-            typing goes over Bluetooth only; sdkconfig.bringup builds that
-            way.
+            longer flash over USB while the app runs (switch it off, then hold
+            BOOT, tap PWR), and the console moves to the composite CDC
+            interface. With it off, typing goes over Bluetooth only;
+            sdkconfig.bringup builds that way.
 
     config VOCAKEY_ENABLE_BLE
         bool "Also be a Bluetooth LE keyboard"

@@ -1,0 +1,15 @@
+# The website's 60 fps callout: the Settings list flung to its end and back, then the keyboard layouts flying past.
+# Starts and ends on the settled Ready screen, so it loops without a seam. 9.0 s.
+# Coordinates as in settings-tour.scene. No layout is tapped, so the setting never changes, even in demo mode's copy.
+
+0      state ready
+0.4    tap settings                 # the gear: the list opens
+1.2    fling up 2600 220            # a flick: the list flies to its end and settles back
+2.5    fling down 2600 300          # and back up to its top
+3.5    drag 184 330 184 200 0.35    # the list up a little: Keyboard into reach
+4.1    tap 184 282                  # Keyboard: the layout picker
+4.9    fling up 2600 220            # the layouts fly past
+6.3    fling down 2600 300          # and back
+7.4    swipe back                   # the list
+8.1    swipe back                   # the main screen
+9.0    end

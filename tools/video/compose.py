@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Edit captured takes into the finished videos: the website's header loop and the 16:9 showcase.
+"""Edit captured takes into the finished videos: the 16:9 showcase and a loop of the screen alone.
 
-  compose.py hero        web/media/hero.mp4, hero.webm, hero-poster.jpg — the screen alone, a seamless loop
-  compose.py showcase    web/media/vocakey-showcase.mp4 and vocakey-showcase.jpg (its poster, for README.md)
+  compose.py hero        hero.mp4, hero.webm, hero-poster.jpg — the screen alone, a seamless loop
+  compose.py showcase    vocakey-showcase.mp4 and vocakey-showcase.jpg (its poster, for README.md)
   compose.py all         both
 
 Options:
   --takes DIR   where the takes are, one directory per scene, named as the scene (default build/video/takes)
   --capture     first capture the takes that are missing or whose scene has changed since (tools/video/capture.py;
                 the board must be plugged in). Without it, a missing or stale take is an error
-  --out DIR     where the videos go (default web/media)
+  --out DIR     where the videos go (default web/static/media, which the website publishes)
   --jobs N      frames composed in parallel (default: the CPU count, up to 8)
   --still T     only one frame of the showcase at T seconds, to OUT/showcase-T.png (to check a look quickly)
 
@@ -26,7 +26,6 @@ import argparse
 import hashlib
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -53,11 +52,11 @@ SCENES = os.path.join(HERE, "scenes")
 SENTENCE = "Running ten minutes late, probably twenty."
 TYPE_CPS = 40  # a Bluetooth keyboard: two reports a key, 12 ms apart (main/hid_kbd.c)
 
-# Colours: the UI's own (main/ui/ui.cpp) and the installer page's (web/index.html)
+# Colours: the UI's own (main/ui/ui.cpp), and greys to go with them
 BG = (0.031, 0.039, 0.047)          # #080a0c
 GLOW = np.array([52, 211, 153]) / 255  # C_PRIMARY, the emerald
 TEXT = (236, 253, 245)              # C_ON_SURFACE
-DIM = (154, 167, 180)               # the page's --fg-dim
+DIM = (154, 167, 180)
 FAINT = (110, 122, 134)
 ACCENT = (52, 211, 153)             # C_ACCENT
 CARET = (52, 211, 153)
@@ -390,7 +389,7 @@ def screen_scaled(take, i, size, cache={}):
 
 
 # ---------------------------------------------------------------------------------------------------- the hero
-HERO_SCALE = 2        # 736×896: sharp on a 2× screen at the size the page shows it
+HERO_SCALE = 2        # 736×896: sharp on a 2× screen at the panel's own size
 HERO_START = 7.35     # the loop starts (and its poster is) in the "Send or undo" pause, s into dictation.scene
 HERO_END_IDLE = 0.85  # s of the settled Ready screen kept at the end of the take (with the 0.6 s before the press)
 
@@ -413,17 +412,12 @@ def hero_plan(take):
     end = min(take.n, settled_frame(take) + int(round(HERO_END_IDLE * FPS)))
     start = int(round(HERO_START * FPS))
     order = list(range(start, end)) + list(range(0, start))
-    t_type = take.find("ui state typing")
-    t_sent = take.find("ui state sending") + 2  # the Enter keystroke leaves at once
-    loop = len(order) / FPS
-    rel = lambda f: ((f - start) % len(order)) / FPS  # noqa: E731
-    timing = {"loop": round(loop, 3), "sent": round(rel(t_sent), 3), "type": round(rel(t_type), 3), "cps": TYPE_CPS}
-    return order, start, timing
+    return order, start
 
 
 def hero(takes, out_dir, jobs):
     take = takes["dictation"]
-    order, start, timing = hero_plan(take)
+    order, start = hero_plan(take)
     size = (W * HERO_SCALE, H * HERO_SCALE)
 
     def compose(k):
@@ -448,34 +442,7 @@ def hero(takes, out_dir, jobs):
     run_frames(compose, len(order), jobs, sinks, "hero")
     Image.fromarray(compose(0)).save(os.path.join(out_dir, "hero-poster.jpg"), quality=88, optimize=True,
                                      progressive=True)
-    print(f"hero: {len(order)} frames ({len(order) / FPS:.2f} s), loop from {start / FPS:.2f} s of the take; "
-          f"page timing {json.dumps(timing)}")
-    check_page(timing)
-    return timing
-
-
-def check_page(timing):
-    """web/index.html types the dictation into its own text field in step with the video: its data-* attributes
-    must say what this loop does."""
-    page = os.path.join(ROOT, "web/index.html")
-    if not os.path.exists(page):
-        return
-    html = open(page).read()
-    m = re.search(r'<[^>]*class="[^"]*\btyped-out\b[^"]*"[^>]*>', html)
-    if not m:
-        print("note: web/index.html has no .typed-out element to check", file=sys.stderr)
-        return
-    tag = m.group(0)
-    bad = []
-    for k, v in timing.items():
-        mm = re.search(rf'data-{k}="([^"]*)"', tag)
-        if not mm or abs(float(mm.group(1)) - v) > 0.0015:
-            bad.append(f'data-{k}="{v}"')
-    if bad:
-        print("WARNING: web/index.html's .typed-out is out of step with the video; set " + " ".join(bad),
-              file=sys.stderr)
-    if f'<span class="typed">{SENTENCE}</span>' not in html:
-        print(f"WARNING: web/index.html's .typed should say {SENTENCE!r}", file=sys.stderr)
+    print(f"hero: {len(order)} frames ({len(order) / FPS:.2f} s), loop from {start / FPS:.2f} s of the take")
 
 
 # ---------------------------------------------------------------------------------------------------- showcase
@@ -527,7 +494,7 @@ class Showcase:
         yy, xx = np.mgrid[0:SH, 0:SW].astype(np.float32)
         bg = np.empty((SH, SW, 3), np.float32)
         bg[:] = BG
-        # A soft emerald light behind the device, and a fainter one high on the right, as on the installer page
+        # A soft emerald light behind the device, and a fainter one high on the right
         g1 = np.exp(-(((xx - DEV_CX) / 620) ** 2 + ((yy - DEV_CY) / 560) ** 2) * 1.6)
         g2 = np.exp(-(((xx - 1420) / 900) ** 2 + ((yy + 200) / 520) ** 2) * 1.4)
         bg += GLOW[None, None, :] * (0.075 * g1 + 0.035 * g2)[..., None]
@@ -662,7 +629,7 @@ class Showcase:
 
 
 class Computer:
-    """A plain drawing of 'your computer': a window with a conversation and a text field, in the page's colours.
+    """A plain drawing of 'your computer': a window with a conversation and a text field, in the video's colours.
     Not any real app: a rounded panel, two bubbles and a field with a caret."""
 
     def __init__(self, x, y, w, h):
@@ -775,7 +742,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("what", choices=["hero", "showcase", "all"])
     p.add_argument("--takes", default=os.path.join(ROOT, "build/video/takes"))
-    p.add_argument("--out", default=os.path.join(ROOT, "web/media"))
+    p.add_argument("--out", default=os.path.join(ROOT, "web/static/media"))
     p.add_argument("--capture", action="store_true")
     p.add_argument("--jobs", type=int, default=min(os.cpu_count() or 1, 8))
     p.add_argument("--still", type=float)

@@ -1,0 +1,9 @@
+# The website's power-on: Starting, then Connecting, then Ready. 3.4 s.
+# The site's 3D device spins in with its screen dark and wakes up on these frames (web/, tools/site_screens.py).
+
+wifi off
+
+0      state starting
+1.1    state connecting
+2.1    wifi on; state ready
+3.4    end

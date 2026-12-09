@@ -14,46 +14,54 @@ esptool --chip esp32s3 --port /dev/cu.usbmodem101 read-flash 0x9000 0x6000 nvs.b
 strings nvs.bin | grep sk-
 ```
 
-That is not a bug. It is the consequence of a deliberate choice:
+That is not a bug. It is the result of a deliberate choice:
 
 - ESP32-S3 flash encryption would protect the key, but it **burns eFuses
-  irreversibly**. In Release mode it also stops plaintext reflashing, which is
-  what the browser-based installer depends on, and it makes a bricked board
-  unrecoverable.
-- The alternative — a relay server holding the key, with the device carrying
-  only a short-lived token — is the right answer for published firmware, and
-  is on the roadmap. It is not the right answer for getting one device working
-  on your desk this week.
+  irreversibly**. In Release mode it also stops plaintext reflashing, which the
+  browser-based installer relies on, and makes a bricked board unrecoverable.
+- The alternative is a relay server that holds the key, with the device
+  carrying only a short-lived token. That is the right answer for published
+  firmware, and it is on the roadmap. It is not the right answer for getting
+  one device working on your desk this week.
 
 ### What follows from that
 
-- **Treat the board as you would treat the key itself.** Do not lend it,
-  leave it in a shared office, or sell it without erasing first.
+- **Treat the board like the key itself.** Do not lend it, leave it in a
+  shared office, or sell it without erasing first.
 - **Use "Erase stored credentials"** on the settings page before the board
   leaves your hands. It clears the whole NVS namespace (credentials, endpoint,
   settings PIN, phrases, the device's own preferences) and forgets every
   paired Bluetooth computer.
+- **An install from the website keeps all of that**, unless **Erase device**
+  is ticked in the installer. An update is meant to keep your settings, but a
+  board installed over without the erase also keeps the last owner's Wi-Fi
+  password, API key, settings PIN and Bluetooth pairing. Paired, it types into
+  their computer whenever it is in range. So tick **Erase device** when you
+  give a board away without erasing it first, and the first time you install
+  on a board that is new to you: second-hand, borrowed, or one that ran other
+  firmware.
 - **A settings file is the key too.** **Export settings** on the settings page
   writes the Wi-Fi password and the API key into the file as plain text (see
   [The settings file](#the-settings-file)). Keep it where you would keep the
   key, and delete it when you no longer need it.
 - **Phrases are not secret either.** They are stored in plaintext beside the
-  settings, the settings page hands them back to whoever may see the settings,
-  and the device shows their start on screen. A phrase is typed and then sent,
-  which is exactly how a password is entered: do not keep one as a phrase.
+  settings. The settings page shows them to anyone who can see the settings,
+  and the device shows the start of each on its screen. A phrase is typed and
+  then sent, which is exactly how a password is entered, so do not keep a
+  password as a phrase.
 - **Never distribute a firmware binary built from a tree containing
   `main/secrets.h`.** That file is gitignored, and `config_store.c` only reads
   it to seed NVS on a development build, but a binary built with it has your
   credentials compiled in.
 - **Scope the key.** Create a provider key used only by this device, with a
-  spend limit where the provider supports one, so a leak is bounded and
-  revocable. A local endpoint may not need a key at all.
+  spend limit where the provider supports one, so a leak is limited and you
+  can revoke it. A local endpoint may not need a key at all.
 
 ## The setup portal
 
 When the device has no stored SSID, or when you ask for it (Settings → Wi-Fi →
-Setup hotspot), it raises a Wi-Fi access point and serves a form. Your Wi-Fi
-password, endpoint, and API key cross that link.
+Setup hotspot), it creates a Wi-Fi access point, the setup hotspot, and serves
+a form on it. Your Wi-Fi password, endpoint, and API key cross that link.
 
 - The AP is **WPA2-PSK**, not open. The passphrase is **regenerated from the
   hardware RNG on every boot** and shown only on the device's screen. It is
@@ -62,20 +70,23 @@ password, endpoint, and API key cross that link.
   certificate on `192.168.4.1` produces a browser warning that trains users to
   click through warnings, which is worse than the thing it prevents. The WPA2
   link is the confidentiality boundary.
-- At most **two clients** may associate.
-- Reopening setup prefills the form from the stored configuration (`GET
-  /config`): SSID, endpoint, model, language, whether any certificate is
+- At most **two clients** can join at a time.
+- Reopening setup prefills the form from the stored configuration
+  (`GET /config`): SSID, endpoint, model, language, whether any certificate is
   accepted, keyboard layout, Send key, orientation, phrases, firmware version,
   **the API key and the Wi-Fi password**, the device's name (`VocaKey-XXXX`)
   and the preferences set on the device itself (brightness, dimming, the
   tones' volume, the Bluetooth switch), and the state of the Bluetooth
-  keyboard (switched on, a computer paired, connected). The page shows both
-  secrets, so they can be checked and copied: the owner's choice. Whoever may
-  open the page could in any case point the endpoint at a server of their own
-  and receive the key with the next dictation. Emptying a field deletes what
-  it held (the password: for the stored network, which is then open). On the
-  hotspot the hotspot's password is the only gate; on your own network the
-  same settings need the PIN (below).
+  keyboard (switched on, a computer paired, connected).
+
+The page shows both secrets, so you can check and copy them: the owner's
+choice. Anyone who can open the page could point the endpoint at their own
+server anyway, and receive the key with the next dictation.
+
+Emptying a field deletes what it held. Emptying the Wi-Fi password deletes the
+stored network's password, so the device then joins it as an open network. On
+the hotspot, the hotspot's password is the only gate; on your own network, the
+same settings need the PIN (below).
 
 ### What the portal parses
 
@@ -94,11 +105,12 @@ for reasons nobody can see.
 
 ## The settings page on your network
 
-Once the device has joined your Wi-Fi, the same page is served at its address,
-over plain HTTP, to anything on the network. Without the PIN, a visitor gets
-the page itself, which is the same for every device and holds no settings, and
-a step that asks for the PIN. **Seeing the settings, saving and erasing all
-need a six-digit PIN** that only the device shows, under Settings → Wi-Fi.
+Once the device has joined your Wi-Fi, anything on the network can load the
+same page from the device's address, over plain HTTP. Without the PIN, a
+visitor gets only the page itself, which is the same for every device and holds
+no settings, and a step that asks for the PIN. **Seeing the settings, saving
+and erasing all need a six-digit PIN**, which only the device shows, under
+Settings → Wi-Fi.
 
 - The page sends the PIN to `POST /unlock`, which answers with the settings
   above, the API key and Wi-Fi password included (403 for a wrong PIN).
@@ -108,19 +120,19 @@ need a six-digit PIN** that only the device shows, under Settings → Wi-Fi.
 - The PIN step in the page is a convenience, not the protection: `/save`,
   `/erase` and `/bt` check the PIN themselves on every request.
 - `POST /bt` is the device's Bluetooth screen, from the page: the switch,
-  **Pair a computer**, **Forget computer**, and what the link is doing. With
-  the PIN, then, someone on your network can open the three-minute pairing
-  window. They still have to be in radio range to pair, and could already
-  point your dictations at a server of their choosing; it is the same trust.
-  While the page waits for a computer to pair it asks the device again every
-  three seconds, PIN included; a refused PIN stops that at once, so a replaced
-  PIN costs one of the five tries here too.
+  **Pair a computer**, **Forget computer**, and what the link is doing. So with
+  the PIN, someone on your network can open the three-minute pairing window.
+  They still have to be in radio range to pair, and with the PIN they could
+  already send your dictations to a server of their choosing: it is the same
+  trust. While the page waits for a computer to pair, it asks the device again
+  every three seconds, PIN included. A refused PIN stops that at once, so a
+  replaced PIN costs one of the five tries here too.
 - The PIN is drawn from the hardware RNG and kept in NVS, so it survives
   restarts. **New PIN** on the same screen replaces it; erasing the device
   removes it.
 - Five wrong PINs, counted together across `/unlock`, `/save`, `/erase` and
   `/bt`, lock all four until someone opens that Wi-Fi screen on the device again,
-  which bounds guessing at five tries per visit to the device. A right PIN does
+  which limits guessing to five tries per visit to the device. A right PIN does
   not reset the count.
 - The browser keeps the PIN in its local storage for the device's address, so
   the next visit goes straight in. A remembered PIN that has since been
@@ -135,34 +147,45 @@ need a six-digit PIN** that only the device shows, under Settings → Wi-Fi.
 ## The settings file
 
 **Export settings** on the settings page saves what the device has stored to a
-JSON file: the Wi-Fi network and **its password**, the endpoint, model and
-**API key**, the layout, the Send key, the phrases, "Update firmware without
-asking", and the preferences set on the device itself. Everything in it is
-plain text. The page builds the file itself, from the same answer that fills
-the form (`/config` on the hotspot, `/unlock` with the PIN on your network), so
-whoever may export could already read every value on the page: the export
-gives no one anything new. What it changes is where the secrets end up: in a
-downloads folder, a backup, a synced drive. So the page asks first, in a
-dialog of its own that says the file holds the Wi-Fi password and the API key,
-and saves nothing until OK. The settings PIN is never in the file, and
-neither are the Bluetooth pairings: the device has no way to hand out a
-pairing's keys, nor to take one in, so a file cannot be used to pose as the
-keyboard to your computer, and no pairing key ever crosses your Wi-Fi. After
-an erase, the computer pairs again, through the pairing window below.
+JSON file:
 
-**Import settings** reads a file into the form, and nothing more: the device
+- the Wi-Fi network and **its password**;
+- the endpoint, model and **API key**;
+- the layout, the Send key and the phrases;
+- "Update firmware without asking";
+- the preferences set on the device itself.
+
+Everything in it is plain text. The page builds the file itself, from the same
+answer that fills the form (`/config` on the hotspot, `/unlock` with the PIN on
+your network). So whoever may export could already read every value on the
+page: the export gives no one anything new. What it changes is where the
+secrets end up: in a downloads folder, a backup, a synced drive. So the page
+asks first, in a dialog of its own that says the file holds the Wi-Fi password
+and the API key, and saves nothing until you click OK.
+
+The settings PIN is never in the file, and neither are the Bluetooth pairings.
+The device has no way to hand out a pairing's keys, or to take one in. So a
+file cannot be used to pose as the keyboard to your computer, and no pairing
+key ever crosses your Wi-Fi. After an erase, the computer pairs again, through
+the pairing window below.
+
+**Import settings** reads a file into the form, and nothing more. The device
 changes only on **Save**, through the same `/save` as anything typed, with the
 same PIN check on your network and the same checks of every field. A file is
-untrusted input (anyone can write one), so the page refuses a file that is not
-one, is of a version it does not know, or has a value of the wrong type, too
-long for the device, or out of range. It shows every value as text, never as
-markup. The device's own preferences, which the page has no fields for, go
-with that save as five whole numbers; the device refuses the save if any is
-not a plain number in its range (`form_get_uint`, `core/formdec.c`), and
-applies them only once nothing is being dictated.
+untrusted input (anyone can write one), so the page refuses a file that:
 
-A file can carry another endpoint (where your recordings, and the API key with
-each of them, would then go) and can switch on "Update firmware without
+- is not a settings file;
+- is of a version the page does not know;
+- has a value of the wrong type, too long for the device, or out of range.
+
+The page shows every value as text, never as markup. The device's own
+preferences, which the page has no fields for, go with that save as five whole
+numbers. The device refuses the save if any of them is not a plain number in
+its range (`form_get_uint`, `core/formdec.c`), and applies them only once
+nothing is being dictated.
+
+A file can set another endpoint, which would then receive your recordings and
+the API key sent with each. It can also switch on "Update firmware without
 asking". The page says so when an import changes either, before you save. Only
 import a file you made, or one whose source you trust as you would trust
 someone typing into the page.
@@ -170,19 +193,23 @@ someone typing into the page.
 ## Bluetooth
 
 With Bluetooth switched on, a paired computer receives every dictation, so
-pairing is gated. A new computer can pair only while nothing is paired yet,
-in the first three minutes after power-on, or for three minutes after **Pair a
-computer** in the device's Bluetooth settings or on its settings page (behind
-the PIN there, on your network). Outside that window the board is
-not discoverable, and a computer that tries anyway is dropped. **Forget
-computer** on the same screen (tap it twice) deletes every pairing; so does
-erasing the device. The switch on that screen turns Bluetooth off altogether:
-the board stops advertising, drops the connection and types over USB.
+pairing is restricted. A new computer can pair only:
+
+- while nothing is paired yet;
+- in the first three minutes after power-on;
+- for three minutes after **Pair a computer**, in the device's Bluetooth
+  settings or on its settings page (behind the PIN there, on your network).
+
+Outside those windows the board is not discoverable, and a computer that tries
+anyway is dropped. **Forget computer** on the same screen (tap it twice)
+deletes every pairing, and so does erasing the device. The switch on that
+screen turns Bluetooth off altogether: the board stops advertising, drops the
+connection and types over USB.
 
 **Bluetooth is on by default, and a device with nothing paired can be paired
 by anyone in radio range.** Pairing is "Just Works": the board has no way to
-ask for a confirmation, so the window above is the only gate, and while
-nothing is paired the window does not close. That is the state of a new
+ask for a confirmation, so the windows above are the only gate, and while
+nothing is paired, that window does not close. That is the state of a new
 device, and of one that has just been erased. Whoever pairs first becomes the
 keyboard's host: from then on every dictation is typed into their computer,
 over Bluetooth and nowhere else, even with a USB cable plugged into yours. The
@@ -196,11 +223,11 @@ switch to find first. What it asks of you:
   Nothing can pair with it then.
 - **If you use Bluetooth, pair your own computer straight away** after setup
   or an erase. Once it is paired the window shuts.
-- **Pair the device you mean to.** The computer lists it as `VocaKey-XXXX`,
-  the name its Bluetooth screen shows under the title (its setup hotspot's
-  too): with two in range, the name tells them apart. It comes from the Wi-Fi
-  MAC address, and says no more than the fixed Bluetooth address the board
-  already advertises from.
+- **Pair the device you mean to.** The computer lists it as `VocaKey-XXXX`.
+  The device's Bluetooth screen shows the same name under its title, and the
+  setup hotspot has it too, so with two in range, the name tells them apart.
+  It comes from the Wi-Fi MAC address, and reveals no more than the fixed
+  Bluetooth address the board already advertises from.
 - **Check what is paired if typing goes missing.** The Bluetooth screen says
   "Connected" or "Not connected" when a computer is paired, and the main
   screen says where typing goes ("USB keyboard" / "Bluetooth keyboard"). A
@@ -209,55 +236,62 @@ switch to find first. What it asks of you:
 
 ## What is not logged
 
-The API key is never written to the log. `config_mask_key()` renders it as
+The API key is never written to the log. `config_mask_key()` shows it as
 `sk-proj-…4a9f` for the status line and for `ESP_LOGI`. Serial console output
 is readable by anyone with the board, so this matters.
 
-The setup AP's own passphrase is logged by bring-up builds only, whose console
-is the developer's. A shipping build's console is the computer the keyboard is
-plugged into, and the passphrase would let it join the hotspot, where the
-settings page asks for no PIN: it would have the settings, and could switch on
-"Update firmware without asking" (below). Whoever is at the device sees the
-passphrase on its screen, in words and in the QR code.
+Only bring-up builds log the setup hotspot's passphrase; their console is the
+developer's. On a shipping build, the console is the computer the keyboard is
+plugged into. The passphrase would let that computer join the hotspot, where
+the settings page asks for no PIN. It would then have the settings, and could
+switch on "Update firmware without asking" (below). Whoever is at the device
+sees the passphrase on its screen, in words and in the QR code.
 
-The console takes one line of input on the shipping build, and nothing else:
+On the shipping build, the console takes one line of input and nothing else:
 `vocakey update`, the request to restart into the ROM bootloader so that a
-computer can flash the device (`tools/flash.sh`). The device does not act on it.
-It asks on its screen, and only a tap on **Restart** restarts it; **Not now**
-(or the bottom hardware button), or half a minute without an answer, and
-nothing happens. Restart is a tap and never a hardware button: upright, the
-top button is BOOT, the Send and dictation key that is pressed without
-looking, and the computer chooses when the question is up (it reads the log,
-and may ask again and again). For the same reason the "Without asking"
-switch on the device takes a tap, not a button. A computer that could
-restart its keyboard into the bootloader by itself could flash it with firmware
-of its own: one that types commands into the next computer it is plugged into,
-or reads the stored key and Wi-Fi password. So a person at the device decides,
-each time. Anything else written to the console is read and dropped
-(`core/updreq.h` matches the line a byte at a time and keeps no buffer, only
-how far the current line has matched, so no input can overrun it; the host
-tests feed it every byte value and lines of thousands of bytes).
+computer can flash the device (`tools/flash.sh`). The device does not act on it
+by itself. It asks on its screen, and only a tap on **Restart** restarts it.
+**Not now** (or the bottom hardware button), or half a minute without an
+answer, and nothing happens.
+
+Anything else written to the console is read and dropped. `core/updreq.h`
+matches the line a byte at a time and keeps no buffer, only how far the current
+line has matched, so no input can overrun it; the host tests feed it every byte
+value and lines of thousands of bytes.
+
+Restart is a tap and never a hardware button. Upright, the top button is BOOT,
+the Send and dictation key that you press without looking, and the computer
+chooses when the question is up (it reads the log, and may ask again and
+again). For the same reason, the "Without asking" switch on the device takes a
+tap, not a button.
+
+A computer that could restart its keyboard into the bootloader by itself could
+flash it with firmware of its own: one that types commands into the next
+computer it is plugged into, or reads the stored key and Wi-Fi password. So a
+person at the device decides, each time.
+
 The exception is the first second or two after the device is switched on.
 Until the keyboard starts (the last step of boot), the USB port is the chip's
-own USB-Serial-JTAG controller, and a computer can reset the chip into its
-bootloader through it, as esptool does with a bring-up build, with no tap.
-That is how the ESP32-S3 is made, not something this firmware does; only
-burning an eFuse would close it, and that would also close the way
-`tools/flash.sh` flashes. After a restart the keyboard holds the port, so the
-window is at power-on: switch the device on while it is plugged into a
-computer you trust, or not plugged in.
+own USB-Serial-JTAG controller. Through it, a computer can reset the chip into
+its bootloader with no tap, as esptool does with a bring-up build. That is how
+the ESP32-S3 is made, not something this firmware does. Only burning an eFuse
+would close it, and that would also close the way `tools/flash.sh` flashes.
+After a restart the keyboard holds the port, so the window is at power-on:
+switch the device on while it is plugged into a computer you trust, or not
+plugged in.
 
 **Update firmware without asking** (Settings → Updates on the device, or
 Advanced options on the settings page; off by default) takes that question
 away: the device restarts into its bootloader as soon as a computer asks. Then
 any computer it is plugged into can flash it, unseen, with firmware of its own.
 Turn it on only for a device that is only ever plugged into computers you
-trust, and turn it off before you plug it in anywhere else. Whether to ask is
-read from the stored settings when the request arrives, so switching it off
-takes effect at once. The settings page sends it only when it was changed on
-that page, so a page opened before it was switched off on the device does not
-switch it on again with its next save. "Erase stored credentials" turns it off
-with the rest.
+trust, and turn it off before you plug it in anywhere else.
+
+Whether to ask is read from the stored settings when the request arrives, so
+switching it off takes effect at once. The settings page sends the setting only
+when it was changed on that page, so a page opened before it was switched off
+on the device does not switch it on again with its next save. "Erase stored
+credentials" turns it off with the rest.
 
 The display engine has commands for taps, swipes and screenshots, and they only
 work on a bring-up build (`sdkconfig.bringup`), whose console is the
@@ -275,13 +309,14 @@ both the Wi-Fi password and the key in plaintext.
 | On your Wi-Fi network | Sees a page asking for the PIN, and nothing else. Without the PIN from the device's screen, cannot read the settings (network name, endpoint, model, layout), change anything, or touch Bluetooth, and gets five guesses per visit to the device. With the PIN, can read the API key (as they could capture it anyway, by pointing the endpoint at their own server) and the Wi-Fi password. Can see what a save sends, PIN included, since the page is plain HTTP. |
 | Near the device during setup | Must break WPA2 with a random per-boot passphrase they cannot see. |
 | In Bluetooth range of a device with nothing paired (new, or just erased) and Bluetooth on | **Can pair, and then receives every dictation** instead of your computer, until you forget the pairing. Cannot once a computer is paired, except in the three minutes after power-on or after **Pair a computer**. See Bluetooth above. |
-| The computer the device is plugged into (or software on it) | Can read the log. Can ask the device to restart into its bootloader, to be flashed: once the device is up, it restarts only if someone at the device taps **Restart**. **In the second or two after the device is switched on, can reset it into its bootloader without asking** (the chip's own USB port, above). **With "Update firmware without asking" on, can flash it at any time.** Flashed, it can make it type anything into the next computer, or read the stored key and Wi-Fi password. Cannot drive the screen or read it. |
+| The computer the device is plugged into (or software on it) | Can read the log. Can ask the device to restart into its bootloader, to be flashed: once the device is up, it restarts only if someone at the device taps **Restart**. **In the second or two after the device is switched on, can reset it into its bootloader without asking** (the chip's own USB port, above). **With "Update firmware without asking" on, can flash it at any time.** Once it has flashed the device, can make it type anything into the next computer, or read the stored key and Wi-Fi password. Cannot control the screen or read it. |
 | Holding the device for 60 seconds with a USB cable | **Has your API key and endpoint.** |
+| Given or sold a board you did not erase | **Has your Wi-Fi password, API key and settings PIN**, and the board is still paired to your computer, even after they install VocaKey on it again, unless they tick **Erase device**. |
 | Holding a settings file you exported | **Has your Wi-Fi password and API key.** Not the Bluetooth pairing, which is never in the file, so cannot pose as the keyboard to your computer. |
 | Holding the device, flash encryption enabled | Does not have the key. Not implemented; see above. |
 
 ## If a key leaks
 
-Revoke it with the provider. Then erase the device via the settings page and
-provision a new key. The Wi-Fi password is the other sensitive value worth
-rotating.
+Revoke it with the provider. Then erase the device from the settings page and
+set it up again with a new key. The Wi-Fi password is the other sensitive
+value worth changing.

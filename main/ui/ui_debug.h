@@ -207,14 +207,15 @@ static void dbg_phrase(int k, uint32_t gen) {
   if (!demo) app_sm_phrase(k, gen);
 }
 
-// Demo mode's phrases: made up, so that a recording never shows the stored ones
+// Demo mode's phrases: made up, so that a recording never shows the stored ones. Prompts for an AI agent, the use the
+// website shows (tools/video/scenes/site-phrases.scene taps the first)
 static const char *const DEMO_PHRASES[] = {
-    "On my way!",
-    "Sounds good, thanks!",
-    "Running five minutes late, sorry",
-    "Can we move this to tomorrow?",
-    "Looks good to me, merging now",
-    "Thanks for the quick review!",
+    "Run the tests and fix what fails",
+    "Explain what this error means",
+    "Review this diff for bugs",
+    "Write a commit message for this",
+    "Keep going",
+    "Looks good, ship it",
 };
 #define N_DEMO_PHRASES (int)(sizeof(DEMO_PHRASES) / sizeof(DEMO_PHRASES[0]))
 

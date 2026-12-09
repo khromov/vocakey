@@ -7,12 +7,12 @@ standard keyboard.
 *Formerly TapTalk Keyboard, forked from
 [jrfferreira/taptalk-keyboard](https://github.com/jrfferreira/taptalk-keyboard).*
 
-[![A 30-second video: the device beside a computer. Holding its button turns it into a red wave that follows the voice, the words are typed into the computer, and Send presses Enter; then its settings and the setup QR code. Click to play.](web/media/vocakey-showcase.jpg)](web/media/vocakey-showcase.mp4)
+[![A 30-second video: the device beside a computer. Holding its button turns it into a red wave that follows the voice, the words are typed into the computer, and Send presses Enter; then its settings and the setup QR code. Click to play.](web/static/media/vocakey-showcase.jpg)](web/static/media/vocakey-showcase.mp4)
 
 *30 seconds, no sound. The device's screen is the real firmware, recorded frame
 by frame ([`tools/video`](tools/video/README.md#the-finished-videos-composepy)).*
 
-### [→ Install it from your browser](https://khromov.github.io/vocakey/)
+### [→ Install it from your browser](https://vocakey.dev/)
 
 No toolchain, no command line. Chrome or Edge, a USB-C data cable, about a
 minute. After setup, there is no driver, desktop app, browser tab, or companion
@@ -354,8 +354,10 @@ write the bytes.
 
 ### Flash
 
-The browser installer is the easy path. From a terminal, note that Docker on
-macOS cannot see the USB port, so building and flashing are separate steps:
+The browser installer is the easy path. Like `tools/flash.sh`, it keeps the
+settings, unless you tick **Erase device** in it. From a terminal, note that
+Docker on macOS cannot see the USB port, so building and flashing are separate
+steps:
 
 ```sh
 python3 -m pip install --user esptool esp-idf-monitor   # once
@@ -370,10 +372,11 @@ tools/flash.sh
 > else on the computer can make it restart, unless you switch on **Update
 > firmware without asking** (Settings → Updates, or the settings page). In the
 > second or two after it is switched on, the chip's own USB port can: see
-> [docs/security.md](docs/security.md). Firmware too old to ask, or a
-> board that does not start: **hold BOOT, tap PWR, release BOOT**, then flash.
-> Tapped Restart and nothing flashed it? It waits in its bootloader: hold PWR
-> until it switches off, then switch it on.
+> [docs/security.md](docs/security.md). Firmware too old to ask, or a board
+> that does not start: switch it off (hold PWR until the screen goes dark; while
+> it runs, a tap of PWR is Undo), then **hold BOOT, tap PWR, release BOOT**, and
+> flash. Tapped Restart and nothing flashed it? It waits in its bootloader: hold
+> PWR until it switches off, then switch it on.
 
 ### Bring-up build
 
@@ -435,6 +438,44 @@ device's secrets masked.
 fonts on first use. The output is committed, so a normal build does not need
 it.
 
+### Website
+
+The website and its browser installer are a SvelteKit app in `web/`. CI builds
+it and publishes it to [vocakey.dev](https://vocakey.dev/) with the firmware
+beside it, as an nginx image (`web/Dockerfile`) that CapRover runs: the four parts
+`web/static/manifest.json` names, each written at its own offset so the
+settings survive an update ([what a flash writes](docs/hardware.md#usb-the-console-and-reflashing)),
+and the same as one merged image for other flashers. Needs Node 22.17 or later,
+or Node 24+.
+
+```sh
+cd web && npm ci && npm run dev
+```
+
+After `tools/release.sh`, the local site's installer flashes the firmware it built.
+
+The share image, `web/static/og.png`, and the share video, `web/static/og.mp4`
+(the same card with the device swaying, the image as its poster), are rendered
+from the site's `/og/` page by `web/scripts/og.mjs` and `web/scripts/og-video.mjs`;
+each script's header says how to run it. Whenever `og.png` changes, render
+`og.mp4` again too.
+
+The site's docs pages (`/docs/`) are `docs/getting-started.md`, `hardware.md`,
+`security.md` and `custom-endpoints.md`, rendered at build time: the Markdown in
+`docs/` stays the one source. A link that does not resolve fails the build, and
+`npm run check:links` checks every link in the built site.
+
+The 3D device's screen plays real captures of the firmware:
+`tools/video/scenes/site-*.scene`, `dictation.scene` and `undo.scene`, captured
+into `build/video/takes-site/<scene>/` with `tools/video/capture.py`
+([tools/video](tools/video/README.md#the-websites-screens)), then cut into
+frames for the page (and `site-smooth.scene` into the 60 fps loop under
+`web/static/media/`):
+
+```sh
+build/assets-venv/bin/python tools/site_screens.py
+```
+
 ## Layout
 
 ```
@@ -456,6 +497,7 @@ components/core/   pure C, no esp_* headers, host-testable
   phrases.c        the settings page's phrase fields: tidied, gaps closed
   menukey.c        BOOT and PWR in a menu: which is on top, whose press it is, what it does
   devname.c        the device's name, VocaKey-A1B2: the hotspot's and the Bluetooth keyboard's
+  cfgread.c        stored settings too long to read (other firmware's): never a default in their place
   audiopath.c      whether the codec and I2S should be up: asleep under a dark screen
                    until a recording or a tone wants them
   dnsreply.c       captive-portal DNS; untrusted input, fuzzed
@@ -502,15 +544,20 @@ tools/             idf.sh (docker build), flash.sh (native esptool; BUILD_DIR
                    picks the build), release.sh, halo.py (taps and screenshots,
                    bring-up builds), ui_assets.sh, gen_keymap.py (Windows .klc ->
                    keymap table), gen_keymap_mac.py, preview_portal.py (the
-                   settings page from a mock device)
+                   settings page from a mock device), video/ (records the
+                   screens as video), site_screens.py (the website's screen
+                   frames)
 frontend/          the settings page: Svelte 5, bundled by Bun; built into
                    main/settings_page.html, which the firmware embeds
 sdkconfig.bringup  the bring-up build's overrides
-web/               the installer page, published to GitHub Pages
+web/               the website and browser installer (SvelteKit), published to
+                   vocakey.dev by CapRover (Dockerfile, nginx.conf)
 ```
 
 ## Docs
 
+- [docs/getting-started.md](docs/getting-started.md) — from a new board to
+  your first dictation: install, set up, connect, talk, update
 - [docs/hardware.md](docs/hardware.md) — the board, the pin map, which code
   drives which chip, the boot order, internal RAM, and reflashing
 - [docs/security.md](docs/security.md) — where the key lives, who can read it,
@@ -520,8 +567,13 @@ web/               the installer page, published to GitHub Pages
 - [docs/streaming-transcription.md](docs/streaming-transcription.md) — a design
   exploration for transcribing while you speak; not shipped
 
+All but the last are also on the website, under
+[Docs](https://vocakey.dev/docs/).
+
 ## License
 
 Original source is under the [MIT License](LICENSE). Binaries built from this repo
 statically link Apache-2.0 and MIT components, and carry glyphs from fonts under
-the SIL Open Font License and icons under CC BY 4.0; see [NOTICE](NOTICE).
+the SIL Open Font License and icons under CC BY 4.0. The website bundles Svelte,
+SvelteKit and three.js (MIT), ESP Web Tools (Apache-2.0) and fonts under the SIL
+Open Font License. See [NOTICE](NOTICE).
