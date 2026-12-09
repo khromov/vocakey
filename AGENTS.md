@@ -156,11 +156,17 @@ root. A patch that stops applying fails the build and names itself.
 
 ### Light sleep while the screen is dark
 
-- With the screen dark and no computer on the USB cable the chip sleeps between the moments the radios need it
-  (ESP-IDF's automatic light sleep). `core/sleepgate.c` decides (pure, `test_sleepgate.c`); `main/sleep_gate.c`
-  gathers what it asks and holds the one power-management lock, `awake`, that keeps the chip up the rest of the time:
-  the screen lit or dimmed, a computer on the cable (or, for 5 s, new power on it or a sign of a computer on the bus),
-  a button being dealt with. `docs/hardware.md` has the measurements.
+- With Battery saver on, the screen dark and no computer on the USB cable the chip sleeps between the moments the
+  radios need it (ESP-IDF's automatic light sleep). `core/sleepgate.c` decides (pure, `test_sleepgate.c`);
+  `main/sleep_gate.c` gathers what it asks and holds the one power-management lock, `awake`, that keeps the chip up
+  the rest of the time: Battery saver off, the screen lit or dimmed, a computer on the cable (or, for 5 s, new power
+  on it or a sign of a computer on the bus), a button being dealt with. `docs/hardware.md` has the measurements.
+- **Battery saver** is the owner's setting for all of this (`app_config_t.battery_saver`; Settings → Battery saver
+  on the device, under Display on the settings page, `display.batterySaver` in a settings file), and it is **off by
+  default**, also on a device that updates. Off, the gate never lets go of the lock and it is never quiet: the
+  firmware must then run as it did before it could sleep (`docs/hardware.md` lists what still differs). So
+  anything new that belongs to the sleep goes behind the gate's "quiet", not beside it. The state machine tells the
+  gate (`sleep_gate_saver()`) at the start and whenever it applies the stored settings: no restart.
 - A computer on the cable is known two ways. TinyUSB tells the gate from its interrupt handler
   (`tud_event_hook_cb()`, `sleep_gate_usb_seen()`): a request and a configuration always count, a reset of the bus
   once. The state machine's tick reads the power chip twice a second; "a computer has the keyboard"
@@ -182,6 +188,8 @@ root. A patch that stops applying fails the build and names itself.
 - A bring-up build's console keeps the chip awake as any computer does. `sleep window S` on that console takes the
   cable for a charger's for S seconds, to measure the sleep. The console's port is silent for that long (its USB pad
   is off) and answers again by itself: wait it out. `sleep` says what the gate holds and how much the chip slept.
+  `sleep saver 1` switches Battery saver on for the gate alone, with nothing stored, to measure on a device whose
+  setting is off; `ui saver 0|1` stores it as the switch on the device does.
 
 ### Keyboard layouts are generated, never written from memory
 

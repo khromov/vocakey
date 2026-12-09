@@ -130,22 +130,29 @@ over Bluetooth instead of 16.8 (a test build with every report zeroed). For T1/T
 scratch editor focused; check the typed text character for character. The USB numbers need a shipping build, which
 has no console input: there, use M4 in `PERF_REPORT.md` (a real dictation's log), as below.
 
-### `sleep`, `sleep window S`, `sleep locks` (bring-up builds)
+### `sleep`, `sleep window S`, `sleep saver 0|1`, `sleep locks` (bring-up builds)
 
-The chip's light sleep while the screen is dark (`main/sleep_gate.h`). A computer on the USB cable keeps the chip
-awake, and a bring-up build takes any cable with power for its console's computer, so by itself a board on the bench
-never sleeps.
+The chip's light sleep while the screen is dark (`main/sleep_gate.h`), which happens only with Battery saver
+switched on: a setting, off by default. A computer on the USB cable keeps the chip awake too, and a bring-up build
+takes any cable with power for its console's computer, so by itself a board on the bench never sleeps.
 
-- `sleep` prints what the gate holds and why (`a computer on USB`, `the screen is lit`, `may sleep`), and since the
-  last `sleep`: the naps, their mean length, the share of the time asleep, how many sleeps the chip refused, how
-  many a pin ended, how far the tick count ran ahead of the clock, and the levels of BOOT, the panel's TE and the
-  touch chip's interrupt.
-- `sleep window S` takes the console's own cable for a charger's for S seconds: with the screen dark (`ui dim`, or
-  its own time) the chip then sleeps. The console's USB pad is off for that long, so the port is silent: the
-  computer keeps it, and it answers again when the window is over. (Left alone, light sleep switches that pad off
-  and on twenty times a second, and after minutes of a port that answered only now and then macOS no longer took it
-  up by itself.) Nothing can end a window early, since nothing typed arrives: close the port, wait it out, open the
-  port again and ask `sleep`. It opened at the first try after windows of 20 s to 25 minutes.
+- `sleep saver 1` switches Battery saver on for the gate alone, and `sleep saver 0` off: nothing is stored, and the
+  stored setting is back at the next save of the settings or restart. It is how to measure the sleep on a device
+  whose setting is off and leave it so.
+- `ui saver 0|1 [S]` (`main/ui/ui_debug.h`) stores the setting, as the switch in Settings → Battery saver does: the
+  switch's own job, so the state machine applies it at its next quiet point. With S it happens S seconds from now,
+  by a timer: begun before a `sleep window`, it is a change that arrives in the dark, as a save from the settings
+  page can. Put the device's setting back afterwards.
+- `sleep` prints what the gate holds and why (`Battery saver is off`, `a computer on USB`, `the screen is lit`,
+  `may sleep`), and since the last `sleep`: the naps, their mean length, the share of the time asleep, how many
+  sleeps the chip refused, how many a pin ended, how far the tick count ran ahead of the clock, and the levels of
+  BOOT, the panel's TE and the touch chip's interrupt.
+- `sleep window S` takes the console's own cable for a charger's for S seconds: with Battery saver on and the screen
+  dark (`ui dim`, or its own time) the chip then sleeps. The console's USB pad is off for that long, so the port is
+  silent: the computer keeps it, and it answers again when the window is over. (Left alone, light sleep switches
+  that pad off and on twenty times a second, and after minutes of a port that answered only now and then macOS no
+  longer took it up by itself.) Nothing can end a window early, since nothing typed arrives: close the port, wait
+  it out, open the port again and ask `sleep`. It opened at the first try after windows of 20 s to 25 minutes.
 - `sleep locks` prints ESP-IDF's table of power-management locks (who held the chip awake, for how long) and the
   time spent in each mode. The `awake` lock is the gate's own. `CONFIG_PM_PROFILING`, bring-up builds only.
 

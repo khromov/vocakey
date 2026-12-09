@@ -105,7 +105,8 @@ stay on in the dark; `docs/hardware.md` says why, with the measurements. Interna
 times did not move (three `perf_run.py run`s of each).
 
 **Light sleep while the screen is dark (8 December 2026, PR #19).** The same investigation's larger finding: the chip
-never slept. With the screen dark and no computer on the USB cable it now does, in ESP-IDF's automatic light sleep,
+never slept. With Battery saver switched on (a setting, off by default: off, none of this happens and the dark
+state is PR #18's), the screen dark and no computer on the USB cable it now does, in ESP-IDF's automatic light sleep,
 with Wi-Fi and Bluetooth connected throughout. That took four things, one of them an item of this report:
 
 | Item | Result |
@@ -119,7 +120,7 @@ Measured on the board, dark, on its Wi-Fi network with a computer connected over
 head and of the branch, interleaved, two legs each of seven minutes (medians). A bring-up build's console is a
 computer on the cable, so the branch's legs ran in a `sleep window` (`test/device/README.md`):
 
-| Dark | Before (PR #18) | After |
+| Dark | Before (PR #18), and with Battery saver off | After, with Battery saver on |
 |---|---|---|
 | Asleep (ESP-IDF's count) | never | 71 % |
 | Sleeps a second, and their length | – | 22, of 31 ms |
@@ -128,6 +129,10 @@ computer on the cable, so the branch's legs ran in a `sleep window` (`test/devic
 | I²C transactions a second | 12.8 | 9.6 |
 | `ui` / `halo_frames` / `button`, % of a core | 1.1 / 0.9 / 0.6 | 0.2 / 0.1 / 0.0 |
 | Wi-Fi and Bluetooth | connected | connected |
+
+With the setting off, measured again on the head that has it: no sleep in a dark leg, and the UI worker, the frames
+and the button task at 1.3 / 1.0 / 0.7 % of a core, as before PR #19. Switched on, the same leg slept 68 % of its
+window; switched in the dark, either way, it took effect at once, with no restart (`docs/hardware.md`).
 
 An hour of it in one window: 90,139 sleeps, asleep 70.8 % of the time, Wi-Fi and the same Bluetooth connection up
 throughout, no reset. No current was measured: there was still no meter (M8). Lit frame times, upload rates, the typing

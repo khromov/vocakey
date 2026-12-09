@@ -205,8 +205,9 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
   range it only says "No computer connected".
 - **Settings on the device:** the gear button at the left under the big one opens Settings — Wi-Fi,
   Bluetooth, the keyboard layout, the Send key, Display (brightness, Always On,
-  how soon the screen dims, rotation), Sound (the tones' volume, or silent) and
-  About (firmware, battery, network). A swipe from the left edge goes back.
+  how soon the screen dims, rotation), Battery saver, Sound (the tones' volume,
+  or silent) and About (firmware, battery, network). A swipe from the left edge
+  goes back.
   Whatever needs typing (the Wi-Fi password, the endpoint, the model, the
   language, the API key) is on the settings page.
 - **Always On:** left alone for the time set in Display → Dim after (15
@@ -223,10 +224,16 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
   The microphone and the speaker's codec rest with it, and the touch screen
   looks for a finger less often: a very light, quick tap on the black screen
   may take a second one. BOOT still starts a dictation at once, with its tone.
-  On its battery or a charger, with no computer on the USB cable, the
-  processor itself then sleeps between the moments Wi-Fi and Bluetooth need
-  it: both stay connected, and BOOT, a touch or PWR wake everything as before
-  (PWR within a fifth of a second).
+- **Battery saver:** off by default. Switched on (Settings → Battery saver on
+  the device, or under Display on the settings page; either applies at once),
+  it lets the processor itself sleep while the screen is black: on the battery
+  or a charger, with no computer on the USB cable, between the moments Wi-Fi
+  and Bluetooth need it. Both stay connected (this is a light sleep, not a
+  deep one), and BOOT, a touch or PWR wake everything as before (PWR within a
+  fifth of a second). The screen goes black only with Always On off, so with
+  Always On on the switch changes nothing. If waking the device, touch or USB
+  misbehave with it on, switch it off: the device then runs as it did before
+  it could sleep.
 - **Orientation:** upright by default, with both buttons under your right
   thumb. Display → Rotation also offers upside down, and Automatic, which uses
   the board's accelerometer to pick between the two.
@@ -460,7 +467,8 @@ components/core/   pure C, no esp_* headers, host-testable
   formdec.c        setup-portal form parsing; untrusted input
   phrases.c        the settings page's phrase fields: tidied, gaps closed
   menukey.c        BOOT and PWR in a menu: which is on top, whose press it is, what it does
-  sleepgate.c      when the chip may sleep: the screen dark, no computer on USB
+  sleepgate.c      when the chip may sleep: Battery saver on, the screen dark,
+                   no computer on USB
   devname.c        the device's name, VocaKey-A1B2: the hotspot's and the Bluetooth keyboard's
   audiopath.c      whether the codec and I2S should be up: asleep under a dark screen
                    until a recording or a tone wants them
