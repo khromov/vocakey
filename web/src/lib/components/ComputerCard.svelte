@@ -24,6 +24,11 @@
 		thread: Message[];
 		/** What the composer holds. */
 		text: string;
+		/**
+		 * What Undo's backspaces have taken off its end so far. It stays on show after `text`, on red, so the
+		 * deletion can be seen at every moment (a scroll past would otherwise catch only an empty composer).
+		 */
+		gone: string;
 		/** Keys are arriving: the caret holds still instead of blinking. */
 		keys: boolean;
 		/** Enter has just been struck: the key in the composer lights for a moment. */
@@ -36,8 +41,11 @@
 	// In site-phrases.scene Phrases opens the list at 0.5 s and its first card is tapped at 2.0 s (`tap`); the main
 	// screen says Sending from 2.1 s while the phrase is typed and Send struck, and Ready again at 3.0 s (`sent`).
 	const FALLBACK = { typing: 1.2, typed: 2.4, send: 0.6, undo: 1.1, tap: 2.0, sent: 3.0 };
-	/** How long the backspaces take: the firmware sends them as fast as the link allows, so this is quick. */
-	const UNDO_SECONDS = 0.35;
+	/**
+	 * How long the backspaces take. The firmware sends them as fast as the link allows; the card takes a little longer,
+	 * so the red can be seen running back over the words.
+	 */
+	const UNDO_SECONDS = 0.8;
 	/** A saved phrase arrives in one burst as Sending shows: this long after the tap, taking at most PHRASE_SECONDS. */
 	const PHRASE_AFTER = 0.1;
 	const PHRASE_SECONDS = 0.45;
@@ -99,22 +107,29 @@
 				const from = mark('typing');
 				const to = mark('typed');
 				const text = typedBy(chat.dictation, t, from, to);
-				return { thread: [], text, keys: t >= from && t < to, enter: false };
+				return { thread: [], text, gone: '', keys: t >= from && t < to, enter: false };
 			}
 			case 'send': {
 				const at = mark('send');
-				if (t < at) return { thread: [], text: dictation, keys: false, enter: false };
+				if (t < at) return { thread: [], text: dictation, gone: '', keys: false, enter: false };
 				const thread = exchange(chat, 'd', dictation, reply, t, at);
-				return { thread, text: '', keys: false, enter: t < at + ENTER_SECONDS };
+				return { thread, text: '', gone: '', keys: false, enter: t < at + ENTER_SECONDS };
 			}
 			case 'undo': {
 				// The exchange from the chapter before stays in the thread
 				const at = mark('undo');
 				const thread = exchange(chat, 'd', dictation, reply, Infinity, 0);
-				if (t < at) return { thread, text: mistake, keys: false, enter: false };
-				const gone = Math.ceil((chat.mistake.length * (t - at)) / UNDO_SECONDS);
-				const left = Math.max(0, chat.mistake.length - gone);
-				return { thread, text: chat.mistake.slice(0, left).join(''), keys: left > 0, enter: false };
+				if (t < at) return { thread, text: mistake, gone: '', keys: false, enter: false };
+				// Backspaces from the end: what they have taken goes red rather than away
+				const taken = Math.ceil((chat.mistake.length * (t - at)) / UNDO_SECONDS);
+				const left = Math.max(0, chat.mistake.length - taken);
+				return {
+					thread,
+					text: chat.mistake.slice(0, left).join(''),
+					gone: chat.mistake.slice(left).join(''),
+					keys: left > 0,
+					enter: false
+				};
 			}
 			case 'phrases': {
 				// A fresh conversation: the list is open on the screen, and the card stays short until the phrase goes out
@@ -122,18 +137,19 @@
 				const sent = Math.max(mark('sent'), tap);
 				if (t >= sent) {
 					const thread = exchange(chat, 'p', phrase, phraseReply, t, sent);
-					return { thread, text: '', keys: false, enter: t < sent + ENTER_SECONDS };
+					return { thread, text: '', gone: '', keys: false, enter: t < sent + ENTER_SECONDS };
 				}
 				const from = tap + PHRASE_AFTER;
 				const to = Math.min(from + PHRASE_SECONDS, sent);
-				return { thread: [], text: typedBy(chat.phrase, t, from, to), keys: t >= from && t < to, enter: false };
+				const text = typedBy(chat.phrase, t, from, to);
+				return { thread: [], text, gone: '', keys: t >= from && t < to, enter: false };
 			}
 		}
 	}
 
 	/** What a state looks like, as a string: the card changes only when this does. */
 	function look(c: CardState): string {
-		return `${c.text}\u0000${+c.keys}${+c.enter}${c.thread.map((m) => `${m.key}${m.working ? '…' : ''}`).join(',')}`;
+		return `${c.text}\u0000${c.gone}\u0000${+c.keys}${+c.enter}${c.thread.map((m) => `${m.key}${m.working ? '…' : ''}`).join(',')}`;
 	}
 
 	const ACTS = new Set<string>(CHAPTERS.flatMap((c) => (c.computer ? [c.computer] : [])));
@@ -156,7 +172,7 @@
 
 	/** 0–1: how present the card is (opacity, and a little lift). */
 	let presence = $state(0);
-	let card = $state.raw<CardState>({ thread: [], text: '', keys: false, enter: false });
+	let card = $state.raw<CardState>({ thread: [], text: '', gone: '', keys: false, enter: false });
 
 	/** Chapter indexes with a computer act. */
 	const acting = CHAPTERS.flatMap((c, i) => (c.computer ? [i] : []));
@@ -261,10 +277,12 @@
 		{/each}
 	</div>
 	<div class="composer">
-		<span class="text" data-placeholder={card.text ? null : copy.text.chat.placeholder}>
-			{card.text}<span class="caret" class:keys={card.keys || reducedMotion}></span>
+		<span class="text" data-placeholder={card.text || card.gone ? null : copy.text.chat.placeholder}>
+			{card.text}<span class="caret" class:keys={card.keys || reducedMotion}></span>{#if card.gone}<span
+					class="gone">{card.gone}</span
+				>{/if}
 		</span>
-		<!-- Enter: what Send strikes. Ready while there is something to send, lit for a moment as it goes. -->
+		<!-- Enter: what Send strikes. Ready while there is something to send (struck text is not), lit as it goes. -->
 		<span class="enter" class:ready={card.text !== ''} class:struck={card.enter}>
 			<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6">
 				<path d="M12.5 3.5V8A1.5 1.5 0 0 1 11 9.5H3.5M6.5 6.5l-3 3 3 3" stroke-linecap="round" stroke-linejoin="round" />
@@ -380,6 +398,9 @@
 
 	/* It overhangs into the gap before Enter rather than take room: a prompt that just fits does not wrap for it */
 	.caret {
+		/* Over Undo's red (.gone), which starts where the caret stands */
+		position: relative;
+		z-index: 1;
 		display: inline-block;
 		width: 2px;
 		height: 1.15em;
@@ -390,6 +411,15 @@
 	}
 	.caret.keys {
 		animation: none;
+	}
+
+	/* Text Undo has backspaced over: still there to read, on the device's red, behind the caret as it runs back */
+	.gone {
+		border-radius: 3px;
+		background: var(--device-red);
+		color: var(--ink);
+		-webkit-box-decoration-break: clone;
+		box-decoration-break: clone;
 	}
 	@keyframes blink {
 		50% {

@@ -176,10 +176,11 @@
 		line-height: 0.78;
 		font-variant-numeric: tabular-nums;
 	}
+	/* In proportion to the numeral (em of .figure), so it reads as part of it at every width; never below 1.5rem */
 	.unit {
-		margin-top: 0.6em;
-		font-size: 0.9rem;
-		letter-spacing: 0.04em;
+		margin-top: 0.3em;
+		font-size: max(1.5rem, 0.13em);
+		letter-spacing: 0.02em;
 		line-height: 1;
 		color: var(--accent-ink);
 	}

@@ -237,7 +237,8 @@ update from the site keeps the settings; ESP Web Tools' own "Erase device" box (
 start. Never point the manifest at the merged image: its padding blanks NVS. The share image `web/static/og.png` and
 the share video `web/static/og.mp4` (its first frame is the image, which is also its poster) are rendered from the
 `/og/` page by `web/scripts/og.mjs` and `web/scripts/og-video.mjs` (Playwright installed with `--no-save`; the video
-also needs ffmpeg). Whenever `og.png` changes, run `og-video.mjs` too, and commit both.
+also needs ffmpeg). Whenever `og.png` changes, run `og-video.mjs` too, and commit both. Likewise `favicon.ico` is
+rendered from `favicon.svg` by `web/scripts/favicon.mjs`: run it whenever the SVG changes.
 
 The docs pages (`/docs/<slug>/`) render `docs/*.md` at build time (`web/src/lib/server/docs.ts`, with `marked`), so
 the Markdown stays the one source and reads the same on GitHub. Headings get GitHub's ids (`server/headings.js`, which
