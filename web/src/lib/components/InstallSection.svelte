@@ -1,18 +1,55 @@
 <!--
 	Under the story: three numbered steps (get the board, install from the browser, scan the setup code). The installer
-	is esp-web-tools' <esp-web-install-button>, loaded in the browser only. The talking points follow in Callouts.
+	is esp-web-tools' <esp-web-install-button>, loaded in the browser only, whose click #lib/installer.ts takes: a running
+	VocaKey is asked to restart into its bootloader first (UpdateDialog). The talking points follow in Callouts.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { stillUrl, SETUP_STILL_2X } from '#lib/screen/frames.ts';
 	import FlatDevice from '#lib/components/FlatDevice.svelte';
+	import UpdateDialog from '#lib/components/UpdateDialog.svelte';
 	import { docHref } from '#lib/docs.ts';
 	import { copy, around, lines, LINKED } from '#lib/copy.ts';
+	import type * as Installer from '#lib/installer.ts';
+
+	let activate: HTMLButtonElement;
+	let installer: typeof Installer | undefined = $state();
+	let update: UpdateDialog | undefined = $state();
 
 	onMount(() => {
 		// Registers <esp-web-install-button>. Until then the element is inert and only its "activate" slot shows.
 		import('esp-web-tools').catch((err) => console.warn('The installer did not load', err));
+		import('#lib/installer.ts').then(
+			(module) => (installer = module),
+			(err) => console.warn('The installer did not load', err)
+		);
+		// The button's own listener (on its slot, in esp-web-install-button's shadow root) would open ESP Web Tools'
+		// dialog on whatever port is picked. This one runs first, on the button itself, and stops it. Until
+		// #lib/installer.ts has loaded, ESP Web Tools' own runs. Not Svelte's onclick: that is delegated to the root, so
+		// it would run after the slot's.
+		const onClick = (event: MouseEvent) => {
+			if (!installer) return;
+			event.stopPropagation();
+			event.preventDefault();
+			void connect();
+		};
+		activate.addEventListener('click', onClick);
+		return () => activate.removeEventListener('click', onClick);
 	});
+
+	/** The picker, then ESP Web Tools' dialog, or the update dialog first for a running VocaKey. */
+	async function connect() {
+		if (!installer) return;
+		try {
+			const port = await installer.pickPort(connect);
+			if (!port) return;
+			if (installer.canAsk(port) && update) await update.start(port);
+			else await installer.openInstallDialog(port);
+		} catch (err) {
+			// As ESP Web Tools' own connect() reports these
+			alert(err instanceof Error ? err.message : String(err));
+		}
+	}
 
 	const t = $derived(copy.text.install);
 	// The board's sentence, cut around its name (a link) and then its price
@@ -54,7 +91,7 @@
 					<h3 class="display">{t.flash.title}</h3>
 					<div class="installer">
 						<esp-web-install-button manifest="manifest.json">
-							<button slot="activate" type="button" class="cta">
+							<button slot="activate" type="button" class="cta" bind:this={activate}>
 								<svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18">
 									<path
 										d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"
@@ -77,8 +114,8 @@
 					<!-- The installer writes the firmware's parts at their own offsets and never the settings (NVS), unless
 					     its "Erase device" box is ticked: then it erases the whole chip first -->
 					<p class="small">{t.flash.erase}</p>
-					<!-- A running VocaKey reads BOOT as talk and PWR as Undo; only BOOT held while it powers up enters
-					     download mode -->
+					<!-- A running VocaKey is asked to restart into its bootloader (UpdateDialog): its buttons cannot do it,
+					     BOOT being talk and PWR Undo while it runs -->
 					<p class="small">{t.flash.updating}</p>
 				</div>
 			</li>
@@ -110,6 +147,7 @@
 		</ol>
 
 	</div>
+	{#if installer}<UpdateDialog bind:this={update} {installer} />{/if}
 </section>
 
 <style>

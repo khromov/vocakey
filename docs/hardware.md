@@ -449,8 +449,11 @@ restart leaves as they are), sets `RTC_CNTL_FORCE_DOWNLOAD_BOOT` in
 `303a:1001`, as if BOOT had been held.
 
 It waits there until something flashes it (`flash.sh` ends with a watchdog
-reset, which starts the new firmware) or the power goes. If you tap Restart and
-no flash follows, hold PWR until the board switches off, and switch it on again.
+reset, which starts the new firmware) or the power goes. The screen keeps its
+last frame meanwhile, "Restarting into update mode" with **To cancel, hold
+PWR** under it: the ROM does not drive the panel, whose power stays on, and no
+firmware runs to read a button. If you tap Restart and no flash follows, hold
+PWR until the board switches off, and switch it on again.
 The power chip does that whatever the chip is running, and a power cycle
 clears `RTC_CNTL_FORCE_DOWNLOAD_BOOT`.
 
@@ -473,7 +476,9 @@ BOOT while it comes back on:
     hold PWR until the screen goes dark, then
     hold BOOT, tap PWR (or unplug/replug USB-C), release BOOT
 
-Then flash. The browser installer needs the buttons too. `tools/flash.sh` passes
+Then flash. The browser installer asks too, when the port picked is the running
+keyboard: it sends the same line (`web/src/lib/installer.ts`), and goes on with
+the bootloader's port once the device has restarted. `tools/flash.sh` passes
 `--after watchdog-reset`: a USB-Serial-JTAG reset is only a *core* reset and
 does not re-sample the strapping pins, so without it the chip can get stuck in
 download mode. The browser installer gets out the same way. ESP Web Tools would

@@ -238,7 +238,11 @@ start. Never point the manifest at the merged image: its padding blanks NVS. ESP
 that leaves this board in the ROM bootloader with the screen dark, is replaced by `web/src/lib/install-reset.ts`: the
 RTC watchdog, armed to fire about 2 s after the install (the `espWebToolsReset` plugin in `web/vite.config.ts` swaps
 it into `esp-web-tools/dist/flash.js`). A new ESP Web Tools whose function differs stops the build until the
-replacement is checked against it. The share image `web/static/og.png` and
+replacement is checked against it. The install button's click is taken too (`InstallSection.svelte`,
+`web/src/lib/installer.ts`): a port that is a running VocaKey (303a:4004) gets the update request (`vocakey update`,
+as `tools/update_mode.py` sends it) and `UpdateDialog.svelte` waits for the tap on Restart. Then the bootloader's port
+(303a:1001) goes to ESP Web Tools' dialog. Any other port goes there at once, as ESP Web Tools' own `connect()` sends
+it. The share image `web/static/og.png` and
 the share video `web/static/og.mp4` (its first frame is the image, which is also its poster) are rendered from the
 `/og/` page by `web/scripts/og.mjs` and `web/scripts/og-video.mjs` (Playwright installed with `--no-save`; the video
 also needs ffmpeg). Whenever `og.png` changes, run `og-video.mjs` too, and commit both.

@@ -249,8 +249,9 @@ sees the passphrase on its screen, in words and in the QR code.
 
 On the shipping build, the console takes one line of input and nothing else:
 `vocakey update`, the request to restart into the ROM bootloader so that a
-computer can flash the device (`tools/flash.sh`). The device does not act on it
-by itself. It asks on its screen, and only a tap on **Restart** restarts it.
+computer can flash the device (`tools/flash.sh`, or the installer on the
+website, from a page the person let use that port in the browser's own
+picker). The device does not act on it by itself. It asks on its screen, and only a tap on **Restart** restarts it.
 **Not now** (or the bottom hardware button), or half a minute without an
 answer, and nothing happens.
 
