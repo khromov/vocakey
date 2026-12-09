@@ -238,7 +238,11 @@ start. Never point the manifest at the merged image: its padding blanks NVS. The
 the share video `web/static/og.mp4` (its first frame is the image, which is also its poster) are rendered from the
 `/og/` page by `web/scripts/og.mjs` and `web/scripts/og-video.mjs` (Playwright installed with `--no-save`; the video
 also needs ffmpeg). Whenever `og.png` changes, run `og-video.mjs` too, and commit both. Likewise `favicon.ico` is
-rendered from `favicon.svg` by `web/scripts/favicon.mjs`: run it whenever the SVG changes.
+rendered from `favicon.svg` by `web/scripts/favicon.mjs`: run it whenever the SVG changes. Until the 3D stage draws its
+first frame, the home page shows that frame as a picture (`DevicePlaceholder.svelte`; the intro's is inlined into the
+page's CSS so it comes with the first paint): `web/src/lib/stage/placeholder/`, rendered from the `/placeholder/`
+page by `web/scripts/placeholder.mjs`. Run it again, and commit what it writes, whenever the device's model, its
+materials, the hero pose or the intro's first pose changes.
 
 The docs pages (`/docs/<slug>/`) render `docs/*.md` at build time (`web/src/lib/server/docs.ts`, with `marked`), so
 the Markdown stays the one source and reads the same on GitHub. Headings get GitHub's ids (`server/headings.js`, which

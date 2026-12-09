@@ -15,6 +15,7 @@
 	import { createScreenPlayer } from '#lib/screen/player.ts';
 	import { trackChapter, snapToSteps, smoothstep, type ChapterTracker } from '#lib/scroll.ts';
 	import DeviceStage from '#lib/components/DeviceStage.svelte';
+	import DevicePlaceholder from '#lib/components/DevicePlaceholder.svelte';
 	import ComputerCard from '#lib/components/ComputerCard.svelte';
 	import Headline from '#lib/components/Headline.svelte';
 	import InstallSection from '#lib/components/InstallSection.svelte';
@@ -32,6 +33,8 @@
 	let headerSolid = $state(false);
 	/** The device has come to rest after its intro spin: the price sticker can land on it. */
 	let settled = $state(false);
+	/** The stage has drawn the device (or its flat fallback): the placeholder has done its job. */
+	let shown = $state(false);
 	let story: HTMLElement;
 
 	let tracker: ChapterTracker | undefined;
@@ -103,9 +106,18 @@
 
 <main>
 	<section class="story" bind:this={story} aria-label="What it does">
-		<div class="stage" aria-hidden="true">
+		<!-- at-hero: the scroll is at the first chapter, whose pose the placeholder shows -->
+		<div class="stage" class:at-hero={chapter < 0.5} aria-hidden="true">
+			<!-- The 3D takes over from the placeholder in the frame its canvas first shows, which is the same picture -->
+			{#if !shown}<DevicePlaceholder />{/if}
 			{#if player}
-				<DeviceStage {player} {getChapter} {reducedMotion} onsettled={() => (settled = true)} />
+				<DeviceStage
+					{player}
+					{getChapter}
+					{reducedMotion}
+					onsettled={() => (settled = true)}
+					onshown={() => (shown = true)}
+				/>
 				<ComputerCard {player} {getChapter} {reducedMotion} />
 			{/if}
 		</div>
@@ -175,6 +187,15 @@
 		top: 0;
 		height: 100svh;
 		overflow: clip;
+	}
+
+	/*
+	 * The canvas replaces the placeholder, which shows the same picture, with no fade: a fade over the same picture would
+	 * only darken the shadow and the edges, then lighten them again. A page that opens further down the story starts the
+	 * 3D in another pose: there the canvas fades in, as it would alone.
+	 */
+	.stage.at-hero :global(.stage-canvas) {
+		transition: none;
 	}
 
 	.steps {

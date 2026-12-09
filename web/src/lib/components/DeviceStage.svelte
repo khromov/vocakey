@@ -16,10 +16,12 @@
 		reducedMotion: boolean;
 		/** Once the device has come to rest after its intro (at once for the flat fallback, which has none). */
 		onsettled?: () => void;
+		/** Once the device is drawn: the 3D's first frame, or the flat fallback. */
+		onshown?: () => void;
 		/** The share video's sway (routes/og/ only; StageOptions.sway). */
 		sway?: Sway;
 	}
-	let { player, getChapter, reducedMotion, onsettled, sway }: Props = $props();
+	let { player, getChapter, reducedMotion, onsettled, onshown, sway }: Props = $props();
 
 	let host: HTMLDivElement;
 	let screenSlot: HTMLDivElement | undefined = $state();
@@ -30,7 +32,14 @@
 		// A stage that fails to start (createStage has given its context back) costs only the 3D: thrown out of
 		// onMount, the error would replace the whole page with SvelteKit's error page.
 		try {
-			stage = createStage(host, { player, getChapter, reducedMotion, onSettled: () => onsettled?.(), sway });
+			stage = createStage(host, {
+				player,
+				getChapter,
+				reducedMotion,
+				onSettled: () => onsettled?.(),
+				onShown: () => onshown?.(),
+				sway
+			});
 		} catch (err) {
 			console.error('The 3D stage did not start', err);
 			stage = null;
@@ -39,6 +48,7 @@
 
 		fallback = true;
 		onsettled?.();
+		onshown?.();
 		let stop: (() => void) | undefined;
 		let gone = false;
 		tick().then(() => {

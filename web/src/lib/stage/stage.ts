@@ -3,6 +3,12 @@
 // One loop does everything per frame: read the scroll position, damp the pose towards that chapter's, add the intro
 // spin, pointer parallax and idle float on top, let the player draw, then render the contact shadow and the scene.
 // It runs only while the stage is on screen and the tab is visible, and allocates nothing per frame.
+//
+// It starts only once the shaders are compiled (compileAsync): with KHR_parallel_shader_compile the browser compiles
+// them in parallel, off the main thread, where the first render would otherwise compile them one by one and freeze
+// the page while it did (a quarter to half a second on an M3 laptop, more on a phone). The first frame is the intro's
+// first pose, which the page's placeholder (DevicePlaceholder.svelte) has shown meanwhile, so the 3D takes over from
+// it unseen.
 import {
 	CanvasTexture,
 	DirectionalLight,
@@ -40,11 +46,19 @@ export interface StageOptions {
 	 * (the price sticker) lands on a still device. Timed by the stage's own clock, which pauses with the stage.
 	 */
 	onSettled?: () => void;
+	/** Called once, in the frame the canvas first shows a picture: the page's placeholder goes then. */
+	onShown?: () => void;
 	/**
 	 * Only the share video passes this (routes/og/ with ?video, for scripts/og-video.mjs): a sway its owner writes and
 	 * the stage adds to the pose every frame, on top of everything else.
 	 */
 	sway?: Sway;
+	/**
+	 * Only the placeholder's capture passes this (routes/placeholder/, for scripts/placeholder.mjs): the stage runs no
+	 * loop of its own and renders only when draw() is called. Its clock stays at 0, so draw() renders the intro's first
+	 * frame, or with reduced motion the hero pose at rest.
+	 */
+	manual?: boolean;
 }
 
 /** An offset to the pose: turn, tilt and roll in degrees, as in poses.ts, and a lift in millimetres. */
@@ -73,6 +87,18 @@ const FLOOR_Y = -(CASE.h / 2 + 6);
 
 /** The intro: a spin into the hero pose, then the screen wakes up. Seconds. */
 const INTRO = 2.4;
+/**
+ * Before the spin, the intro's first pose holds this long: the placeholder's pose, so the 3D takes over from the
+ * picture unseen. It also lets the first frames' stalls pass (the first renders the contact shadow's shaders, and dt is
+ * clamped at 0.1 s), which would otherwise jerk the spin's fast start. The intro's clock (and so the screen's power-on
+ * and onSettled) waits with it.
+ */
+const INTRO_HOLD = 0.3;
+/**
+ * The loop starts this long after the shaders were sent to compile even if they have not all said they are done (a
+ * driver that never answers): the first render then compiles what is left, as it would without compileAsync.
+ */
+const COMPILE_WAIT_MS = 3000;
 /** When the spin has visibly settled (its turn is 99.9 % done by then): onSettled fires. */
 const INTRO_SETTLED = 2.0;
 const POWER_ON_AT = 1.55;
@@ -201,6 +227,7 @@ function startStage(
 	const first = getChapter();
 	sampleStage(Number.isFinite(first) ? first : 0, cur);
 	let introT = reduced ? INTRO : 0;
+	let hold = INTRO_HOLD;
 	let settled = false;
 	let poweredOn = false;
 	let ready = false;
@@ -218,6 +245,8 @@ function startStage(
 	let pageVisible = !document.hidden;
 	let shown = false;
 	let destroyed = false;
+	/** The shaders have compiled (or COMPILE_WAIT_MS has passed): the loop may run. */
+	let compiled = false;
 	/** The devicePixelRatio the canvas was last sized for. */
 	let ratio = 0;
 	const aim = new Vector3();
@@ -293,8 +322,8 @@ function startStage(
 	document.addEventListener('visibilitychange', onVisibility);
 
 	function schedule(): void {
-		if (destroyed) return;
-		const run = inView && pageVisible;
+		if (destroyed || opts.manual) return;
+		const run = compiled && inView && pageVisible;
 		if (run && !raf) {
 			last = performance.now();
 			raf = requestAnimationFrame(frame);
@@ -335,9 +364,11 @@ function startStage(
 		// The Bluetooth chapter's composition is fitted to the screen (pair.ts): the device's part of it.
 		let s = cur.s * (1 + (pair.fit - 1) * cur.laptop);
 
-		// The intro, on top of the scroll pose: whatever the scroll does meanwhile, the spin settles onto it.
+		// The intro, on top of the scroll pose: whatever the scroll does meanwhile, the spin settles onto it. It holds its
+		// first pose for a moment first.
 		if (introT < INTRO) {
-			introT = Math.min(INTRO, introT + dt);
+			if (hold > 0) hold = Math.max(0, hold - dt);
+			else introT = Math.min(INTRO, introT + dt);
 			const k = introT / INTRO;
 			const spin = 1 - Math.pow(1 - k, 4);
 			const settle = 1 - Math.pow(1 - Math.min(1, k / 0.8), 3);
@@ -439,10 +470,25 @@ function startStage(
 		if (!shown) {
 			shown = true;
 			canvas.classList.add('is-shown');
+			opts.onShown?.();
 		}
 	}
 
-	schedule();
+	// Compile every material in the scene, the ones that come in later in the story included (the laptop's, the
+	// rings'), before the first frame. Without KHR_parallel_shader_compile this resolves at once, and the first render
+	// compiles them, as before.
+	let compileTimer = 0;
+	const startLoop = (): void => {
+		if (compiled) return;
+		compiled = true;
+		clearTimeout(compileTimer);
+		schedule();
+	};
+	compileTimer = window.setTimeout(startLoop, COMPILE_WAIT_MS);
+	renderer.compileAsync(scene, camera).then(startLoop, (err: unknown) => {
+		console.warn('The 3D stage could not compile ahead', err);
+		startLoop();
+	});
 
 	return {
 		setReducedMotion(r: boolean) {
@@ -457,6 +503,7 @@ function startStage(
 		},
 		destroy() {
 			destroyed = true;
+			clearTimeout(compileTimer);
 			if (raf) cancelAnimationFrame(raf);
 			raf = 0;
 			ro.disconnect();
