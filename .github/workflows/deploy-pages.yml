@@ -16,6 +16,12 @@ on:
 permissions:
   contents: read
 
+# The merged image's name under firmware/ on the site, beside the four parts
+# the installer writes: the firmware job makes it, the assemble job checks it
+# again. tools/release.sh names it the same.
+env:
+  MERGED: firmware/vocakey-v1.0.0-esp32s3-merged.bin
+
 # A queued deploy should supersede a running one, but never cancel a deploy
 # that is already writing to Pages. Pull requests queue on their own, per PR.
 concurrency:
@@ -84,10 +90,9 @@ jobs:
     needs: [host-tests, frontend]
     container: espressif/idf:v6.1.1
     env:
-      # The four parts the installer writes, at the names web/static/manifest.json gives them, and the merged image
-      # beside them: all under firmware/ on the site.
-      PARTS: build/site/firmware
-      MERGED: vocakey-v1.0.0-esp32s3-merged.bin
+      # The site's firmware/: the four parts the installer writes, at the names web/static/manifest.json gives them,
+      # and the merged image beside them.
+      SITE: build/site
     outputs:
       size-comment: ${{ steps.size.outputs.comment }}
     steps:
@@ -153,11 +158,10 @@ jobs:
       # otadata and the app, each at its own offset, as idf.py flash does
       # (build/flash_args, which tools/web_firmware.py holds the manifest to),
       # and nothing in between: the settings in the nvs partition survive an
-      # update. "Erase device" in the installer is the fresh start.
+      # update. "Erase device" in the installer is the fresh start. assemble
+      # checks the parts as check does before it copies any.
       - name: The installer's parts, where the manifest points
-        run: |
-          python3 tools/web_firmware.py assemble build build/site --manifest web/static/manifest.json
-          python3 tools/web_firmware.py check build/site --manifest web/static/manifest.json
+        run: python3 tools/web_firmware.py assemble build "$SITE" --manifest web/static/manifest.json
 
       # The same four in one file, for other flashers: written at 0x0, its 0xFF
       # between the parts blanks the settings, so the installer does not use
@@ -167,14 +171,17 @@ jobs:
         shell: bash
         run: |
           . "$IDF_PATH/export.sh"
-          cd build && esptool --chip esp32s3 merge-bin -o "../$PARTS/$MERGED" @flash_args
+          cd build && esptool --chip esp32s3 merge-bin -o "../$SITE/$MERGED" @flash_args
+
+      - name: Check the parts and the merged image
+        run: python3 tools/web_firmware.py check "$SITE" --manifest web/static/manifest.json --merged "$MERGED"
 
       # The assemble job puts them next to the site's manifest. On a pull
       # request, this is also where to download the firmware to try it.
       - uses: actions/upload-artifact@v7
         with:
           name: firmware
-          path: ${{ env.PARTS }}
+          path: ${{ env.SITE }}/firmware
           if-no-files-found: error
 
   # The website (web/, SvelteKit) needs nothing from the firmware build, so it
@@ -228,10 +235,13 @@ jobs:
       contents: read
       pages: write
     steps:
-      # Only the check below; nothing from npm runs in this job.
+      # Only the check below, and the partition table it holds the firmware
+      # to; nothing from npm runs in this job.
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: tools/web_firmware.py
+          sparse-checkout: |
+            tools/web_firmware.py
+            /partitions.csv
           sparse-checkout-cone-mode: false
 
       - uses: actions/download-artifact@v8
@@ -244,12 +254,13 @@ jobs:
           name: firmware
           path: site/firmware
 
-      # Each part is there, at its partition's offset in the partition table it
-      # writes; the bootloader and the app start with 0xE9, the ESP image magic;
-      # nothing touches the nvs partition; the installer asks before it erases.
+      # Each part is there, whole, and is what it should be, at its
+      # partition's offset; the partition table is partitions.csv's, with nvs
+      # where installed boards keep it, and nothing touches it; the installer
+      # asks before it erases; the merged image is the same parts.
       - name: Check the installer writes what the manifest promises, and never the settings
         run: |
-          python3 tools/web_firmware.py check site
+          python3 tools/web_firmware.py check site --merged "$MERGED"
           ls -l site/firmware
 
       # The repo's Pages source starts out as "legacy" (serve the branch root,

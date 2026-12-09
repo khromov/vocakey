@@ -21,10 +21,13 @@ to your first dictation.
 1. Plug the board into your computer.
 2. Open the [install page](https://khromov.github.io/vocakey/#install) in
    Chrome or Edge, and click **Install VocaKey**.
-3. Pick the board in the list the browser shows.
-4. The installer asks whether to erase the device first. On a new board, tick
-   **Erase device**, so nothing of its old firmware stays behind. Then let the
-   install finish. It takes a minute or two.
+3. Pick the board in the list the browser shows, and click **Connect**.
+4. In the installer's window, click **Install VocaKey**.
+5. The installer asks whether to erase the device first. On a board that is
+   new to you (new, second-hand, or one that ran other firmware), tick **Erase
+   device**, so nothing of its old firmware or its last owner stays behind.
+   Then click **Next**.
+6. Click **Install**, and let the install finish. It takes a minute or two.
 
 Both buttons are on the board's right edge: **BOOT** above the USB port, and
 **PWR** below it. If the installer can't connect to the board, start it in
@@ -140,12 +143,13 @@ stay: Wi-Fi, API key, PIN, phrases, preferences and the Bluetooth pairing.
 
 1. Switch the device off (hold PWR until the screen goes dark). Then hold
    BOOT, tap PWR, and let go of BOOT.
-2. Click **Install VocaKey**, and pick the board.
-3. When the installer asks whether to erase the device, leave **Erase device**
-   unticked. Ticking it erases everything, your settings included, for a fresh
-   start.
-4. The device starts again with your settings. If the screen stays dark,
-   switch it off and on as in [Install](#1-install-vocakey).
+2. Click **Install VocaKey**, pick the board, and click **Connect**.
+3. In the installer's window, click **Install VocaKey**.
+4. When the installer asks whether to erase the device, leave **Erase device**
+   unticked, and click **Next**. Ticking it erases everything, your settings
+   included, for a fresh start.
+5. Click **Install**. The device starts again with your settings. If the
+   screen stays dark, switch it off and on as in [Install](#1-install-vocakey).
 
 A copy of your settings is still worth keeping: **Export settings**, as above.
 After an erase, the device starts with its setup screen, and **Import

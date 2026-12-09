@@ -63,12 +63,14 @@ build if `main/secrets.h` exists:
 
 - The bring-up build is the only one that compiles the harness's firmware side and the debug code. Nothing of it
   is published.
-- The shipping build reports its size, copies the installer's parts where `web/static/manifest.json` points
-  (`tools/web_firmware.py assemble`, held to `build/flash_args`), and merges them into one image.
+- The shipping build reports its size and copies the installer's parts where `web/static/manifest.json` points
+  (`tools/web_firmware.py assemble`, held to `build/flash_args` and checked before any is copied). It merges them into
+  one image and checks both (`tools/web_firmware.py check --merged`).
 
 The website builds alongside them (`npm run check`, `npm run build`). The firmware is then put next to the site's
-`manifest.json` and checked (`tools/web_firmware.py check`), and on `main` only `web/build` plus the firmware deploy to
-GitHub Pages.
+`manifest.json` and checked again, and on `main` only `web/build` plus the firmware deploy to GitHub Pages. The check
+holds the partition table to `partitions.csv`, and NVS to where installed boards keep it (`INSTALLED_NVS`, 0x9000 +
+0x6000): a table that moves it fails, since an update from the site would lose the settings.
 
 The size report is report-only and never fails CI. It compares the image and the static RAM (DIRAM
 .text/.data/.bss, `_heap_start`, IRAM, PSRAM .bss) with the ceilings in `tools/size_budget.json`. The table goes on
@@ -213,6 +215,10 @@ root. A patch that stops applying fails the build and names itself.
   container cannot read git from a worktree.
 - `main/secrets.h` (copy of `secrets.example.h`) optionally seeds NVS for bench builds. It is gitignored, and no
   image built with it may be shared.
+- An install from the site keeps NVS, so it can hold a string too long for this firmware's field (TapTalk's, or a
+  later VocaKey's). `config_load()` leaves it empty and marks it in `app_config_t.unreadable` (`core/cfgread.h`), never
+  a default in its place: while the endpoint or the key is unreadable nothing is uploaded and a press says so, a key
+  whose endpoint is unreadable is withheld, and a save leaves an unreadable value stored until the field gets one.
 
 ### Website
 

@@ -191,7 +191,7 @@ const text: SiteCopy = {
 			noScript: 'Installing needs JavaScript, in Chrome or Edge on a computer.',
 			cable: 'You need a USB-C cable that carries data.',
 			erase:
-				'The installer asks whether to erase the device first. Leave “Erase device” unticked to keep your settings. Tick it on a new board, or to start fresh.',
+				'The installer asks whether to erase the device first. Leave “Erase device” unticked to keep your settings. Tick it to start fresh, and on a board that is new to you: new, second-hand, or one that ran other firmware.',
 			updating:
 				'Updating? Switch it off (hold PWR until the screen goes dark), then hold BOOT, tap PWR, let go of BOOT, and install.'
 		},

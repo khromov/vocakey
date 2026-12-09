@@ -15,8 +15,9 @@ cd "$REPO_ROOT"
 VERSION="1.0.0"
 BUILD="build"
 SITE="web/static"
-# For the V2 board (CO5300 + CST820); see docs/hardware.md.
-MERGED="${SITE}/firmware/vocakey-v${VERSION}-esp32s3-merged.bin"
+# For the V2 board (CO5300 + CST820); see docs/hardware.md. Under SITE, as the
+# workflow's MERGED names it.
+MERGED="firmware/vocakey-v${VERSION}-esp32s3-merged.bin"
 
 if [ -f main/secrets.h ]; then
   echo "error: main/secrets.h is present. A binary built from this tree would embed" >&2
@@ -58,16 +59,18 @@ fi
 
 tools/idf.sh build
 
-# The parts, from what idf.py flash would write (build/flash_args), to where
-# the manifest points; then what CI checks
+# As CI's firmware job: the parts, from what idf.py flash would write
+# (build/flash_args), to where the manifest points, checked before any is
+# copied; the merged image; then the check of both that CI runs again on the
+# assembled site
 python3 tools/web_firmware.py assemble "${BUILD}" "${SITE}"
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
   --tmpfs "/opt/esp/root_managed_components:rw,uid=$(id -u),gid=$(id -g),mode=0755" \
   -v "${REPO_ROOT}:/project" -w "/project/${BUILD}" espressif/idf:v6.1.1 bash -lc "
-esptool --chip esp32s3 merge-bin -o /project/${MERGED} @flash_args"
+esptool --chip esp32s3 merge-bin -o /project/${SITE}/${MERGED} @flash_args"
 
 echo
-python3 tools/web_firmware.py check "${SITE}"
+python3 tools/web_firmware.py check "${SITE}" --merged "${MERGED}"
 echo
 ls -l "${SITE}/firmware"
 echo "ESP Web Tools reads ${SITE}/manifest.json"
