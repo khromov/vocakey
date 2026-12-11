@@ -33,7 +33,8 @@ Captured from the device itself with `tools/halo.py` (see
 
 ## The board
 
-Firmware for the **Waveshare ESP32-S3-Touch-AMOLED-1.8** — a 1.8" round-cornered
+Firmware for the **Waveshare [ESP32-S3-Touch-AMOLED-1.8](https://www.waveshare.com/esp32-s3-touch-amoled-1.8.htm?&aff_id=202794)**
+(affiliate link) — a 1.8" round-cornered
 AMOLED with touch, a microphone, and USB wired straight to the ESP32-S3.
 
 Waveshare ships **two different boards under this one name**. This firmware
