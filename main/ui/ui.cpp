@@ -212,10 +212,17 @@ static volatile uint32_t bt_show_until;  // ui_show_bluetooth: open its screen, 
 #define QUIET_WORKER_MS 1000             // the worker's look at what nobody tells it of (the store erased from the settings page)
 static_assert(QUIET_FRAME_MS % QUIET_GRID_MS == 0 && QUIET_WORKER_MS % QUIET_GRID_MS == 0, "on the quiet's grid");
 static volatile bool quiet;
-// Halo's two waits by the clock, timed here while it is quiet (halo_wait_fn): on its tasks, nothing but arithmetic
+// Halo's two waits by the clock, timed here while it is quiet (halo_wait_fn): on its tasks, nothing but arithmetic.
+// The look at the power chip can ride on a wake-up the chip makes anyway (CONFIG_VOCAKEY_QUIET_RIDE, ui_pwr_woke):
+// its wait is then spaced from the last look, back onto the grid as soon as that fits
 static uint32_t quiet_wait(uint8_t which, uint32_t ms, uint32_t since) {
+  const uint32_t now = xTaskGetTickCount(), period = pdMS_TO_TICKS(ms);
+#if CONFIG_VOCAKEY_QUIET_RIDE
+  if (which == HALO_WAIT_PWR) return quietgrid_wait_ride(now, since, period);
+#else
   (void)which, (void)since;
-  return quietgrid_wait(xTaskGetTickCount(), pdMS_TO_TICKS(ms));
+#endif
+  return quietgrid_wait(now, period);
 }
 static TaskHandle_t worker_handle;  // written once, by the worker as it starts
 static void worker_wake() {
@@ -1071,6 +1078,11 @@ extern "C" void ui_quiet(bool on) {
 // is one of this file's statics, which linker.lf keeps in PSRAM, and this path is to read none of those
 extern "C" void ui_touch_woke(void) {
   halo_touch_woke();
+}
+
+// The same way, for the look at the power chip
+extern "C" void ui_pwr_woke(void) {
+  halo_pwr_woke();
 }
 
 extern "C" uint8_t ui_pwr_event(void) {

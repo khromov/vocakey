@@ -270,6 +270,11 @@ void sleep_gate_stats(uint32_t *naps, uint64_t *asleep_us)
  * So in both cases, unless BOOT is what is down, the touch chip's report is
  * read. A refusal for another reason costs one read that finds no finger.
  *
+ * With CONFIG_VOCAKEY_QUIET_RIDE, after every sleep, whatever ended it: the
+ * chip is awake, so the look at the power chip that would end a sleep of its
+ * own a moment later can be had now (ui_pwr_woke(), which says when it is
+ * worth it).
+ *
  * In flash, and what it calls too: right while ESP-IDF's own sleep code is
  * (CONFIG_PM_SLP_IRAM_OPT off). It reads no static of a file that
  * main/linker.lf keeps in PSRAM. */
@@ -296,6 +301,11 @@ static esp_err_t on_wake(int64_t slept_us, void *arg)
     if ((pin || refused) && gpio_get_level(BOOT_GPIO) != 0) {
         ui_touch_woke();
     }
+#if CONFIG_VOCAKEY_QUIET_RIDE
+    if (!refused) {
+        ui_pwr_woke();
+    }
+#endif
     return ESP_OK;
 }
 
