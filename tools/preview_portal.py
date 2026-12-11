@@ -78,11 +78,11 @@ MOCK_SCAN = [
 ]
 
 FRESH = {"ssid": "", "pass": "", "key": "", "url": "", "model": "", "lang": "",
-         "layout": "", "sendkey": 0, "orient": 0, "insecure": 0, "unasked": 0, "phrases": []}
+         "layout": "", "sendkey": 0, "orient": 0, "insecure": 0, "unasked": 0, "saver": 0, "phrases": []}
 SET_UP = {"ssid": "HomeWiFi-5G", "pass": "correct horse", "key": "sk-mock-0000",
           "url": "https://api.openai.com/v1/audio/transcriptions",
           "model": "gpt-transcribe", "lang": "", "layout": "se-mac",
-          "sendkey": 1, "orient": 4, "insecure": 0, "unasked": 0,
+          "sendkey": 1, "orient": 4, "insecure": 0, "unasked": 0, "saver": 0,
           "phrases": ["On my way!", 'Quote " and back\\slash', "Sounds good, thanks!"]}
 # The preferences set on the device itself (ui_prefs_t), but for the Bluetooth switch, which is the mock's bt_on: the
 # defaults (UI_PREFS_DEFAULT_*), which an erase puts back, and the set-up device's.
@@ -157,7 +157,7 @@ FIELD_CAP = {"ssid": define(CAPS, "CONFIG_SSID_CAP"), "pass": define(CAPS, "CONF
              "model": define(CAPS, "CONFIG_STT_MODEL_CAP"),
              "lang": define(CAPS, "CONFIG_STT_LANGUAGE_CAP"),
              "layout": define(CAPS, "CONFIG_KBD_LAYOUT_CAP"), "clearkey": 8, "clearpass": 8, "insecure": 8, "unasked": 8,
-             "sendkey": 8, "orient": 8, "pin": 8, **{k: 8 for k in PREFS_MAX},
+             "saver": 8, "sendkey": 8, "orient": 8, "pin": 8, **{k: 8 for k in PREFS_MAX},
              **{f"ph{i}": PHRASES_BYTES_MAX + 1 for i in range(PHRASES_MAX)}}
 
 
@@ -288,6 +288,7 @@ class Device:
                            "model": c["model"],
                            "lang": c["lang"], "layout": c["layout"], "sendkey": c["sendkey"],
                            "orient": c["orient"], "insecure": c["insecure"], "unasked": c["unasked"],
+                           "saver": c["saver"],
                            "has_pass": int(bool(c["pass"])),
                            "has_key": int(bool(c["key"])), "key": c["key"], "pass": c["pass"],
                            "lan": int(self.mode == "lan"),
@@ -473,6 +474,10 @@ class Handler(BaseHTTPRequestHandler):
         for k, msg in too_long:
             if f[k] is False:
                 return self.text(400, msg)
+        # "Battery saver": "1" or "0", sent only when it was changed on the page; absent keeps what is stored.
+        saver = form_uint(f["saver"], 1)
+        if saver is False:
+            return self.text(400, "The form arrived malformed.")
         # The device's own preferences: only from an imported settings file, and then all five.
         prefs = {k: form_uint(f[k], top) for k, top in PREFS_MAX.items()}
         sent = [v for v in prefs.values() if v is not None]
@@ -502,7 +507,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.text(400, "This firmware does not have that keyboard layout.")
         new = dict(FRESH, ssid=f["ssid"], url=url, model=model, lang=lang, layout=f["layout"] or "",
                    insecure=int(f["insecure"] == "1" and url.startswith("https://")),
-                   unasked=old_unasked(d, f["unasked"]))
+                   unasked=old_unasked(d, f["unasked"]),
+                   saver=d.cfg.get("saver", 0) if saver is None else saver)
         try:
             sk = int(f["sendkey"] or 0)
             new["sendkey"] = sk if 0 <= sk < 4 else 0

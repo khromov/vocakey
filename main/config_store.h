@@ -102,6 +102,13 @@ typedef struct {
      * computer the keyboard is plugged into can then flash it. Set on the
      * device (Settings, Updates) or on the settings page. */
     bool update_unasked;
+    /* "Battery saver": the chip may sleep while the screen is dark and no
+     * computer is on the USB cable (ESP-IDF's automatic light sleep, with
+     * Wi-Fi and Bluetooth still connected: sleep_gate.h). Off by default, and
+     * off in a record that predates it: the firmware then runs as it did
+     * before it could sleep. Set on the device (Settings, Battery saver) or
+     * on the settings page. */
+    bool battery_saver;
     /* The string fields stored but not readable here (CFGREAD_*, core/cfgread.h):
      * longer than their field, written by other firmware. Each is left empty, the
      * key too while the endpoint is unreadable, and nothing is uploaded while

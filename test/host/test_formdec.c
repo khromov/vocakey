@@ -140,4 +140,27 @@ TEST_MAIN("formdec", {
     CHECK_EQ_INT(num("a=4294967297", "a", 9, &u), FORMDEC_BAD);
     CHECK_EQ_INT(num("a=99999", "a", 65535, &u), FORMDEC_BAD);
     CHECK_EQ_INT(u, 77); /* untouched by every refusal */
+
+    /* --- a switch the page sends only when it was changed there: "saver"
+     * (Battery saver), as post_save reads it: form_get_uint with max 1. "1"
+     * or "0"; absent keeps what is stored; anything else is a malformed
+     * form, never a guess at on or off. --- */
+    unsigned sv = 7;
+    CHECK_EQ_INT(num("ssid=Home&orient=0&saver=1&pin=123456", "saver", 1, &sv), 0);
+    CHECK_EQ_INT(sv, 1);
+    CHECK_EQ_INT(num("saver=0", "saver", 1, &sv), 0);
+    CHECK_EQ_INT(sv, 0);
+    sv = 7;
+    CHECK_EQ_INT(num("ssid=Home&orient=0&unasked=1", "saver", 1, &sv), FORMDEC_NOT_FOUND);
+    CHECK_EQ_INT(num("xsaver=1&savers=1&save=1", "saver", 1, &sv), FORMDEC_NOT_FOUND); /* a whole key only */
+    CHECK_EQ_INT(num("saver=2", "saver", 1, &sv), FORMDEC_BAD);
+    CHECK_EQ_INT(num("saver=", "saver", 1, &sv), FORMDEC_BAD);
+    CHECK_EQ_INT(num("saver", "saver", 1, &sv), FORMDEC_NOT_FOUND); /* no '=': not a field */
+    CHECK_EQ_INT(num("saver=on", "saver", 1, &sv), FORMDEC_BAD); /* a checkbox's own word for it */
+    CHECK_EQ_INT(num("saver=true", "saver", 1, &sv), FORMDEC_BAD);
+    CHECK_EQ_INT(num("saver=-1", "saver", 1, &sv), FORMDEC_BAD);
+    CHECK_EQ_INT(sv, 7);
+    /* Sent twice, the first counts (as for every field) */
+    CHECK_EQ_INT(num("saver=1&saver=0", "saver", 1, &sv), 0);
+    CHECK_EQ_INT(sv, 1);
 })

@@ -205,8 +205,10 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
   range it only says "No computer connected".
 - **Settings on the device:** the gear button at the left under the big one opens Settings — Wi-Fi,
   Bluetooth, the keyboard layout, the Send key, Display (brightness, Always On,
-  how soon the screen dims, rotation), Sound (the tones' volume, or silent) and
-  About (firmware, battery, network). A swipe from the left edge goes back.
+  how soon the screen dims, rotation), Battery saver, Sound (the tones' volume,
+  or silent) and About (firmware, battery, network, how long the device has
+  been running and what last restarted it). A swipe from the left edge goes
+  back.
   Whatever needs typing (the Wi-Fi password, the endpoint, the model, the
   language, the API key) is on the settings page.
 - **Always On:** left alone for the time set in Display → Dim after (15
@@ -223,6 +225,15 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
   The microphone and the speaker's codec rest with it, and the touch screen
   looks for a finger less often: a very light, quick tap on the black screen
   may take a second one. BOOT still starts a dictation at once, with its tone.
+- **Battery saver:** saves battery while the screen is off. It is off by
+  default. Turn it on in Settings → Battery saver on the device, or under
+  Display on the settings page; it applies at once. It only works when Always
+  On is off, because only then does the screen go fully off. With it on, the
+  processor sleeps while the screen is off and no computer is on the USB
+  cable (on the battery or a charger). Wi-Fi and Bluetooth stay connected,
+  and BOOT, a touch or PWR wake the device as before (PWR within a fifth of a
+  second). If something doesn't work as expected, turn it off: the device
+  then works as it did before.
 - **Orientation:** upright by default, with both buttons under your right
   thumb. Display → Rotation also offers upside down, and Automatic, which uses
   the board's accelerometer to pick between the two.
@@ -326,6 +337,7 @@ the build stops and names the patch. The patches:
 | `0011-panel-sleep-wake` | With the panel asleep (`halo_display_on(false)`), runs the frames by the clock instead of waiting for a TE that never comes, so a wake goes straight to Sleep Out; keeps Display Off until the whole new picture is in the panel's memory, so the stale one from before the sleep is never shown |
 | `0013-nav-closing` | Says when the one screen over the main one is closing for good (`halo_nav_closing`): a back let go, or the back command. A top-button press is then the main screen's at once (upright, BOOT dictates) instead of waiting out the animation |
 | `0014-touch-low-power-scan` | Lets the app put the touch chip in its own low-power scan while the panel sleeps and the board stays awake (`halo_touch_low_power`), and bring it back as Halo's own sleep does: after its next report if a finger woke it, by its reset pin if not |
+| `0015-light-sleep` | What ESP-IDF's automatic light sleep needs of Halo while the panel sleeps. The display's SPI bus goes back to the driver from Sleep In to Sleep Out (held, it holds a power-management lock for good). The app can space out what Halo does by the clock: the sleeping panel's frames (`halo_frame_asleep_ms`), the looks at the power chip (`halo_pwr_poll_ms`), and its own loop (`halo_loop_step`, without the 5 ms wait), and be told of a PWR press instead of asking (`halo_pwr_notify`). The touch pin can wake the chip (`halo_touch_wake`: its interrupt then goes by level, taken once per report, and armed again at once only if the pin is high: behind a low one after a wait that grows; `halo_touch_woke` reads the report whose pulse the sleeping chip missed). With the panel asleep the clock drops to 80 MHz at the first frame, not the thirtieth |
 
 ### Build
 
@@ -502,9 +514,12 @@ components/core/   pure C, no esp_* headers, host-testable
   formdec.c        setup-portal form parsing; untrusted input
   phrases.c        the settings page's phrase fields: tidied, gaps closed
   menukey.c        BOOT and PWR in a menu: which is on top, whose press it is, what it does
+  sleepgate.c      when the chip may sleep: Battery saver on, the screen dark,
+                   no computer on USB
   devname.c        the device's name, VocaKey-A1B2: the hotspot's and the Bluetooth keyboard's
   cfgread.c        stored settings too long to read (other firmware's): never a default in their place
   audiopath.c      whether the codec and I2S should be up: asleep under a dark screen
+  resetwhy.c       why the device last restarted, in words for the log and for About
                    until a recording or a tone wants them
   dnsreply.c       captive-portal DNS; untrusted input, fuzzed
   wav.c  multipart.c  jsonesc.c
@@ -513,7 +528,8 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   app_main.c       the boot order, and why it is that order
   board.c          I2S and the ES8311 codec: the microphone and the speaker, and
                    their sleep while the screen is dark
-  pmic.c           AXP2101: the microphone's rail, which Halo switches off
+  pmic.c           AXP2101: the microphone's rail, which Halo switches off;
+                   what last switched the board on and off
   ui.h             the screen's C interface: setters any task may call
   ui/              the screens, C++ on Halo: ui.cpp (the model, the frame, the
                    worker), ui_record.h (main screen), ui_settings.h,
@@ -526,6 +542,9 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   linker.lf        puts the statics of the screens and four other files in PSRAM
   hw_button.c      BOOT: hold to talk, tap to Send; PWR (read by Halo): tap to Undo;
                    in a menu, the menu's (core/menukey.c)
+  sleep_gate.c     light sleep while the screen is dark (core/sleepgate.c says
+                   when): the lock that keeps the chip awake otherwise, and
+                   what goes quiet so that it can sleep
   orient.c         upright, upside down, or picked by the QMI8658 accelerometer
   config_store.c   settings and phrases in NVS, plaintext (see docs/security.md)
   provisioning.c   the settings page: SoftAP + captive portal, and on the LAN
@@ -538,7 +557,8 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   ble_kbd.c        Bluetooth LE keyboard (NimBLE), with a gated pairing window;
                    named after the device (net_wifi.c's net_device_name())
   beeper.c         press/release tones; the board has no haptics
-  diagnostics.c    heartbeat: names whichever task has wedged
+  diagnostics.c    heartbeat: names whichever task has wedged; and why the chip
+                   last restarted, found once at boot (core/resetwhy.c)
   psram_task.h     a task with its stack in PSRAM, for tasks that never touch flash
   perf_bench.c     `stt bench` and `kbd type`, the measurement harness's
                    console commands (bring-up builds only)

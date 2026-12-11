@@ -34,6 +34,7 @@ idf_component_register(
         "hw_button.c"
         "ble_kbd.c"
         "orient.c"
+        "sleep_gate.c"
     INCLUDE_DIRS "."
     EMBED_FILES "settings_page.html" ${harness_files}
     LDFRAGMENTS "linker.lf"
@@ -49,6 +50,8 @@ idf_component_register(
         esp-tls
         tcp_transport
         esp_timer
+        esp_pm
+        esp_hw_support
         lwip
         esp_driver_i2c
         esp_driver_i2s

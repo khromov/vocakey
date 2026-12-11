@@ -64,7 +64,7 @@ tests compare two versions of the page.
 `src/lib/settingsfile.ts` writes and reads it; `src/components/SettingsFile.svelte` is its part of the page. The
 device never sees the file: an export is built in the browser from `/config` (hotspot) or `/unlock` (home network,
 asked again with the PIN, so the file is what the device has now, not what the page loaded), and an import fills the
-form, which **Save** sends as usual. Version 1, indented JSON, every key always present:
+form, which **Save** sends as usual. Version 1, indented JSON, every key always written:
 
 ```json
 {
@@ -83,7 +83,7 @@ form, which **Save** sends as usual. Version 1, indented JSON, every key always 
   },
   "keyboard": { "layout": "se-mac", "sendKey": "cmd-enter" },
   "phrases": ["On my way!"],
-  "display": { "rotation": "auto", "brightness": 6, "alwaysOn": true, "dimAfterSeconds": 30 },
+  "display": { "rotation": "auto", "brightness": 6, "alwaysOn": true, "dimAfterSeconds": 30, "batterySaver": false },
   "sound": { "volume": 65 },
   "bluetooth": { "on": true },
   "updates": { "withoutAsking": false }
@@ -101,6 +101,13 @@ stays as it is, with a note. Display, Sound and the Bluetooth switch have no fie
 hidden fields carry them in the save, `bright`, `aon`, `dim`, `beep` and `ble`, after `orient`. A save without them
 leaves the device's preferences alone; the device takes all five or refuses the save. `tests/settingsfile.test.ts`
 covers the reading; `e2e/` the dialog, the download, the paste and the exact bodies.
+
+`display.batterySaver` (Battery saver: the chip may sleep while the screen is dark) is the one key a file may lack:
+files written before the setting existed do, and still import, with the setting left as the device has it. Present,
+it must be `true` or `false`. It has a switch on the page, under Display, which is not a named field: like "Update
+firmware without asking", the page sends it (`saver=1` or `saver=0`, after `orient`) only when it was changed
+there or came from a file, and a save without it leaves the device's own alone, because the device has the same
+switch (Settings → Battery saver).
 
 The file never holds the Bluetooth pairings, and the page neither asks the device for them nor sends any. A file
 written by an earlier build of this page may have `identity` and `pairings` in `bluetooth`: reading it ignores them,

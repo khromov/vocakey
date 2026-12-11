@@ -353,7 +353,7 @@ describe.skipIf(!!process.env.E2E_ROOT)('home network: the settings file', () =>
       },
       keyboard: { layout: 'se-mac', sendKey: 'cmd-enter' },
       phrases: ['On my way!', 'Quote " and back\\slash', 'Sounds good, thanks!'],
-      display: { rotation: 'auto', brightness: 4, alwaysOn: false, dimAfterSeconds: 60 },
+      display: { rotation: 'auto', brightness: 4, alwaysOn: false, dimAfterSeconds: 60, batterySaver: false },
       sound: { volume: 40 },
       bluetooth: { on: true },
       updates: { withoutAsking: false },
@@ -427,5 +427,31 @@ describe.skipIf(!!process.env.E2E_ROOT)('home network: the settings file', () =>
     await untilText('h1', 'Saved');
     const c = await stored(LAN);
     expect(c).toMatchObject({ has_key: 0, has_pass: 0, unasked: 1, prefs: { bright: 2, aon: 0, dim: 0, beep: 0, ble: 0 } });
+  });
+});
+
+// Not on the old page (E2E_ROOT), which had no such switch.
+describe.skipIf(!!process.env.E2E_ROOT)('home network: Battery saver', () => {
+  test('switched on here, it is saved with the PIN, in place; left alone, it is not sent', async () => {
+    await unlock();
+    expect(await prop<boolean>('#bsv', 'checked')).toBe(false);
+    await page.click('#bsv');
+    await page.click('#sb');
+    expect(await posted('/save')).toEndWith(`&orient=4&saver=1&pin=${PIN}`);
+    await untilText('h1', 'Saved');
+    expect(await text('main')).not.toContain('The device is joining the new Wi-Fi network');
+    expect((await stored(LAN)).saver).toBe(1);
+    // The page again: on, and a save about something else says nothing of it
+    await open(LAN);
+    await untilVisible('#ubt');
+    expect(await prop<boolean>('#bsv', 'checked')).toBe(true);
+    posts.length = 0;
+    await retype('#lang', 'sv');
+    await page.click('#sb');
+    const body = await posted('/save');
+    expect(body).toEndWith(`&orient=4&pin=${PIN}`);
+    expect(body).not.toContain('saver');
+    await untilText('h1', 'Saved');
+    expect((await stored(LAN)).saver).toBe(1);
   });
 });

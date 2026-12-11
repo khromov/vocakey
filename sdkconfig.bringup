@@ -8,3 +8,8 @@
 #       -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.bringup" build
 #   BUILD_DIR=build-bringup tools/flash.sh
 CONFIG_VOCAKEY_ENABLE_HID=n
+
+# Who holds which power-management lock, and for how long: `sleep locks` on
+# the console (main/sleep_gate.h). It costs time in every lock taken and let
+# go, so not in the shipping build.
+CONFIG_PM_PROFILING=y

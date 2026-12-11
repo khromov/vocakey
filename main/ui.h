@@ -12,6 +12,8 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 /* The screens are C++ (main/ui/ui.cpp); everything else here is C. */
 #ifdef __cplusplus
@@ -115,6 +117,13 @@ void ui_set_prefs(const ui_prefs_t *prefs, uint32_t erase_count);
  * screen reads them again. */
 void ui_phrases_changed(void);
 
+/* The stored settings were applied again (the state machine, after a save
+ * from the settings page or from the device): the screens' copy of them is
+ * read again now, so that a Settings screen left open through a save from
+ * the page, dark or lit, shows what is stored, and a tap on one of its
+ * switches starts from that. */
+void ui_settings_changed(void);
+
 /* The computer asked over the keyboard's console to restart into the
  * bootloader, to flash it (core/updreq.h, tools/flash.sh). The screen asks the
  * person at the device, over whatever is open, and lights if it was dark;
@@ -150,6 +159,31 @@ void ui_show_main(void);
 #define UI_PWR_LEAVE (1u << 2)
 #define UI_PWR_STAY  (1u << 3)
 uint8_t ui_pwr_event(void);
+
+/* The task to wake (xTaskNotifyGive) whenever ui_pwr_event() has something
+ * new to say, so that its one caller need not ask on a timer. The button
+ * task, as it starts. */
+void ui_pwr_notify(TaskHandle_t task);
+
+/* The board is quiet (sleep_gate.h: Battery saver on, the screen dark, no
+ * computer on USB), or no longer. Quiet, what the screen's side does by the
+ * clock is spaced out so that the chip can sleep in between:
+ *   - the dark screen's frames, a second apart instead of 15 a second.
+ *     Whatever lights the screen wakes the frame task itself, as it always
+ *     did (halo_frame_wake);
+ *   - the looks at the power chip for PWR and the battery, five a second
+ *     instead of eight: the longest a press of PWR waits to be noticed is
+ *     200 ms (it was 120);
+ *   - the UI worker, which waits for a job instead of waking every 5 ms;
+ * and the touch chip's interrupt line wakes the chip from its sleep. From any
+ * task, one at a time (sleep_gate.c). */
+void ui_quiet(bool quiet);
+
+/* A pin ended a light sleep, or the chip refused one, and BOOT is not down:
+ * the touch chip's report is read now (its pulse may be over before the
+ * interrupt can be taken). With interrupts off, from sleep_gate.c's callback;
+ * it asks Halo only, and reads none of the screens' own statics. */
+void ui_touch_woke(void);
 
 #ifdef __cplusplus
 }

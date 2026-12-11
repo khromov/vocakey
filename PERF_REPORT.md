@@ -104,6 +104,42 @@ No current was measured: there was still no meter (M8). The speaker's amplifier 
 stay on in the dark; `docs/hardware.md` says why, with the measurements. Internal heap, upload rates and lit frame
 times did not move (three `perf_run.py run`s of each).
 
+**Light sleep while the screen is dark (8 December 2026, PR #19).** The same investigation's larger finding: the chip
+never slept. With Battery saver switched on (a setting, off by default: off, none of this happens and the dark
+state is PR #18's), the screen dark and no computer on the USB cable it now does, in ESP-IDF's automatic light sleep,
+with Wi-Fi and Bluetooth connected throughout. That took four things, one of them an item of this report:
+
+| Item | Result |
+|---|---|
+| **X7**, idle-path trimming | Done while it is quiet (dark, no computer on USB), where it is no longer about a percent of a core: a task that wakes every 5 ms stops the chip from ever sleeping. BOOT is waited for by its interrupt, the UI worker waits for a job, the dark screen's frames come a second apart, the power chip is asked every 200 ms. With a computer on the cable all of it is as it was |
+| ESP-IDF's power management (new) | On for the sleep alone, given one CPU frequency so that it never switches the clock, which stays Halo's (the 80 MHz item above). ESP-IDF's own scaling behind a lock, built for comparison, slept the same share and ran 13.6 % of a dark leg at 240 MHz, switching hundreds of times a second |
+| The display's SPI bus (new) | Halo held it, and the driver's power-management lock, for good: given back while the panel sleeps (Halo patch `0015`) |
+| Wake-ups by pin (new) | BOOT and the touch chip's interrupt end a sleep. A press of BOOT is counted 4.8–6.3 ms after its edge, out of a sleep or not (polling: 5–10 ms) |
+
+Measured on the board, dark, on its Wi-Fi network with a computer connected over Bluetooth: bring-up builds of PR #18's
+head and of the branch, interleaved, two legs each of seven minutes (medians). A bring-up build's console is a
+computer on the cable, so the branch's legs ran in a `sleep window` (`test/device/README.md`):
+
+| Dark | Before (PR #18), and with Battery saver off | After, with Battery saver on |
+|---|---|---|
+| Asleep (ESP-IDF's count) | never | 71 % |
+| Sleeps a second, and their length | – | 22, of 31 ms |
+| Awake for a radio / with a core running | – | 14 % / 12 % |
+| Chip temperature, the last 3 minutes of 7 | 34.4 °C | 31.2 °C |
+| I²C transactions a second | 12.8 | 9.6 |
+| `ui` / `halo_frames` / `button`, % of a core | 1.1 / 0.9 / 0.6 | 0.2 / 0.1 / 0.0 |
+| Wi-Fi and Bluetooth | connected | connected |
+
+With the setting off, measured again on the head that has it: no sleep in a dark leg, and the UI worker, the frames
+and the button task at 1.3 / 1.0 / 0.7 % of a core, as before PR #19. Switched on, the same leg slept 68 % of its
+window; switched in the dark, either way, it took effect at once, with no restart (`docs/hardware.md`).
+
+An hour of it in one window: 90,139 sleeps, asleep 70.8 % of the time, Wi-Fi and the same Bluetooth connection up
+throughout, no reset. No current was measured: there was still no meter (M8). Lit frame times, upload rates, the typing
+pace and boot did not move (two `perf_run.py run`s of each, and four zeroed `kbd type`s), and the internal heap is
+2 KB lower (151 KB free at Ready on the shipping build, the largest block 76 KB): `docs/hardware.md` has the numbers, what the sleep costs, and what was left alone (Wi-Fi's own power
+saving, which is most of the time still awake).
+
 ## How this was made
 
 Six reviewers covered three areas, each area reviewed by one Claude Opus 5.5 agent and one Gemini 4 Neon agent
@@ -1015,7 +1051,7 @@ The image is 2.08 MB in a 4 MB slot, 51% free, so these are tidying, not needs.
 | **X4. `HALO_ROWS` 16 → 8** | Halves the two DMA bands: 11.8 KB of DMA-capable RAM | Costs per-band overhead, an estimated +2–4% on full frames. Adopt only if `missed` stays 0 and frame ms rises < 10% |
 | **X5. `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` 16384 → 1–2 KB** | Gemini estimates 6–12 KB | It changes where every plain `malloc` in IDF goes. Opus calls the risk unbounded until a heap census (`heap_caps_dump` on bring-up) shows what is actually there |
 | **X6. NVS cache in PSRAM** (`CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM`) | 1–3 KB [estimate] | Log internal free around `nvs_flash_init()` first |
-| **X7. Idle-path trimming** | `worker_task` wakes 200/s for `halo_loop()`; `info_refresh` bumps `info_gen` when nothing changed; `touch_task` wakes 16.7/s idle; the BOOT button is polled at 200 Hz; `update()` recomputes ring trig and `text_fit` every frame (Gemini adds an ASCII fast path for `glyph()`) | The reviewers disagree on size: Gemini estimates 1.5–5% of core 1, Opus about 0.1–0.5%. Core 1 at Ready is 8% in total [measured]. Measure `sys` CPU per task first; worth doing only where it shows |
+| **X7. Idle-path trimming** | `worker_task` wakes 200/s for `halo_loop()`; `info_refresh` bumps `info_gen` when nothing changed; `touch_task` wakes 16.7/s idle; the BOOT button is polled at 200 Hz; `update()` recomputes ring trig and `text_fit` every frame (Gemini adds an ASCII fast path for `glyph()`) | The reviewers disagree on size: Gemini estimates 1.5–5% of core 1, Opus about 0.1–0.5%. Core 1 at Ready is 8% in total [measured]. Measure `sys` CPU per task first; worth doing only where it shows. **Done while the screen is dark and no computer is on USB** (Status, "Light sleep while the screen is dark"): there a task that wakes every 5 ms keeps the chip from sleeping at all |
 | **X8. `shot` and `bench ring` keep 11.8 KB internal forever** (`halo_frame.cpp:237,630`) | Bring-up only | Fix it before the A/Bs (M2's pitfall): borrow the idle DMA band instead of allocating |
 | **X9. Busy-arc partial damage** (`ui_record.h:377-382`) | 12.6× fewer pixels per frame while transcribing and typing, pixel-identical [host] | About 2 s per dictation and not on the latency path |
 | **X10. The capture task at idle** | Gemini: sleep `capture_task` when not recording (it wakes 200/s; the UI ignores the level outside recording, `ui_record.h:125`) | Opus: stopping the reads risks the tone gate's and miclock's timing, and I²S is duplex with the beeper; the meter maths alone is 0.1–0.3%. Measure `audio_cap` in `sys` (1.1–1.3% measured) and M8 first. **Done while the screen is dark** (Status, "The dark screen"): the task, I²S and the codec sleep together, and the tone gate and miclock were measured across a wake |

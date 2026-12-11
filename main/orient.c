@@ -23,6 +23,13 @@ static const char *TAG = "orient";
  * flat, or on its side (gravity along Y), keeps whatever was last chosen. */
 #define POLL_MS         200
 #define STABLE_SAMPLES  3
+/* While the board is quiet (sleep_gate.h: the screen dark, the chip free to
+ * sleep) the sensor is read once a second instead: nobody sees the picture
+ * turn, and five reads a second are five wake-ups. A turn is then followed
+ * after three seconds; the moment the quiet ends the task is back at POLL_MS,
+ * so a board turned and woken at once shows its picture the old way up for
+ * 0.6 s, as a lit one does. */
+#define QUIET_POLL_MS   1000
 #define MIN_TILT_MG     550.0f
 #define MIN_LEAD_MG     250.0f
 /* A sensor that answers but never samples reads exactly 0, 0, 0 -- which is
@@ -145,6 +152,8 @@ static bool accel_power(bool on)
     return true;
 }
 
+static volatile bool s_quiet; /* orient_quiet() */
+
 static void orient_task(void *arg)
 {
     (void)arg;
@@ -194,7 +203,8 @@ static void orient_task(void *arg)
         /* A setting change wakes this at once; otherwise, in Automatic, it is
          * the sensor's poll. In any other mode, or without a sensor, there is
          * nothing to poll. */
-        const uint32_t woken = ulTaskNotifyTake(pdTRUE, polling ? pdMS_TO_TICKS(POLL_MS) : portMAX_DELAY);
+        const uint32_t woken = ulTaskNotifyTake(
+            pdTRUE, !polling ? portMAX_DELAY : pdMS_TO_TICKS(s_quiet ? QUIET_POLL_MS : POLL_MS));
         if (woken != 0 || !polling || !accel_on) {
             continue;
         }
@@ -243,6 +253,15 @@ void orient_set_mode(orient_t mode)
     TaskHandle_t task = s_task;
     if (task != NULL) {
         xTaskNotifyGive(task);
+    }
+}
+
+void orient_quiet(bool quiet)
+{
+    s_quiet = quiet;
+    TaskHandle_t task = s_task;
+    if (task != NULL) {
+        xTaskNotifyGive(task); /* its wait is of the old length */
     }
 }
 

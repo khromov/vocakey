@@ -21,7 +21,12 @@
 //   - The touch chip's full-rate scan: dark, it scans by itself, slowly, once it has seen no touch for 2 s
 //     (halo_touch_low_power). A touch still wakes it and the screen, but is noticed later, and a very light, quick tap
 //     may take a second one. Lit or dimmed it scans at full rate, as a touch there presses what it lands on.
-// Wi-Fi, the Bluetooth link and USB stay up, so the chip never sleeps and Halo's own sleep (halo_sleep) is not used.
+//   - The chip itself, if Battery saver is switched on (a setting, off by default) and no computer is on the USB
+//     cable: ESP-IDF's automatic light sleep (sleep_gate.h), between the moments the radios need it. Wi-Fi and the
+//     Bluetooth link stay up through it; BOOT, a touch and PWR end it. What polled by the clock is spaced out or waits
+//     for events meanwhile (ui_quiet, ui.h), the frames of this screen included: a second apart, and at once for
+//     whatever lights it.
+// Halo's own sleep (halo_sleep) is not used: it takes the radios down.
 //
 // A screen that shows the same picture for hours wears its pixels unevenly, so while dimmed the whole picture sits a
 // few pixels off its place, somewhere else every minute (pw_shift_x / pw_shift_y, which every screen's layout applies
@@ -37,7 +42,8 @@
 // alone — the minute's shift — comes at most three refreshes late.
 //
 // Dimmed or dark, the CPU also runs at 80 MHz instead of 240: Halo's own clock scaling (halo_cpu_scaling), which lowers
-// it after 30 frames with nothing drawn (2 s) and goes back to full speed before any frame it draws. Lit, it stays
+// it after 30 frames with nothing drawn (2 s; with the panel asleep, at its first frame) and goes back to full speed
+// before any frame it draws. Lit, it stays
 // at 240 MHz all along, as it always did. Whatever lights the screen passes through power_tick, which puts the clock
 // back before the rest of the frame is computed; BOOT and PWR do not wait for that: the button task puts it back
 // itself, before the tone (ui_full_speed). A dictation lights the screen at its press, so its recording, upload and
@@ -178,6 +184,9 @@ static void power_tick(float dt) {
     halo_touch_low_power(!awake);
     audio_capture_dark(!awake);
   }
+  // And, dark, the chip itself may sleep, if Battery saver is on and no computer is on USB (sleep_gate.h). Told every
+  // frame; it acts on a change
+  sleep_gate_dark(!awake);
   halo_frame_every(pw_mode == PW_DIM || pw_mode == PW_DARK ? PW_STILL_EVERY : 1);
 }
 

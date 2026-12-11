@@ -27,6 +27,14 @@
 //   ui key boot|pwr    a press of BOOT or PWR as the button task offers it to the menus (ui_menu_take, core/menukey.h):
 //                      which of the two is the top one follows the rotation. One the menus do not take is not simulated
 //                      (the real press would talk, Send or Undo). Halo's own `pwr` is the real PWR tap
+//   ui saver 0|1       Battery saver switched as its switch in Settings does it (ui_settings.h): the same job, so it is
+//                      stored, the screens' copy follows at once, and the state machine tells the sleep's gate when
+//                      it next applies the settings. Not in demo mode
+//   ui saver 0|1 S     ...and as a save from the settings page does it, S seconds from now (1..3600), by a timer: the
+//                      store is written and the state machine told, the screens are not, and hear of it as after
+//                      such a save (ui_settings_changed). It can arrive in the dark, while the console is silent in
+//                      a `sleep window`. Dropped if demo mode has begun by then. `sleep saver` (sleep_gate.c) tells
+//                      the gate alone and stores nothing
 //   ui model state NAME | clip MS   not an override: what the state machine (ui_set_state) and the capture task
 //                      (ui_set_clip) tell the screen, said by hand, to see what the screen makes of their order.
 //                      Nothing records or types; the state machine itself is not told, and its next transition
@@ -46,7 +54,7 @@
 //   ui demo 1|0        on / off (off by default, and after every reset)
 //   ui set KEY N       demo mode only — a setting as the screens show it: layout (0..13), sendkey (0..3), rotation
 //                      (0 upright, 1 upside down, 2 automatic), bright (0..8), alwayson (0|1), dim (seconds, 0 never),
-//                      volume (0..100), bluetooth (0|1)
+//                      volume (0..100), bluetooth (0|1), saver (0|1: Battery saver)
 //   ui hotspot SSID PASS   demo mode only — the setup screen's network and its QR code (show it with ui setup 3), and
 //                      the name the Bluetooth screen shows, which on the device is the same: VocaKey-5E1A (made up)
 //                      until this gives another
@@ -92,9 +100,11 @@ static const struct {
     {"error", ST_ERROR},
 };
 // What `ui set` changes, in the order of its bits
-enum { SET_LAYOUT, SET_SENDKEY, SET_ROTATION, SET_BRIGHT, SET_ALWAYSON, SET_DIM, SET_VOLUME, SET_BLUETOOTH, SET_N };
-static const char *const DBG_SETS[SET_N] = {"layout", "sendkey", "rotation", "bright",
-                                            "alwayson", "dim",   "volume",   "bluetooth"};
+enum {
+  SET_LAYOUT, SET_SENDKEY, SET_ROTATION, SET_BRIGHT, SET_ALWAYSON, SET_DIM, SET_VOLUME, SET_BLUETOOTH, SET_SAVER, SET_N
+};
+static const char *const DBG_SETS[SET_N] = {"layout", "sendkey", "rotation", "bright", "alwayson",
+                                            "dim",    "volume",  "bluetooth", "saver"};
 
 // A voice for the wave: syllables of 0.11–0.26 s in words of one to four, words in phrases of two to six with short
 // gaps between them and a breath between phrases, every one of them as loud as a draw of a seeded generator makes it.
@@ -126,6 +136,7 @@ static struct {
   volatile int set_val[SET_N] = {};
   volatile uint32_t hotspot = 0;    // a demo hotspot was made (how many so far)
   volatile int phrases = -1;        // demo mode: how many made-up phrases the Phrases list shows (−1 — all)
+  volatile int page_saver = -1;     // the delayed `ui saver` has come due: 0 / 1, for the worker (−1 — no)
   volatile uint32_t frames = 0;     // frames computed since power-on (updates)
   // The frame task's own
   int level_now = 0;                // the microphone as this frame sees it
@@ -553,7 +564,7 @@ static void dbg_command(const char *a) {
       for (k = 0; k < SET_N && strcmp(what, DBG_SETS[k]); k++) {
       }
     if (!dbg.want_demo) LOG("ui set: demo mode only (ui demo 1)\n");
-    else if (k == SET_N) LOG("ui set layout|sendkey|rotation|bright|alwayson|dim|volume|bluetooth N\n");
+    else if (k == SET_N) LOG("ui set layout|sendkey|rotation|bright|alwayson|dim|volume|bluetooth|saver N\n");
     else dbg.set_val[k] = val, __atomic_fetch_or(&dbg.set_bits, 1u << k, __ATOMIC_RELEASE);
   } else if (!strcmp(key, "phrases")) {
     if (!dbg.want_demo) LOG("ui phrases N: demo mode only (ui demo 1)\n");
@@ -587,6 +598,37 @@ static void dbg_command(const char *a) {
     const bool boot = !strcmp(rest, "boot");
     if (!boot && strcmp(rest, "pwr")) LOG("ui key boot|pwr\n");
     else if (!ui_menu_take(boot)) LOG("ui key: not a menu's press: %s would %s; not simulated\n", boot ? "BOOT" : "PWR", boot ? "talk" : "undo");
+  } else if (!strcmp(key, "saver")) {
+    static esp_timer_handle_t later;  // made at the first `ui saver V S`, and kept
+    static volatile int later_val;
+    // "V" or "V S": whole numbers, and nothing after them
+    int val = -1, after = 0, n = 0;
+    bool ok = sscanf(rest, "%d%n", &val, &n) == 1 && (val == 0 || val == 1);
+    const char *p = rest + (ok ? n : 0);
+    while (*p == ' ') p++;
+    if (ok && *p) {
+      n = 0;
+      ok = sscanf(p, "%d%n", &after, &n) == 1 && after >= 1 && after <= 3600;
+      p += ok ? n : 0;
+      while (*p == ' ') p++;
+      ok = ok && !*p;
+    }
+    if (!ok || dbg.want_demo) {
+      LOG("ui saver 0|1 [S]: S from 1 to 3600; not in demo mode\n");
+    } else if (!after) {
+      job_saver = val, worker_wake();
+    } else {
+      esp_timer_create_args_t args = {};
+      args.callback = [](void *) { dbg.page_saver = later_val, worker_wake(); };
+      args.name = "ui_saver";
+      if (!later && esp_timer_create(&args, &later) != ESP_OK) later = nullptr;
+      if (later) {
+        esp_timer_stop(later);
+        later_val = val;
+        esp_timer_start_once(later, (uint64_t)after * 1000000);
+        LOG("ui saver: %d in %d s, as a save from the settings page\n", val, after);
+      }
+    }
   } else if (!strcmp(key, "model")) {
     char what[8] = "", val[16] = "";
     int st = -2;
@@ -599,9 +641,27 @@ static void dbg_command(const char *a) {
     else LOG("ui model state NAME | clip MS\n");
   } else {
     LOG("ui [state|setup|pending|wifi|ble|bonded|host|usb|level|voice|clip|batt|error|status|ssid|ip|pin|dim|off|"
-        "demo|set|hotspot|phrases|grab|pmic|show|ask|key|model] ... (main/ui/ui_debug.h)\n");
+        "demo|set|hotspot|phrases|grab|pmic|show|ask|key|saver|model] ... (main/ui/ui_debug.h)\n");
   }
   halo_frame_wake();  // an override shows at the next refresh, on a still screen too (ui_power.h)
+}
+
+// ---------- The worker ----------
+// Every turn of its loop: the delayed `ui saver`, come due. As a save from the settings page: the store written in one
+// step and the state machine told; the screens' copy is not touched here. Not if demo mode has begun since the command:
+// demo mode stores nothing
+static void dbg_worker(uint32_t erase_seen) {
+  const int v = __atomic_exchange_n(&dbg.page_saver, -1, __ATOMIC_RELAXED);
+  if (v < 0) return;
+  if (DEMO || dbg.want_demo) {
+    LOG("ui saver: dropped, demo mode began meanwhile\n");
+    return;
+  }
+  bool on = v == 1;
+  const esp_err_t err = config_update(
+      [](app_config_t *cfg, void *arg) { cfg->battery_saver = *(const bool *)arg; }, &on, erase_seen);
+  if (err == ESP_OK) app_sm_post(EV_SETTINGS_CHANGED);
+  else LOG("ui saver: not stored (%s)\n", esp_err_to_name(err));
 }
 
 // ---------- The frame task ----------
@@ -647,6 +707,7 @@ static void dbg_apply() {
       case SET_DIM: prefs.dim_s = x <= 0 ? UI_PREFS_DIM_NEVER : constrain(x, UI_PREFS_DIM_MIN_S, UI_PREFS_DIM_MAX_S); break;
       case SET_VOLUME: prefs.beep_volume = constrain(x, 0, 100); break;
       case SET_BLUETOOTH: prefs.bluetooth = x != 0; break;
+      case SET_SAVER: I.battery_saver = x != 0; break;
     }
   }
   if (dbg.hotspot != dbg.hotspot_seen) {
