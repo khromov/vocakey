@@ -2,11 +2,25 @@
 	The 3D device for the scroll story. Fills its positioned parent (the sticky, full-viewport stage) with a transparent
 	canvas; the device sits where the shared layout rule says (stage/framing.ts). Without WebGL it falls back to a flat
 	CSS device at the same place, with the player's canvas as its screen. Decorative: hidden from assistive tech.
+
+	The stage, and three.js with it (~150 kB gzipped), is not one of the page's own modules but loaded on its own, so
+	the page hydrates without waiting for it: on a slow connection it was the last thing the page waited for, by more
+	than a second. Its download starts as soon as this module runs in a browser, before the page hydrates, so the 3D
+	comes no later. Until it is in, the home page shows its placeholder.
 -->
+<script lang="ts" module>
+	import { browser } from '$app/env';
+
+	/** The stage's module, asked for at once in a browser. Never in the prerender, which has no use for three.js. */
+	const stageModule = browser ? import('#lib/stage/stage.ts') : undefined;
+	// A failed load is handled where the stage starts (onMount, below): not an unhandled rejection meanwhile
+	stageModule?.catch(() => {});
+</script>
+
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import type { ScreenPlayer } from '#lib/screen/types.ts';
-	import { createStage, type StageHandle, type Sway } from '#lib/stage/stage.ts';
+	import type { StageHandle, Sway } from '#lib/stage/stage.ts';
 	import { runFallback } from '#lib/stage/fallback.ts';
 
 	interface Props {
@@ -31,34 +45,50 @@
 	let stage: StageHandle | null = null;
 
 	onMount(() => {
-		// A stage that fails to start (createStage has given its context back) costs only the 3D: thrown out of
-		// onMount, the error would replace the whole page with SvelteKit's error page.
-		try {
-			stage = createStage(host, {
-				player,
-				getChapter,
-				reducedMotion,
-				onSettled: () => onsettled?.(),
-				onShown: () => onshown?.(),
-				sway,
-				placeholder
-			});
-		} catch (err) {
-			console.error('The 3D stage did not start', err);
-			stage = null;
-		}
-		if (stage) return () => stage?.destroy();
-
-		fallback = true;
-		onsettled?.();
-		onshown?.();
-		let stop: (() => void) | undefined;
 		let gone = false;
-		tick().then(() => {
+		let stop: (() => void) | undefined;
+
+		void (async () => {
+			// A stage that fails to load or to start (createStage has given its context back) costs only the 3D: the
+			// flat device stands in. Thrown out of here, the error would only be logged as unhandled.
+			let started: StageHandle | null = null;
+			try {
+				const { createStage } = await stageModule!;
+				// A task of its own for three.js's evaluation, before the stage's build
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				if (gone) return;
+				started = await createStage(host, {
+					player,
+					getChapter,
+					reducedMotion,
+					onSettled: () => onsettled?.(),
+					onShown: () => onshown?.(),
+					sway,
+					placeholder
+				});
+			} catch (err) {
+				console.error('The 3D stage did not start', err);
+			}
+			if (gone) {
+				started?.destroy();
+				return;
+			}
+			if (started) {
+				stage = started;
+				return;
+			}
+
+			fallback = true;
+			onsettled?.();
+			onshown?.();
+			await tick();
 			if (!gone && screenSlot) stop = runFallback(screenSlot, player, getChapter);
-		});
+		})();
+
 		return () => {
 			gone = true;
+			stage?.destroy();
+			stage = null;
 			stop?.();
 		};
 	});

@@ -10,7 +10,9 @@
 	Like the install steps and the footer, it sits in a centred column at most --section-max wide.
 
 	The video loads only when it comes into view, plays while it is in view, and can be paused (it loops for longer than
-	five seconds). With reduced motion asked for, it waits for a press of Play.
+	five seconds). With reduced motion asked for, it waits for a press of Play. Its poster is an image under it, loaded
+	lazily: a video's own poster is fetched with the page, and on a slow connection its 37 kB took a share of the line
+	from what the first screen needs.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
@@ -88,6 +90,16 @@
 		<figure class="device">
 			<div class="case">
 				<div class="glass" aria-hidden="true"></div>
+				<!-- The poster, under the video, which is clear until it has a frame to show -->
+				<img
+					class="screen poster"
+					src={asset('media/smooth-poster.jpg')}
+					alt=""
+					width="736"
+					height="896"
+					loading="lazy"
+					decoding="async"
+				/>
 				<!-- No speech or sound in it, so no captions; the label says what it shows -->
 				<!-- svelte-ignore a11y_media_has_caption -->
 				<video
@@ -101,7 +113,6 @@
 					preload="none"
 					width="736"
 					height="896"
-					poster={asset('media/smooth-poster.jpg')}
 					aria-label="The device's Settings list flicked to its end and back, then its keyboard layouts flying past, at 60 frames a second"
 				>
 					<source src={asset('media/smooth.mp4')} type="video/mp4" />
@@ -238,8 +249,11 @@
 		width: calc(28.7 / 37.6 * 100%);
 		height: calc(34.94 / 45.2 * 100%);
 		border-radius: 11.95% / 9.82%;
-		background: #000;
 		object-fit: cover;
+	}
+	/* Black until the poster is in; the video over it stays clear until it has a frame */
+	.poster {
+		background: #000;
 	}
 	/* A faint reflection across the glass, over the screen */
 	.sheen {
