@@ -407,6 +407,32 @@ no task is due for 8 ms and nobody holds a power-management lock:
   clock, the main crystal, stays powered through the chip's sleep
   (`CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP`), or the controller would
   hold the chip awake itself.
+  - **It wakes more often than the link's latency says, and why is not
+    known.** A Mac's link (15 ms, latency 22) needs 2.9 events a second at
+    rest; the dark legs measured 3.4 to 8.5 wake-ups a second, as much with
+    modem sleep alone as with the chip asleep, and as much with Wi-Fi off.
+    Each is one short connection event (5.5–5.9 ms of radio). Read from
+    ESP-IDF and the controller's library: the latency is honoured and nothing
+    caps it; nothing in the firmware or the NimBLE host hands the controller
+    anything at rest; the keying hold is always let go
+    (`ble_kbd_keying()`, paired in the typing task's one loop pass); the
+    coexistence scheme does not wake it. What the controller does do is
+    listen to every event from the moment the computer announces a change
+    with an instant (a new channel map, which a Mac next to Wi-Fi sends as
+    it pleases) until the instant, about two seconds at this latency; and an
+    event that fails is tried again at the next. Neither can be changed from
+    here: the link layer is a library, and the interval and latency are the
+    Mac's choice. `radio` on a bring-up console tells the two apart by how
+    many such wake-ups come in a row (`test/device/README.md`).
+  - **Before each of its wake-ups the chip is held awake for 7 % of the
+    sleep that led to it** [from ESP-IDF's source, not measured]: 24 ms
+    before an event 345 ms after the last. ESP-IDF's glue
+    (`btdm_sleep_enter_phase1_wrapper()` in `bt/controller/esp32c3/bt.c`)
+    sets the timer that takes the controller's power-management lock that
+    much early whenever the main crystal runs through light sleep and the
+    slow clock is the internal RC, as here (no 32 kHz crystal), to cover that
+    clock's drift. It is a constant in ESP-IDF, with no option. `sleep locks`
+    shows it as the `bt` lock's share over Bluetooth's share of the radio.
 - **Wi-Fi listens to one beacon in three** while it is quiet, and to every
   one the rest of the time, as it always did. The access point sends a
   beacon every 102 ms, and a station in ESP-IDF's default power saving
