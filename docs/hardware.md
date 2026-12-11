@@ -407,6 +407,53 @@ no task is due for 8 ms and nobody holds a power-management lock:
   clock, the main crystal, stays powered through the chip's sleep
   (`CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP`), or the controller would
   hold the chip awake itself.
+- **Wi-Fi listens to one beacon in three** while it is quiet, and to every
+  one the rest of the time, as it always did. The access point sends a
+  beacon every 102 ms, and a station in ESP-IDF's default power saving
+  (`WIFI_PS_MIN_MODEM`) wakes for each that delivers held traffic: every one,
+  on an access point with a DTIM period of 1. That was most of what still
+  woke the chip, 10.8 times a second.
+  - `WIFI_PS_MAX_MODEM` listens once per listen interval instead, three
+    beacons by ESP-IDF's default, which the access point is told when the
+    device joins. Alone it changed nothing on this board: with Bluetooth up
+    the driver takes its beacon schedule from the coexistence scheme, whose
+    period for "Wi-Fi connected, Bluetooth on" is one beacon, and consults
+    neither the type nor the interval (read from the driver's library; an
+    earlier try logged `Set ps type: 2, coexist: 1` and kept waking 11.7
+    times a second). `CONFIG_ESP_COEX_POWER_MANAGEMENT` with
+    `esp_wifi_coex_pwr_configure(true)` is ESP-IDF's switch for that: the
+    scheme's period then follows the listen interval.
+  - `net_wifi.c` owns the power saving (`net_wifi_ps_quiet()`,
+    `net_wifi_ps_upload()`; the rule is `sleepgate_wifi()` in core). Quiet:
+    `WIFI_PS_MAX_MODEM`, then the coexistence switch on. Not quiet: the
+    switch off, then `WIFI_PS_MIN_MODEM`, which is the state the firmware
+    always ran in; a device that is never quiet never calls either. An upload
+    has the radio awake throughout (`WIFI_PS_NONE`), whichever of the two
+    asked first. Nothing re-associates. The calls wait for the Wi-Fi task, so
+    the UI worker makes them, not whoever starts or ends the quiet (Halo's
+    frame task, for one); the driver takes the new schedule at its next
+    beacon, 0.3 s at most.
+  - **What it costs, only while quiet.** What the access point holds for the
+    device reaches it up to three beacons late: the settings page's first
+    packet waits 0.3 s at most, 0.15 s on average, where it waited 0.1 s at
+    most. Broadcast is heard at one beacon in three, so a computer that has
+    never talked to the device (no ARP entry) can take a second or two
+    longer to find it, until one of its repeated questions is heard. The
+    device's own traffic is not held up: a dictation ends the quiet before it
+    uploads.
+  - **Not measured: there was no board.** Expected: about 3.3 beacon wake-ups
+    a second instead of 9.8, and something else that already wakes the Wi-Fi
+    radio once or twice a second today. Unknown: what Bluetooth's share of
+    the radio looks like with a coexistence period of three beacons. The
+    option is ESP-IDF's (v5.4 on), off by default there and undocumented.
+    `radio` on a bring-up console counts each radio's wake-ups, and
+    `radio ps 0` switches this off for an A/B in one boot
+    (`test/device/README.md`).
+  - More than three beacons (`CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS`, up to
+    10) has to be told to the access point, so it applies from the next time
+    the device joins. Ten beacons are a full second: the station's own
+    beacon timeout (6 s) then has six chances, and an access point's key
+    exchange may give up first.
 - **The loops that polled.** While it is quiet (dark, no computer on USB):
 
   | What | Lit, dimmed, or a computer on USB | Quiet |
@@ -660,7 +707,8 @@ slept 76 % on this board. Whoever goes there by putting that code in RAM
 (`CONFIG_PM_SLP_IRAM_OPT`): the sleep's callback and what it calls are in
 flash (`on_wake()` in `sleep_gate.c`, `ui_touch_woke()`), which is right only
 while that option is off, and would have to move too. They read nothing in
-PSRAM. Not changed here: Wi-Fi's own power saving, which is what the 14 % is.
+PSRAM. Wi-Fi's own power saving, which is most of that 14 %, was not changed
+then; while quiet it is now (above: one beacon in three).
 
 ## Internal RAM
 

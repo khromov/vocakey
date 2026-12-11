@@ -232,8 +232,10 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
   processor sleeps while the screen is off and no computer is on the USB
   cable (on the battery or a charger). Wi-Fi and Bluetooth stay connected,
   and BOOT, a touch or PWR wake the device as before (PWR within a fifth of a
-  second). If something doesn't work as expected, turn it off: the device
-  then works as it did before.
+  second). Wi-Fi then listens to the network less often, so the settings page
+  can take a moment longer to open while the screen is off. If something
+  doesn't work as expected, turn it off: the device then works as it did
+  before.
 - **Orientation:** upright by default, with both buttons under your right
   thumb. Display → Rotation also offers upside down, and Automatic, which uses
   the board's accelerometer to pick between the two.
