@@ -42,7 +42,11 @@
 	let host: HTMLDivElement;
 	let screenSlot: HTMLDivElement | undefined = $state();
 	let fallback = $state(false);
-	let stage: StageHandle | null = null;
+	/**
+	 * State, so that the effect below runs again once the stage has started (asynchronously, after its first run) and
+	 * follows reducedMotion from then on. A plain variable read null there, never read the prop, and so never re-ran.
+	 */
+	let stage = $state.raw<StageHandle | null>(null);
 
 	onMount(() => {
 		let gone = false;

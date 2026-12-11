@@ -93,7 +93,7 @@
 				(window as CaptureWindow).__placeholderError = "the screen's still did not load";
 				return;
 			}
-			capture(screen).catch((err: unknown) => {
+			capture(screen, () => gone).catch((err: unknown) => {
 				(window as CaptureWindow).__placeholderError = `the stage did not start: ${String(err)}`;
 			});
 		});
@@ -103,7 +103,7 @@
 		};
 	});
 
-	async function capture(screen: ScreenPlayer): Promise<void> {
+	async function capture(screen: ScreenPlayer, gone: () => boolean): Promise<void> {
 		const stage = await createStage(host, {
 			player: screen,
 			getChapter: () => 0,
@@ -111,6 +111,11 @@
 			manual: true,
 			placeholder: true
 		});
+		// The page went while the stage was being built
+		if (gone()) {
+			stage?.destroy();
+			return;
+		}
 		if (!stage) {
 			(window as CaptureWindow).__placeholderError = 'no WebGL 2';
 			return;
