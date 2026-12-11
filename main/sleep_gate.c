@@ -245,6 +245,8 @@ void sleep_gate_hold(bool held)
     portEXIT_CRITICAL(&s_mux);
 }
 
+bool sleep_gate_is_quiet(void) { return s.quiet; }
+
 void sleep_gate_stats(uint32_t *naps, uint64_t *asleep_us)
 {
     portENTER_CRITICAL(&s_mux);

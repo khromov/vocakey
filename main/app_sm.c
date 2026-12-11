@@ -9,6 +9,7 @@
 #include "diagnostics.h"
 #include "hid_kbd.h"
 #include "core/hid_codes.h"
+#include "core/quietgrid.h"
 #include "core/undo.h"
 #include "stt_client.h"
 #include "config_store.h"
@@ -28,6 +29,12 @@ static const char *TAG = "sm";
 
 #define EVENT_QUEUE_DEPTH 16
 #define TICK_MS 500
+/* While it is quiet (sleep_gate.h) the tick comes on the quiet's grid, so
+ * that it wakes the chip together with the look at the power chip instead of
+ * by itself: at the grid points nearest each half second, which are 600 and
+ * 400 ms apart in turn. What is counted in ticks below keeps its length; the
+ * cable's power is read 0.4 to 0.6 s apart instead of every 0.5. */
+_Static_assert(TICK_MS >= QUIET_GRID_MS, "the tick is not shorter than the grid");
 #define ERROR_AUTO_CLEAR_TICKS (4000 / TICK_MS)
 /* Idle without Wi-Fi, the next attempt to rejoin comes this long after the
  * last, doubling each time up to the cap: a router that restarts is back in
@@ -468,7 +475,11 @@ static void sm_task(void *arg)
     for (;;) {
         app_event_t ev;
         diag_beat_sm();
-        if (xQueueReceive(s_queue, &ev, pdMS_TO_TICKS(TICK_MS)) != pdTRUE) {
+        const TickType_t tick =
+            sleep_gate_is_quiet()
+                ? quietgrid_wait_near(xTaskGetTickCount(), pdMS_TO_TICKS(TICK_MS), pdMS_TO_TICKS(QUIET_GRID_MS))
+                : pdMS_TO_TICKS(TICK_MS);
+        if (xQueueReceive(s_queue, &ev, tick) != pdTRUE) {
             /* Idle tick.
              *
              * The record GUARD tracks tud_mounted(): an enumerated host is what

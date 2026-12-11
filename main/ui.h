@@ -175,8 +175,9 @@ void ui_pwr_notify(TaskHandle_t task);
  *     instead of eight: the longest a press of PWR waits to be noticed is
  *     200 ms (it was 120);
  *   - the UI worker, which waits for a job instead of waking every 5 ms;
- * and the touch chip's interrupt line wakes the chip from its sleep. From any
- * task, one at a time (sleep_gate.c). */
+ * each of these on the quiet's one grid (sleep_gate.h), and the touch chip's
+ * interrupt line wakes the chip from its sleep. From any task, one at a time
+ * (sleep_gate.c). */
 void ui_quiet(bool quiet);
 
 /* A pin ended a light sleep, or the chip refused one, and BOOT is not down:

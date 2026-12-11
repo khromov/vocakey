@@ -4,6 +4,7 @@
 
 #include "app_sm.h"
 #include "audio_capture.h"
+#include "core/quietgrid.h"
 #include "core/resetwhy.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
@@ -149,7 +150,10 @@ const char *diag_reset_phrase(void)
  * healthy-looking log. Except the audio task's while the screen is dark: the
  * audio path is asleep then, and its task with it (audio_capture.h). In the
  * quiet (sleep_gate.h) the dark screen's frames are a second apart: 5 in a
- * window, still not zero. */
+ * window, still not zero. The line itself then comes on the quiet's grid, at
+ * a wake-up the frame makes anyway; the first window of a quiet is 2.5 to
+ * 7.5 s long for that (its counts are still called "/5s"), and never short
+ * enough to hold no frame. */
 static void report_task(void *arg)
 {
     (void)arg;
@@ -160,7 +164,8 @@ static void report_task(void *arg)
     int64_t last_us = esp_timer_get_time();
 
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(REPORT_MS));
+        vTaskDelay(sleep_gate_is_quiet() ? quietgrid_wait_long(xTaskGetTickCount(), pdMS_TO_TICKS(REPORT_MS))
+                                         : pdMS_TO_TICKS(REPORT_MS));
 
         /* Asleep or not, before the beats and in this order: a wake beats
          * before it says the path is up, so a path found up here has its

@@ -4,6 +4,7 @@
 #include <stdbool.h>
 
 #include "board.h"
+#include "core/quietgrid.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -28,7 +29,8 @@ static const char *TAG = "orient";
  * turn, and five reads a second are five wake-ups. A turn is then followed
  * after three seconds; the moment the quiet ends the task is back at POLL_MS,
  * so a board turned and woken at once shows its picture the old way up for
- * 0.6 s, as a lit one does. */
+ * 0.6 s, as a lit one does. The second is on the quiet's grid (sleep_gate.h):
+ * the read comes at a wake-up the dark screen's frame makes anyway. */
 #define QUIET_POLL_MS   1000
 #define MIN_TILT_MG     550.0f
 #define MIN_LEAD_MG     250.0f
@@ -56,7 +58,8 @@ static const char *TAG = "orient";
  * right. The task's first read comes a whole POLL_MS after it switches the
  * sensor on. */
 #define ACCEL_TURN_ON_MS (3 + 3 * 16)
-_Static_assert(POLL_MS >= ACCEL_TURN_ON_MS, "the first read must wait out the turn-on time");
+_Static_assert(POLL_MS >= ACCEL_TURN_ON_MS && QUIET_POLL_MS / 2 >= ACCEL_TURN_ON_MS,
+               "the first read must wait out the turn-on time");
 
 /* Written by the orient task only, which finds the sensor as it starts. */
 static qmi8658_dev_t s_imu;
@@ -203,8 +206,11 @@ static void orient_task(void *arg)
         /* A setting change wakes this at once; otherwise, in Automatic, it is
          * the sensor's poll. In any other mode, or without a sensor, there is
          * nothing to poll. */
-        const uint32_t woken = ulTaskNotifyTake(
-            pdTRUE, !polling ? portMAX_DELAY : pdMS_TO_TICKS(s_quiet ? QUIET_POLL_MS : POLL_MS));
+        /* Quiet: the grid's next whole second that is half a second away or
+         * more, so a sensor switched on just now has had its turn-on time. */
+        const TickType_t poll =
+            s_quiet ? quietgrid_wait_long(xTaskGetTickCount(), pdMS_TO_TICKS(QUIET_POLL_MS)) : pdMS_TO_TICKS(POLL_MS);
+        const uint32_t woken = ulTaskNotifyTake(pdTRUE, !polling ? portMAX_DELAY : poll);
         if (woken != 0 || !polling || !accel_on) {
             continue;
         }

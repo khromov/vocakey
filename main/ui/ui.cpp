@@ -31,6 +31,7 @@ extern "C" {
 #include "ble_kbd.h"
 #include "config_store.h"
 #include "core/menukey.h"
+#include "core/quietgrid.h"
 #include "core/resetwhy.h"
 #include "diagnostics.h"
 #include "esp_app_desc.h"
@@ -204,10 +205,18 @@ static volatile uint32_t bt_show_until;  // ui_show_bluetooth: open its screen, 
 // Quiet (ui_quiet, ui.h): the chip may sleep, so nothing here wakes by the clock more often than it must. The worker
 // then waits for a job instead of waking every 5 ms, which is why whoever leaves it one wakes it (worker_wake): the
 // frame task, ui.h's setters
-#define QUIET_FRAME_MS 1000    // the dark screen's frames
-#define QUIET_PWR_POLL_MS 200  // the looks at the power chip: the longest a press of PWR waits to be noticed
-#define QUIET_WORKER_MS 1000   // the worker's look at what nobody tells it of (the store erased from the settings page)
+// Each wait ends on the quiet's grid (sleep_gate.h, core/quietgrid.h): the tick count's multiples of its length, so
+// that these three and the other tasks' waits wake the chip together
+#define QUIET_FRAME_MS 1000              // the dark screen's frames
+#define QUIET_PWR_POLL_MS QUIET_GRID_MS  // the looks at the power chip: the longest a press of PWR waits to be noticed
+#define QUIET_WORKER_MS 1000             // the worker's look at what nobody tells it of (the store erased from the settings page)
+static_assert(QUIET_FRAME_MS % QUIET_GRID_MS == 0 && QUIET_WORKER_MS % QUIET_GRID_MS == 0, "on the quiet's grid");
 static volatile bool quiet;
+// Halo's two waits by the clock, timed here while it is quiet (halo_wait_fn): on its tasks, nothing but arithmetic
+static uint32_t quiet_wait(uint8_t which, uint32_t ms, uint32_t since) {
+  (void)which, (void)since;
+  return quietgrid_wait(xTaskGetTickCount(), pdMS_TO_TICKS(ms));
+}
 static TaskHandle_t worker_handle;  // written once, by the worker as it starts
 static void worker_wake() {
   const TaskHandle_t t = worker_handle;
@@ -628,7 +637,7 @@ static void worker_task(void *) {
     // Also when Halo refused to start: this loop is what tells it, five seconds in, that the start was a good one, so
     // that the next one is normal again
     halo_loop_step();
-    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(quiet ? QUIET_WORKER_MS : 5));
+    ulTaskNotifyTake(pdTRUE, quiet ? quietgrid_wait(xTaskGetTickCount(), pdMS_TO_TICKS(QUIET_WORKER_MS)) : pdMS_TO_TICKS(5));
 #if UI_DEBUG
     dbg_worker();
 #endif
@@ -1047,6 +1056,7 @@ extern "C" void ui_pwr_notify(TaskHandle_t task) {
 extern "C" void ui_quiet(bool on) {
   if (!start_ok) return;
   quiet = on;
+  halo_wait_fn(on ? quiet_wait : nullptr);  // before the two lengths: each wakes its task into a wait of the new kind
   halo_frame_asleep_ms(on ? QUIET_FRAME_MS : 0);
   halo_pwr_poll_ms(on ? QUIET_PWR_POLL_MS : 0);
   halo_touch_wake(on);
