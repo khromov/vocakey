@@ -97,6 +97,8 @@ export interface SiteCopy {
 		/** Under the setup step: where every step is spelled out. Links the guide (LINKED.guide). */
 		setup: Words & { guide: string };
 	};
+	/** Over the callouts, after the install steps: there is more below. */
+	more: { title: string };
 	clearVoice: {
 		body: string;
 		/** The two panels' labels, each before "ClearVoice". */
@@ -164,6 +166,7 @@ const FIXED = {
 	/** The affiliate link said in words, next to the button that is one. */
 	affiliate: 'The button is an affiliate link: buying through it supports VocaKey at no extra cost to you.',
 	smoothTitle: 'Butter smooth UI.',
+	moreTitle: '& that’s\nnot all…',
 	suggest: 'Suggest a device',
 	sponsorButton: 'Sponsor on GitHub',
 	footerGithub: 'GitHub',
@@ -258,6 +261,7 @@ const text: SiteCopy = {
 			guide: 'Every step, in more detail: Getting started.'
 		}
 	},
+	more: { title: FIXED.moreTitle },
 	clearVoice: {
 		body: 'Your dictation is cleaned up on the device before it’s sent to your speech service.',
 		before: 'Before',
