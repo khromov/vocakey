@@ -3,7 +3,8 @@ name: Build firmware and website, deploy to CapRover
 on:
   push:
     branches: [main]
-  # A pull request runs the host tests, both firmware builds, the size report,
+  # A pull request runs the host tests, both firmware builds, the size report
+  # (beside main's, its base, built the same way for the comparison),
   # builds the website, checks the assembled site and builds its image, and
   # stops there: only main deploys. Pull requests into website too, while the
   # site is built there. A manual run deploys the branch it is run on.
@@ -150,7 +151,7 @@ jobs:
         run: |
           . "$IDF_PATH/export.sh" > /dev/null || true
           status=0
-          python3 tools/size_report.py build --sha "${SHA::7}" \
+          python3 tools/size_report.py build --sha "${SHA::7}" --figures-out build/size-figures.json \
             --summary "$GITHUB_STEP_SUMMARY" --comment "$RUNNER_TEMP/size-comment.md" || status=$?
           if [ -s "$RUNNER_TEMP/size-comment.md" ]; then
             { echo 'comment<<SIZE_COMMENT_EOF'; cat "$RUNNER_TEMP/size-comment.md"; echo 'SIZE_COMMENT_EOF'; } >> "$GITHUB_OUTPUT"
@@ -158,6 +159,16 @@ jobs:
             echo '### Firmware size: the report failed, see the "Size report" step' >> "$GITHUB_STEP_SUMMARY"
           fi
           exit $status
+
+      # What was measured, for the comparison with main (size-diff, on a pull request).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        with:
+          name: size-figures
+          path: build/size-figures.json
+          if-no-files-found: warn
+          retention-days: 7
 
       # The installer writes the bootloader, the partition table, a blank
       # otadata and the app, each at its own offset, as idf.py flash does
@@ -338,24 +349,144 @@ jobs:
             exit 1
           }
 
+  # Main's settings page and firmware, at this pull request's base (the main its own build was merged with), built as
+  # the firmware job builds the shipping image, and measured by this pull request's tools/size_report.py: the "vs
+  # main" column of the size report. Pull requests only; nothing of it is published. Its failure leaves the column
+  # saying so, and fails nothing else.
+  base-page:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    # It runs third-party packages from npm, as the frontend job does: no rights but reading.
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: frontend/package.json
+      - run: bun install --frozen-lockfile
+      - name: Build main's settings page
+        run: bun run build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: settings-page-base
+          path: main/settings_page.html
+          if-no-files-found: error
+          retention-days: 7
+
+  firmware-base:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    needs: base-page
+    container: espressif/idf:v6.1.1
+    steps:
+      - name: Trust the workspace
+        run: git config --global --add safe.directory '*'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          submodules: recursive
+      # The pull request's own report, which may measure what main's does not yet, beside main's tree
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: pr
+          sparse-checkout: |
+            tools/size_report.py
+            tools/size_budget.json
+            partitions.csv
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: settings-page-base
+          path: main
+      - name: Build main
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py build
+      - name: Measure main
+        shell: bash
+        env:
+          SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null || true
+          python3 pr/tools/size_report.py build --sha "${SHA::7}" --figures-out build/size-base.json > /dev/null
+          test -s build/size-base.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: size-base
+          path: build/size-base.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # The size report again, main's figures beside this pull request's: the comment's table, with "vs main". A job of
+  # its own, with no rights but reading, so that the job that comments (size-comment) never runs this pull request's
+  # code. Without main's figures (firmware-base failed) the column says so.
+  size-diff:
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' && needs.firmware.result == 'success'
+    runs-on: ubuntu-latest
+    needs: [firmware, firmware-base]
+    permissions:
+      contents: read
+    outputs:
+      comment: ${{ steps.diff.outputs.comment }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            tools/size_report.py
+            tools/size_budget.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: size-figures
+          path: sizes
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: size-base
+          path: sizes
+      - name: Size report, against main
+        id: diff
+        continue-on-error: true
+        env:
+          SHA: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          status=0
+          python3 tools/size_report.py --from-figures sizes/size-figures.json \
+            --base sizes/size-base.json --base-sha "${BASE::7}" --sha "${SHA::7}" \
+            --summary "$GITHUB_STEP_SUMMARY" --comment "$RUNNER_TEMP/size-comment.md" || status=$?
+          if [ -s "$RUNNER_TEMP/size-comment.md" ]; then
+            { echo 'comment<<SIZE_COMMENT_EOF'; cat "$RUNNER_TEMP/size-comment.md"; echo 'SIZE_COMMENT_EOF'; } >> "$GITHUB_OUTPUT"
+          fi
+          exit $status
+
   # The size report as one comment on the pull request, which each push edits
-  # (found by the marker tools/size_report.py puts first). Not for pull requests
-  # from forks, whose token cannot comment, nor for pushes to main. A comment
-  # that cannot be posted is a warning, never a failure.
+  # (found by the marker tools/size_report.py puts first): size-diff's, with "vs
+  # main", or the firmware job's own if that one could not be made. Not for pull
+  # requests from forks, whose token cannot comment, nor for pushes to main. A
+  # comment that cannot be posted is a warning, never a failure.
   size-comment:
     if: >-
       !cancelled() && github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      needs.firmware.outputs.size-comment != ''
+      (needs.size-diff.outputs.comment != '' || needs.firmware.outputs.size-comment != '')
     runs-on: ubuntu-latest
-    needs: firmware
+    needs: [firmware, size-diff]
     permissions:
       pull-requests: write
     steps:
       - name: Post the size comment, or edit the one already there
         env:
           GH_TOKEN: ${{ github.token }}
-          BODY: ${{ needs.firmware.outputs.size-comment }}
+          BODY: ${{ needs.size-diff.outputs.comment || needs.firmware.outputs.size-comment }}
           REPO: repos/${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |

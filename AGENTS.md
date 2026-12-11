@@ -76,7 +76,10 @@ table that moves it fails, since an update from the site would lose the settings
 
 The size report is report-only and never fails CI. It compares the image and the static RAM (DIRAM
 .text/.data/.bss, `_heap_start`, IRAM, PSRAM .bss) with the ceilings in `tools/size_budget.json`. The table goes on
-the job summary, and on a pull request from this repository into one comment that each push edits. To raise a
+the job summary, and on a pull request from this repository into one comment that each push edits. On a pull request
+CI also builds main's shipping image at the PR's base (`base-page`, `firmware-base`), measured by the PR's own
+`tools/size_report.py`, and the comment's table gains a "vs main" column (`size-diff`, a read-only job, so that the
+job that comments never runs the PR's code). To raise a
 ceiling on purpose, change it in the commit that needs the room and say what the room buys.
 
 ## Architecture
