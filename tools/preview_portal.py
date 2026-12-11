@@ -94,10 +94,10 @@ def profiles(*first):
     return [dict(NO_PROFILE, **p) for p in first] + [dict(NO_PROFILE) for _ in range(PROFILES - len(first))]
 
 
-FRESH = {"ssid": "", "pass": "", "layout": "", "sendkey": 0, "orient": 0, "unasked": 0, "phrases": [],
+FRESH = {"ssid": "", "pass": "", "layout": "", "sendkey": 0, "orient": 0, "unasked": 0, "saver": 0, "phrases": [],
          "prof": 0}
 SET_UP = {"ssid": "HomeWiFi-5G", "pass": "correct horse", "layout": "se-mac",
-          "sendkey": 1, "orient": 4, "unasked": 0,
+          "sendkey": 1, "orient": 4, "unasked": 0, "saver": 0,
           "phrases": ["On my way!", 'Quote " and back\\slash', "Sounds good, thanks!"], "prof": 0}
 SET_UP_PROFILE = {"key": "sk-mock-0000", "url": "https://api.openai.com/v1/audio/transcriptions",
                   "model": "gpt-transcribe"}
@@ -195,7 +195,7 @@ PROFILE_CAP = {"pname": define(CAPS, "CONFIG_PROFILE_NAME_CAP"), "key": define(C
                "lang": define(CAPS, "CONFIG_STT_LANGUAGE_CAP"), "clearkey": 8, "insecure": 8}
 FIELD_CAP = {"ssid": define(CAPS, "CONFIG_SSID_CAP"), "pass": define(CAPS, "CONFIG_PASS_CAP"),
              **{f"{k}{s}": cap for s in SUFFIX for k, cap in PROFILE_CAP.items()},
-             "layout": define(CAPS, "CONFIG_KBD_LAYOUT_CAP"), "clearpass": 8, "unasked": 8, "prof": 8,
+             "layout": define(CAPS, "CONFIG_KBD_LAYOUT_CAP"), "clearpass": 8, "unasked": 8, "saver": 8, "prof": 8,
              "sendkey": 8, "orient": 8, "pin": 8, **{k: 8 for k in PREFS_MAX},
              **{f"ph{i}": PHRASES_BYTES_MAX + 1 for i in range(PHRASES_MAX)}}
 
@@ -326,7 +326,7 @@ class Device:
         c = self.cfg
         return json.dumps({"id": DEVICE_ID[self.mode], "fw": "preview", "ssid": c["ssid"],
                            "layout": c["layout"], "pass": c["pass"], "sendkey": c["sendkey"],
-                           "orient": c["orient"], "unasked": c["unasked"],
+                           "orient": c["orient"], "unasked": c["unasked"], "saver": c["saver"],
                            "has_pass": int(bool(c["pass"])), "lan": int(self.mode == "lan"), "prof": c["prof"],
                            "profiles": [dict(p, has_key=int(bool(p["key"]))) for p in c["profiles"]],
                            "phrases": c["phrases"], "prefs": dict(self.prefs, ble=int(self.bt_on)), "bt": self.bt()},
@@ -554,7 +554,9 @@ class Handler(BaseHTTPRequestHandler):
         prefs = {k: form_uint(f[k], top) for k, top in PREFS_MAX.items()}
         sent = [v for v in prefs.values() if v is not None]
         prof = form_uint(f["prof"], PROFILES - 1)
-        if (f["layout"] is False or f["clearpass"] is False or f["unasked"] is False or prof is False
+        # "Battery saver": "1" or "0", sent only when it was changed on the page; absent keeps what is stored.
+        saver = form_uint(f["saver"], 1)
+        if (f["layout"] is False or f["clearpass"] is False or f["unasked"] is False or saver is False or prof is False
                 or any(kept[k] and (f[f"clearkey{s}"] is False or f[f"insecure{s}"] is False)
                        for k, s in enumerate(SUFFIX))
                 or any(v is False for v in sent) or len(sent) not in (0, len(PREFS_MAX))
@@ -595,6 +597,7 @@ class Handler(BaseHTTPRequestHandler):
                 "insecure": int(f[f"insecure{s}"] == "1" and url.startswith("https://"))})
         prof = old["prof"] if prof is None else prof
         new = dict(FRESH, ssid=f["ssid"], layout=f["layout"] or "", unasked=old_unasked(d, f["unasked"]),
+                   saver=d.cfg.get("saver", 0) if saver is None else saver,
                    profiles=new_profiles, prof=prof if new_profiles[prof]["url"] else 0)
         try:
             sk = int(f["sendkey"] or 0)

@@ -32,6 +32,7 @@
 #include "nvs_flash.h"
 #include "orient.h"
 #include "pmic.h"
+#include "sleep_gate.h"
 #include "ui.h"
 
 static const char *TAG = "main";
@@ -45,7 +46,7 @@ void app_main(void)
      * readable. CONFIG_LOG_MAXIMUM_LEVEL_DEBUG is what keeps the ESP_LOGD calls
      * from being stripped at compile time. */
     for (const char *const *tag = (const char *const[]){"ui", "sm", "audio", "stt", "hid", "beep",
-                                                        "diag", "prov", "net", "pmic", "button", "ble", "orient", "board", NULL};
+                                                        "diag", "prov", "net", "pmic", "button", "ble", "orient", "board", "sleep", NULL};
          *tag != NULL; tag++) {
         esp_log_level_set(*tag, ESP_LOG_DEBUG);
     }
@@ -53,6 +54,14 @@ void app_main(void)
     const esp_app_desc_t *app = esp_app_get_description();
     ESP_LOGI(TAG, "VocaKey %s (idf %s)", app->version, app->idf_ver);
     ESP_LOGI(TAG, "PSRAM free: %u KB", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+
+    /* Before any driver starts: ESP-IDF's power management, configured so
+     * that all it ever does is put the chip to sleep, and only once the gate
+     * lets it (sleep_gate.h: Battery saver on, the screen dark, no computer
+     * on USB). Not fatal: without it the chip never sleeps, as before. */
+    if (sleep_gate_init() != ESP_OK) {
+        ESP_LOGE(TAG, "no light sleep: the chip stays awake while the screen is dark");
+    }
 
     vTaskDelay(pdMS_TO_TICKS(POWER_SETTLE_MS));
 
@@ -83,6 +92,12 @@ void app_main(void)
     ESP_LOGI(TAG, "internal heap after display: %u KB",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
 
+    /* What each wired pin does in a light sleep: stay as it is (board.h).
+     * After the screen: on its way up Halo clears any wake-up left on BOOT
+     * and the touch chip's interrupt by a crash (gpio_wakeup_disable()),
+     * which also hands those two pins back to ESP-IDF's "not connected". */
+    board_sleep_pins();
+
     /* Asserts ALDO1, the codec's analog rail, which the display engine has
      * just switched off. Idempotent: the state machine calls it again as its
      * first action and gets the cached result, so the UI can still report
@@ -91,6 +106,11 @@ void app_main(void)
     if (pmic_init(&pmic) != ESP_OK) {
         ESP_LOGE(TAG, "PMIC not found; continuing, but the microphone may be silent");
     }
+
+    /* Why this start happened: the chip's own reason, and the power chip's
+     * account of the last power-on and power-off, which pmic_init() has just
+     * read. Once, here; the log, the reporter's line and About go by it. */
+    diag_reset_init();
 
     /* netif, the event loop, and esp_wifi_init(). Whether the radio then comes
      * up as a station or as the setup access point is the state machine's

@@ -4,13 +4,16 @@
 #include "audio_capture.h"
 #include "beeper.h"
 #include "driver/gpio.h"
+#include "esp_attr.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "hal/gpio_ll.h"
 #include "net_wifi.h"
 #include "psram_task.h"
+#include "sleep_gate.h"
 #include "ui.h"
 
 static const char *TAG = "button";
@@ -22,7 +25,16 @@ static const char *TAG = "button";
  * timer either way. A new level must hold for a few polls in a row before it
  * counts. Few for a press, whose tone the user is waiting for (5-10 ms after
  * the contact closes); more for a release, where a contact that bounces open
- * for a moment must not end the dictation. */
+ * for a moment must not end the dictation.
+ *
+ * Except while the board is quiet (sleep_gate.h: Battery saver on, the screen
+ * dark, no computer on USB), when a task that wakes every 5 ms would keep the
+ * chip from ever sleeping. With BOOT up and nothing under way the task then waits instead:
+ * for BOOT's interrupt, which also wakes the chip (quiet_wait()), for Halo's
+ * word that the power chip has reported something about PWR
+ * (ui_pwr_notify()), or for the quiet to end. Whatever woke it, the polling
+ * and the debounce go on from there as ever, so a press counts 5 ms after its
+ * interrupt. */
 #define POLL_MS         5
 #define PRESS_SAMPLES   2
 #define RELEASE_SAMPLES 4
@@ -108,6 +120,55 @@ static void talk_stop(void)
     app_sm_post(EV_BTN_RELEASE);
 }
 
+static TaskHandle_t s_task;
+static volatile bool s_quiet; /* hw_button_quiet(): wait for BOOT, do not poll it */
+
+void hw_button_quiet(bool quiet)
+{
+    s_quiet = quiet;
+    TaskHandle_t task = s_task;
+    if (task != NULL) {
+        xTaskNotifyGive(task); /* waiting or about to: look again */
+    }
+}
+
+/* BOOT is down, in the quiet. The interrupt goes by the pin's level, as the
+ * wake-up from sleep does (ESP-IDF knows no other kind), and a level that
+ * stays would fire it again and again: it switches itself off, and
+ * quiet_wait() switches it on the next time. The chip stays awake from here
+ * (the gate's hold) until the task is back in quiet_wait(). Halo installed the
+ * interrupt service to run with the flash cache off, so nothing here is in
+ * flash. */
+static void IRAM_ATTR boot_isr(void *arg)
+{
+    (void)arg;
+    gpio_ll_intr_disable(&GPIO, BOOT_GPIO);
+    sleep_gate_hold_from_isr();
+    BaseType_t woken = pdFALSE;
+    vTaskNotifyGiveFromISR(s_task, &woken);
+    if (woken) {
+        portYIELD_FROM_ISR();
+    }
+}
+
+/* Quiet, BOOT up, nothing under way: wait for something to happen (the
+ * header). The chip may sleep only inside this wait, with BOOT armed to end
+ * it; the rest of the time the task holds it awake, which costs nothing
+ * while the screen is lit. */
+static void quiet_wait(void)
+{
+    (void)gpio_wakeup_enable(BOOT_GPIO, GPIO_INTR_LOW_LEVEL); /* the level for the interrupt too */
+    (void)gpio_set_intr_type(BOOT_GPIO, GPIO_INTR_LOW_LEVEL);
+    gpio_ll_clear_intr_status(&GPIO, 1u << BOOT_GPIO);
+    (void)gpio_intr_enable(BOOT_GPIO);
+    sleep_gate_hold(false);
+    (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    sleep_gate_hold(true);
+    (void)gpio_intr_disable(BOOT_GPIO);
+    (void)gpio_wakeup_disable(BOOT_GPIO);
+    (void)gpio_sleep_sel_dis(BOOT_GPIO); /* as board_sleep_pins() left it: gpio_wakeup_disable() undoes that */
+}
+
 static void button_task(void *arg)
 {
     (void)arg;
@@ -119,8 +180,17 @@ static void button_task(void *arg)
     bool held     = false; /* ...and it has been held past one */
     int64_t down_us = 0;
 
+    s_task = xTaskGetCurrentTaskHandle(); /* before anyone can wake it (psram_task.h) */
+    ui_pwr_notify(s_task);
+    sleep_gate_hold(true);
+
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+        if (s_quiet && !pressed && !talking && agree == 0) {
+            quiet_wait();
+            pwr_tick = PWR_EVERY; /* PWR may be what ended the wait: ask now */
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+        }
         if (++pwr_tick >= PWR_EVERY) {
             pwr_tick = 0;
             pwr_poll();
@@ -184,6 +254,13 @@ esp_err_t hw_button_start(void)
         .intr_type    = GPIO_INTR_DISABLE,
     };
     ESP_RETURN_ON_ERROR(gpio_config(&cfg), TAG, "gpio0");
+    /* For the quiet (quiet_wait()). The service is Halo's if the screen
+     * started (already installed: ESP_ERR_INVALID_STATE), ours if not. The
+     * handler is added with its interrupt off, where gpio_config() left it. */
+    const esp_err_t svc = gpio_install_isr_service(ESP_INTR_FLAG_IRAM);
+    ESP_RETURN_ON_FALSE(svc == ESP_OK || svc == ESP_ERR_INVALID_STATE, svc, TAG, "gpio isr service");
+    ESP_RETURN_ON_ERROR(gpio_isr_handler_add(BOOT_GPIO, boot_isr, NULL), TAG, "gpio0 isr");
+    (void)gpio_intr_disable(BOOT_GPIO);
 
     /* Core 1 with the state machine and audio. It only polls, but a PWR tap
      * logs and plays a tone from here, and 2560 bytes left that path about

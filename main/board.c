@@ -120,6 +120,27 @@ esp_err_t board_i2c_create(void)
     return ESP_OK;
 }
 
+/* Every pin of the chip that is wired to something on this board
+ * (docs/hardware.md has the map), besides the flash and the PSRAM, which
+ * ESP-IDF looks after, and USB. */
+static const uint8_t s_wired_pins[] = {
+    0,                                     /* BOOT: an input, pulled up; in the quiet it wakes the chip */
+    4, 5, 6, 7, 11, 12,                    /* the panel's QSPI: SD0-SD3, SCLK, CS (high: not selected) */
+    13,                                    /* the panel's TE: an input; the sleeping panel holds it low */
+    BOARD_I2C_SCL, BOARD_I2C_SDA,          /* I2C: open drain, high, with the board's pull-ups */
+    21,                                    /* the touch chip's interrupt: an input, pulled up; wakes the chip too */
+    I2S_MCLK, I2S_BCLK, I2S_WS, I2S_DOUT,  /* to the codec: outputs, still while its channels are stopped */
+    I2S_DIN,                               /* from the codec: an input, driven by it */
+    PA_ENABLE_GPIO,                        /* the amplifier's enable: an output, as board_audio_sleep() left it */
+};
+
+void board_sleep_pins(void)
+{
+    for (size_t i = 0; i < sizeof(s_wired_pins); i++) {
+        (void)gpio_sleep_sel_dis((gpio_num_t)s_wired_pins[i]);
+    }
+}
+
 static void i2s_teardown(void)
 {
     /* i2s_del_channel() refuses a channel that is still enabled. */

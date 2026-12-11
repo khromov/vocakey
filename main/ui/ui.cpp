@@ -32,10 +32,12 @@ extern "C" {
 #include "config_store.h"
 #include "core/menukey.h"
 #include "core/sttprof.h"
+#include "core/resetwhy.h"
 #include "diagnostics.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
+#include "esp_timer.h"
 #include "hid_kbd.h"
 #include "net_wifi.h"
 #include "orient.h"
@@ -43,6 +45,7 @@ extern "C" {
 #include "pmic.h"
 #include "provisioning.h"
 #include "qrcode.h"
+#include "sleep_gate.h"
 }
 #if !CONFIG_VOCAKEY_ENABLE_HID
 #include "driver/usb_serial_jtag_vfs.h"
@@ -132,6 +135,7 @@ struct Info {
   bool ble_bonded = false;
   int layout = 0, send_key = 0, orient = 0;  // the stored settings: an index into LAYOUTS, send_key_t, orient_t
   bool update_unasked = false;               // and "Update firmware without asking" (Settings, Updates)
+  bool battery_saver = false;                // and "Battery saver" (Settings, Battery saver)
   int profile = 0;                           // and the transcription profile in use (0..CONFIG_PROFILES-1)
 };
 static Info info;  // written by the worker, under info_mux
@@ -142,7 +146,7 @@ static uint32_t info_seen;
 static bool info_same(const Info &a, const Info &b) {  // every field of Info
   return a.sta == b.sta && !strcmp(a.ssid, b.ssid) && !strcmp(a.ip, b.ip) && !strcmp(a.pin, b.pin) && a.host == b.host &&
          a.ble_bonded == b.ble_bonded && a.layout == b.layout && a.send_key == b.send_key && a.orient == b.orient &&
-         a.update_unasked == b.update_unasked && a.profile == b.profile;
+         a.update_unasked == b.update_unasked && a.battery_saver == b.battery_saver && a.profile == b.profile;
 }
 // The device's name, "VocaKey-A1B2" (net_device_name): what the computer's Bluetooth list calls the keyboard, and the
 // setup hotspot's network. Read once, in ui_init, before the worker and the frame task exist, and never written again:
@@ -207,6 +211,7 @@ enum : uint32_t {
 static volatile uint32_t jobs;
 static volatile int job_layout = -1, job_send_key = -1, job_orient = -1;  // a stored setting to change (−1 — none)
 static volatile int job_unasked = -1;  // "Update firmware without asking" switched on the device: 0 / 1 (−1 — no)
+static volatile int job_saver = -1;    // "Battery saver" switched on the device: 0 / 1 (−1 — no)
 static volatile int job_profile = -1;  // the transcription profile chosen on the device (−1 — none)
 static volatile int bt_request = -1;     // the Bluetooth switch thrown from the settings page: 0 / 1 (−1 — no)
 static ui_prefs_t prefs_request;         // ui_set_prefs: every preference at once, under prefs_req_mux
@@ -214,9 +219,22 @@ static uint32_t prefs_request_erase;     // and the store's erase count at the s
 static bool prefs_requested;
 static portMUX_TYPE prefs_req_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint32_t bt_show_until;  // ui_show_bluetooth: open its screen, until this halo_ms() | 1 (0 — no)
+// Quiet (ui_quiet, ui.h): the chip may sleep, so nothing here wakes by the clock more often than it must. The worker
+// then waits for a job instead of waking every 5 ms, which is why whoever leaves it one wakes it (worker_wake): the
+// frame task, ui.h's setters
+#define QUIET_FRAME_MS 1000    // the dark screen's frames
+#define QUIET_PWR_POLL_MS 200  // the looks at the power chip: the longest a press of PWR waits to be noticed
+#define QUIET_WORKER_MS 1000   // the worker's look at what nobody tells it of (the store erased from the settings page)
+static volatile bool quiet;
+static TaskHandle_t worker_handle;  // written once, by the worker as it starts
+static void worker_wake() {
+  const TaskHandle_t t = worker_handle;
+  if (t) xTaskNotifyGive(t);
+}
 static void job(uint32_t bits) {
   if (DEMO) return;  // demo mode: the worker does nothing for the screens
   __atomic_fetch_or(&jobs, bits, __ATOMIC_RELAXED);
+  worker_wake();
 }
 static void prefs_changed() {
   if (DEMO) return;  // demo mode: the screens change a copy, which is never stored
@@ -479,6 +497,7 @@ static void info_refresh(bool with_config) {
         if (!strcmp(config_kbd_layout(&cfg), LAYOUTS[i].id)) n.layout = i;
       n.send_key = (int)cfg.send_key, n.orient = (int)cfg.orientation;
       n.update_unasked = cfg.update_unasked;
+      n.battery_saver = cfg.battery_saver;
       n.profile = cfg.stt_profile;
       memset(&cfg, 0, sizeof(cfg));  // it held both secrets
     }
@@ -564,11 +583,12 @@ static void info_pin(const char *pin) {
 // settings (info) follows at once: the picker has already shown the choice, and the twice-a-second look at the
 // network would otherwise publish the old one again until the stored settings are next read
 struct SettingEdit {
-  int layout, send_key, orient, unasked;  // −1 — leave as stored
+  int layout, send_key, orient, unasked, saver;  // −1 — leave as stored
 };
-static void store_setting(int layout, int send_key, int orient, int unasked, uint32_t erase_seen) {
+static void store_setting(int layout, int send_key, int orient, int unasked, int saver, uint32_t erase_seen) {
   SettingEdit e = {layout >= 0 && layout < N_LAYOUTS ? layout : -1, send_key >= 0 && send_key < SEND_KEY_COUNT ? send_key : -1,
-                   orient >= 0 && orient < ORIENT_COUNT ? orient : -1, unasked == 0 || unasked == 1 ? unasked : -1};
+                   orient >= 0 && orient < ORIENT_COUNT ? orient : -1, unasked == 0 || unasked == 1 ? unasked : -1,
+                   saver == 0 || saver == 1 ? saver : -1};
   const esp_err_t err = config_update(
       [](app_config_t *cfg, void *arg) {
         const SettingEdit &e = *(const SettingEdit *)arg;
@@ -576,6 +596,7 @@ static void store_setting(int layout, int send_key, int orient, int unasked, uin
         if (e.send_key >= 0) cfg->send_key = (send_key_t)e.send_key;
         if (e.orient >= 0) cfg->orientation = (orient_t)e.orient;
         if (e.unasked >= 0) cfg->update_unasked = e.unasked == 1;
+        if (e.saver >= 0) cfg->battery_saver = e.saver == 1;
       },
       &e, erase_seen);
   if (err == ESP_ERR_INVALID_STATE) return;  // erased meanwhile: the erase wins, and the worker reads the store again
@@ -588,6 +609,7 @@ static void store_setting(int layout, int send_key, int orient, int unasked, uin
   if (e.send_key >= 0) info.send_key = e.send_key;
   if (e.orient >= 0) info.orient = e.orient;
   if (e.unasked >= 0) info.update_unasked = e.unasked == 1;
+  if (e.saver >= 0) info.battery_saver = e.saver == 1;
   portEXIT_CRITICAL(&info_mux);
   info_changed();
   // Which way up does not wait for the state machine, which holds a reload back while a dictation is in flight
@@ -616,6 +638,7 @@ static SemaphoreHandle_t started;
 static volatile bool start_ok;
 
 static void worker_task(void *) {
+  worker_handle = xTaskGetCurrentTaskHandle();
   // Before the first frame: springs, curves, text metrics, the screens' static parts, the stored preferences
   K_PRESS = halo_spring(0.222f / 3, 0.70f);        // press: 3 times faster than expressive fast
   K_RELEASE = halo_spring(HALO_M3X_SLOW);          // release — slow, with a slight bounce
@@ -651,6 +674,7 @@ static void worker_task(void *) {
   // The measurement harness (perf_bench.h, test/device/README.md)
   halo_command("stt", perf_stt_command);
   halo_command("kbd", perf_kbd_command);
+  halo_command("sleep", sleep_gate_command);  // the chip's sleep while the screen is dark (sleep_gate.h)
 #endif
 
   HaloConfig cfg;
@@ -677,9 +701,11 @@ static void worker_task(void *) {
   uint32_t info_at = 0, config_at = 0, erase_seen = config_erase_count();
   bool config_seen = false, phrases_seen = false;
   for (;;) {
-    // Its port commands and log (bring-up builds), then a 5 ms nap. Also when Halo refused to start: this loop is
-    // what tells it, five seconds in, that the start was a good one, so that the next one is normal again
-    halo_loop();
+    // Its port commands and log (bring-up builds), then a 5 ms nap, or in the quiet a wait for a job (worker_wake).
+    // Also when Halo refused to start: this loop is what tells it, five seconds in, that the start was a good one, so
+    // that the next one is normal again
+    halo_loop_step();
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(quiet ? QUIET_WORKER_MS : 5));
 #if UI_DEBUG
     dbg_worker();
 #endif
@@ -743,6 +769,7 @@ static void worker_task(void *) {
       job_send_key = -1;
       job_orient = -1;
       job_unasked = -1;
+      job_saver = -1;
       job_profile = -1;
       ui_prefs_t p = prefs;
       if (config_load_ui_prefs(&p) == ESP_OK) {
@@ -762,12 +789,16 @@ static void worker_task(void *) {
     const int send_key = __atomic_exchange_n(&job_send_key, -1, __ATOMIC_RELAXED);
     const int orient = __atomic_exchange_n(&job_orient, -1, __ATOMIC_RELAXED);
     const int unasked = __atomic_exchange_n(&job_unasked, -1, __ATOMIC_RELAXED);
+    const int saver = __atomic_exchange_n(&job_saver, -1, __ATOMIC_RELAXED);
     const int profile = __atomic_exchange_n(&job_profile, -1, __ATOMIC_RELAXED);
-    const bool stored = layout >= 0 || send_key >= 0 || orient >= 0 || unasked >= 0 || profile >= 0;
-    if (layout >= 0 || send_key >= 0 || orient >= 0 || unasked >= 0) {
-      store_setting(layout, send_key, orient, unasked, erase_seen);
+    const bool stored = layout >= 0 || send_key >= 0 || orient >= 0 || unasked >= 0 || saver >= 0 || profile >= 0;
+    if (layout >= 0 || send_key >= 0 || orient >= 0 || unasked >= 0 || saver >= 0) {
+      store_setting(layout, send_key, orient, unasked, saver, erase_seen);
     }
     if (profile >= 0) use_profile(profile, erase_seen);
+#if UI_DEBUG
+    dbg_worker(erase_seen);  // the delayed `ui saver`: a change stored as the settings page stores one
+#endif
     uint32_t todo = __atomic_exchange_n(&jobs, 0, __ATOMIC_RELAXED);
     // A computer asked to flash. Whether to ask is read from the store now, not from what the screens last read
     // (info): a page that just switched "without asking" off must be obeyed at once. Asked: the question goes up.
@@ -941,11 +972,12 @@ extern "C" bool ui_menu_take(bool boot) {
   // The top or the bottom one as the picture is turned now: as the person holding it saw the two when they pressed.
   // What is open as the last frame left it, if that was under a second ago: frames run at least 15 times a second,
   // dimmed or dark, so an older one means a frame task that has stopped, and BOOT then dictates as it does with no
-  // screen at all
+  // screen at all. In the quiet the dark screen's frames are a second apart themselves (ui_quiet)
   // mk_at first, the clock after: a frame that runs between the two then only makes the clock later. The other way
   // round a frame could stamp mk_at after the clock was read, and the difference wrap to a stale one
   const uint32_t at = mk_at;
-  if (!start_ok || (int32_t)((uint32_t)(esp_timer_get_time() / 1000) - at) > 1000) return false;
+  const int32_t fresh_ms = quiet ? QUIET_FRAME_MS + 1500 : 1000;
+  if (!start_ok || (int32_t)((uint32_t)(esp_timer_get_time() / 1000) - at) > fresh_ms) return false;
   const menukey_role_t role = menukey_role(boot, halo_flipped());
   const uint8_t st = mk_state;
   if (!menukey_is_menus(role, st & MK_SHOWN, st & MK_CLOSING)) return false;
@@ -970,6 +1002,7 @@ extern "C" void ui_ask_update(void) {
     return;
   }
   __atomic_fetch_or(&jobs, JOB_UPDATE_ASKED, __ATOMIC_RELAXED);
+  worker_wake();
 }
 
 extern "C" void ui_full_speed(void) {
@@ -1064,6 +1097,7 @@ extern "C" void ui_show_bluetooth(void) {
 
 extern "C" void ui_set_bluetooth(bool on) {
   bt_request = on;
+  worker_wake();
 }
 
 extern "C" void ui_set_prefs(const ui_prefs_t *p, uint32_t erase_count) {
@@ -1072,17 +1106,39 @@ extern "C" void ui_set_prefs(const ui_prefs_t *p, uint32_t erase_count) {
   prefs_request_erase = erase_count;
   prefs_requested = true;
   portEXIT_CRITICAL(&prefs_req_mux);
+  worker_wake();
 }
 
 extern "C" void ui_phrases_changed(void) {
   // Not job(): in demo mode too. Reading them only changes the list the screen shows outside demo mode, and a demo
   // that ignored the save would leave the old list up after it
   __atomic_fetch_or(&jobs, JOB_PHRASES, __ATOMIC_RELAXED);
+  worker_wake();
 }
 
 extern "C" void ui_settings_changed(void) {
-  // Not job(), as for the phrases: the worker reads the store in demo mode too, and the screens take it when it ends
+  // Not job(), as ui_phrases_changed: in demo mode the worker's findings are not shown, and are taken afresh when it ends
   __atomic_fetch_or(&jobs, JOB_INFO, __ATOMIC_RELAXED);
+  worker_wake();
+}
+
+extern "C" void ui_pwr_notify(TaskHandle_t task) {
+  if (start_ok) halo_pwr_notify(task);
+}
+
+extern "C" void ui_quiet(bool on) {
+  if (!start_ok) return;
+  quiet = on;
+  halo_frame_asleep_ms(on ? QUIET_FRAME_MS : 0);
+  halo_pwr_poll_ms(on ? QUIET_PWR_POLL_MS : 0);
+  halo_touch_wake(on);
+  worker_wake();  // out of the quiet: back to its 5 ms at once
+}
+
+// From the sleep's exit callback, interrupts off. Halo's own check of its touch task is all there is to ask: start_ok
+// is one of this file's statics, which linker.lf keeps in PSRAM, and this path is to read none of those
+extern "C" void ui_touch_woke(void) {
+  halo_touch_woke();
 }
 
 extern "C" uint8_t ui_pwr_event(void) {

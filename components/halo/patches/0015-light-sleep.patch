@@ -1,0 +1,320 @@
+diff --git a/libraries/Halo/src/Halo.h b/libraries/Halo/src/Halo.h
+index a9aa0ad..4e730ca 100644
+--- a/libraries/Halo/src/Halo.h
++++ b/libraries/Halo/src/Halo.h
+@@ -55,6 +55,9 @@ typedef void (*HaloUpdate)(float dt);  // core 1, once a frame: animations, fing
+ typedef void (*HaloDraw)();            // both cores, for each band with changes: draw everything that touches it
+ bool halo_begin(HaloUpdate update, HaloDraw draw, const HaloConfig &cfg = HaloConfig());
+ void halo_loop();  // in loop(): commands from the port, the log, instruments
++// The same without the 5 ms it then waits: for a loop that does its own waiting (on a task notification, say, and for
++// longer while there is nothing to do)
++void halo_loop_step();
+ void halo_brightness(uint8_t level);
+ // Screen: turn the panel off (commands 0x28 and Sleep In 0x10: the panel stops scanning, its boosters stop, the TE
+ // signal goes quiet — update runs by the clock instead, 20 times a second, 15 with halo_frame_every(4), and at once
+@@ -85,6 +88,11 @@ bool halo_flipped();
+ // update gets the time since its last frame (springs step in 1/60 s steps)
+ void halo_frame_every(int n);
+ void halo_frame_wake();
++// With the panel asleep (halo_display_on(false)) update runs by the clock; ms > 0 makes that every ms milliseconds
++// (up to 5000) instead of every halo_frame_every refreshes, for a sketch that lets the chip sleep meanwhile (ESP-IDF's
++// automatic light sleep): halo_frame_wake() still brings the next update at once, so what update looks for must come
++// with one. update's dt is 0.1 s at most, so halo_ms() and halo_us() then run slow. 0 — as before. From any task
++void halo_frame_asleep_ms(int ms);
+ // The CPU clock: by default the engine runs at full speed while it draws and drops to 80 MHz after half a second with
+ // nothing to draw (halo_frame.cpp). false — it leaves the clock alone (to set it yourself: setCpuFrequencyMhz)
+ void halo_cpu_scaling(bool on);
+@@ -99,6 +107,14 @@ bool halo_boot_click();  // BOOT (GPIO0) pressed — in this frame, once per pre
+ // them over only after the wake-up
+ enum : uint8_t { HALO_PWR_CLICK = 1, HALO_PWR_LONG = 2, HALO_PWR_EDGE = 4 };
+ uint8_t halo_pwr_event();
++// A task to notify (xTaskNotifyGive) whenever the chip has reported something for halo_pwr_event(), so that the
++// sketch need not ask on a timer. nullptr — nobody
++void halo_pwr_notify(TaskHandle_t task);
++// How long the task that asks the power chip waits between looks while no finger is on the screen: 60 ms by default
++// (the PWR button's flags are read every 100 ms at the soonest, so every 120 in fact), up to 1000. A sketch that lets
++// the chip sleep between looks sets it to as long as a press of PWR may wait. The battery is read at every look that
++// comes 2 s or more after its last. From any task; the wait under way runs out first
++void halo_pwr_poll_ms(int ms);
+ // Battery — from the same power chip, every 2 s (from any task; the battery command — to the log)
+ struct HaloBattery {
+   bool ok;          // the power chip answered (ok = false — no data yet)
+@@ -316,6 +332,17 @@ int halo_touch_samples(HaloTouchSample *out, int max);
+ // after its next report; with none it is brought out by its reset pin, in the touch task (170 ms with no touch and no
+ // look at the PWR button). From update
+ void halo_touch_low_power(bool on);
++// The touch pin as a wake-up from ESP-IDF's automatic light sleep (the sketch enables the sleep and calls
++// esp_sleep_enable_gpio_wakeup() itself; halo_sleep does all of this on its own). A pin wakes the chip by its level,
++// and its interrupt then goes by that level too, so on: the interrupt is taken once per report (it switches itself
++// off, and the touch task switches it back on when it has read the report) instead of on the falling edge. A touch
++// works the same either way; off — by the edge again, as at start. The chip's pulse can be over before a sleeping
++// chip is awake enough to take the interrupt: the sketch calls halo_touch_woke() when a pin woke the chip. From one
++// task at a time, update's included; not from an interrupt
++void halo_touch_wake(bool on);
++// A pin woke the chip from light sleep: a report is read now, whether or not the interrupt was seen. From an
++// interrupt handler, or with interrupts disabled (ESP-IDF's light-sleep exit callback)
++void halo_touch_woke();
+ 
+ // ---------- Finger: touch, drag, tap, where the gesture started ----------
+ // halo_finger_update() — once a frame at the start of update. A synthetic finger for hands-free testing (port
+diff --git a/libraries/Halo/src/halo_display.cpp b/libraries/Halo/src/halo_display.cpp
+index d31f203..b964ed9 100644
+--- a/libraries/Halo/src/halo_display.cpp
++++ b/libraries/Halo/src/halo_display.cpp
+@@ -255,14 +255,22 @@ void hd_te_idle(bool on);
+ // only once a whole new picture has gone in; the boosters are up ~120 ms after Sleep Out. Between Sleep In and Sleep
+ // Out the panel wants 120 ms either way: a quick off-on waits here (in the frame task, between frames). After Sleep In
+ // the panel wants 5 ms before any other command (both datasheets, 10h: its supplies and clocks settle)
++// While the panel sleeps the driver gets its bus back (it has been ours since hd_begin): nothing goes out on it, and
++// with ESP-IDF's power management on, holding the bus holds the lock that keeps the chip out of light sleep, for good.
++// Taking it again before Sleep Out writes no register: the driver sets a device up only when another one used the
++// bus last, and nothing else is on it
+ static DRAM_ATTR volatile bool idle;  // the panel is in Idle Mode (0x39 sent last, not 0x38); te_isr reads it too
+ static uint32_t slp_ms;  // when Sleep In or Sleep Out was sent
+ 
+ void hd_set_power(bool on) {
+-  if (on == !asleep) return own_cmd(on ? 0x29 : 0x28, 0, 0);
++  if (on == !asleep) {  // as it is already: awake, Display On or Off; asleep, nothing (the bus is not ours)
++    if (!asleep) own_cmd(on ? 0x29 : 0x28, 0, 0);
++    return;
++  }
+   const uint32_t gone = millis() - slp_ms;
+   if (gone < 120) delay(120 - gone);
+   if (on) {
++    spi_device_acquire_bus(dev_fast, portMAX_DELAY);
+     own_cmd(0x11, 0, 0);
+     delay(6);
+     hd_panel_setup(false);
+@@ -270,6 +278,7 @@ void hd_set_power(bool on) {
+     own_cmd(0x28, 0, 0);
+     own_cmd(0x10, 0, 0);
+     delay(6);
++    spi_device_release_bus(dev_fast);
+   }
+   asleep = !on, slp_ms = millis();
+ }
+diff --git a/libraries/Halo/src/halo_frame.cpp b/libraries/Halo/src/halo_frame.cpp
+index f1214db..68b2dc6 100644
+--- a/libraries/Halo/src/halo_frame.cpp
++++ b/libraries/Halo/src/halo_frame.cpp
+@@ -473,6 +473,13 @@ void halo_frame_every(int n) {
+   frame_every = n < 1 ? 1 : n > 8 ? 8 : n;
+ }
+ 
++static volatile int asleep_ms;  // the panel asleep: an update every this many ms (0 — every frame_every refreshes)
++
++void halo_frame_asleep_ms(int ms) {
++  asleep_ms = ms < 0 ? 0 : ms > 5000 ? 5000 : ms;
++  halo_frame_wake();  // a wait under way is of the old length
++}
++
+ // Flag first, then look whether the task sleeps; the task says it sleeps, then looks at the flag: one of the two sees
+ // the other, so a wake is never lost between them
+ void halo_frame_wake() {
+@@ -576,8 +583,10 @@ static void frame_task(void *) {
+       work = false;
+       for (int b = 0; b < HALO_BANDS; b++) fx0[b] = HALO_W, fx1[b] = -1;
+     }
++    // The panel asleep: nothing will be drawn until it wakes, so 80 MHz now. Its frames can be a second apart
++    // (halo_frame_asleep_ms), and CPU_IDLE_FRAMES of them half a minute
+     if (work) idle_frames = 0, hf_cpu(true);  // something to draw — full speed before the first band
+-    else if (++idle_frames == CPU_IDLE_FRAMES) hf_cpu(false);
++    else if (++idle_frames == CPU_IDLE_FRAMES || !lit) hf_cpu(false);
+     still = work ? 0 : min(still + 1, STILL_FRAMES);
+ 
+     const uint32_t t0 = trace_now();
+@@ -686,12 +695,13 @@ static void frame_task(void *) {
+     const int every = frame_every;
+     if (!lit) {
+       // Asleep: no TE comes. The next update by the clock, `every` refreshes from now (16.7 ms each, 50 ms at least:
+-      // what the TE wait's time-out gave before) — 15 a second at 4, as with the panel scanning, 20 at 1 — and at once
+-      // on a wake (halo_frame_wake)
++      // what the TE wait's time-out gave before) — 15 a second at 4, as with the panel scanning, 20 at 1 — or as far
++      // apart as the sketch says (halo_frame_asleep_ms), and at once on a wake (halo_frame_wake)
++      const int apart = asleep_ms;
+       __atomic_store_n(&frame_idle, true, __ATOMIC_SEQ_CST);
+       ulTaskNotifyTake(pdTRUE, 0);  // an old notification (a TE as its wait timed out) does not count: frame_wake does
+       if (!__atomic_load_n(&frame_wake, __ATOMIC_SEQ_CST))
+-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(max(50, every * 50 / 3)));
++        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(apart ? apart : max(50, every * 50 / 3)));
+       __atomic_store_n(&frame_idle, false, __ATOMIC_SEQ_CST);
+       te_from = hd_te_count();
+     } else if (every > 1 && still >= STILL_FRAMES && !bands && !vt_paused) {
+@@ -1039,6 +1049,11 @@ bool halo_begin(HaloUpdate update, HaloDraw draw, const HaloConfig &c) {
+ }
+ 
+ void halo_loop() {
++  halo_loop_step();
++  delay(5);
++}
++
++void halo_loop_step() {
+   hc_loop();
+   if (report_ready) {
+     const Stats &s = report;
+@@ -1065,5 +1080,4 @@ void halo_loop() {
+     }
+     report_ready = false;
+   }
+-  delay(5);
+ }
+diff --git a/libraries/Halo/src/halo_touch.cpp b/libraries/Halo/src/halo_touch.cpp
+index c83303d..cfcecaf 100644
+--- a/libraries/Halo/src/halo_touch.cpp
++++ b/libraries/Halo/src/halo_touch.cpp
+@@ -29,6 +29,7 @@
+ 
+ #include <driver/gpio.h>
+ #include <driver/i2c_master.h>
++#include <hal/gpio_ll.h>
+ 
+ static i2c_master_bus_handle_t bus;
+ static i2c_master_dev_handle_t dev, pmu, exio;
+@@ -42,6 +43,8 @@ void ht_bus_unlock() {
+   if (bus_mx) xSemaphoreGive(bus_mx);
+ }
+ static volatile uint8_t pwr_ev;  // HALO_PWR_* since the last halo_pwr_event()
++static volatile TaskHandle_t pwr_task;  // told of them (halo_pwr_notify)
++static volatile uint16_t idle_ms = 60;  // the touch task's wait with no finger down (halo_pwr_poll_ms)
+ static uint32_t pmu_at, batt_at;
+ static HaloBattery batt;
+ static portMUX_TYPE batt_mux = portMUX_INITIALIZER_UNLOCKED;
+@@ -125,7 +128,22 @@ int halo_touch_samples(HaloTouchSample *out, int max) {
+   return n;
+ }
+ 
++// The pin as a wake-up from light sleep (halo_touch_wake): its interrupt then goes by the level, not the edge. A level
++// that stays fires again and again (a core frozen in the handler, halo_power.cpp), so the handler switches the
++// interrupt off, and the touch task switches it back on when it has read the report (tp_rearm)
++// The pin's settings are one register, changed by this handler, by the touch task (tp_rearm) and by whoever switches
++// the mode (halo_touch_wake), on either core: one at a time, under tp_mux. Two of them at once could leave the
++// interrupt on by level in a mode whose handler does not switch it off
++static DRAM_ATTR volatile bool tp_level;  // by level: taken once per report
++static DRAM_ATTR volatile bool tp_fired;  // ...and it has been: off until the task has read
++static DRAM_ATTR portMUX_TYPE tp_mux = portMUX_INITIALIZER_UNLOCKED;
++
+ static void IRAM_ATTR tp_isr(void *) {
++  if (tp_level) {
++    portENTER_CRITICAL_ISR(&tp_mux);
++    if (tp_level) gpio_ll_intr_disable(&GPIO, HALO_PIN_TP_INT), tp_fired = true;
++    portEXIT_CRITICAL_ISR(&tp_mux);
++  }
+   irq_us = (uint32_t)esp_timer_get_time();
+   if (halo_trace_on) halo_trace_put(TR_TOUCH, irq_us, 0, 0);
+   BaseType_t woken = pdFALSE;
+@@ -178,6 +196,8 @@ static void pmu_poll() {
+   if (drop) return (void)LOG("pwr: pressed while asleep — ignored\n");
+   const uint8_t ev = (st & 0x08 ? HALO_PWR_CLICK : 0) | (st & 0x04 ? HALO_PWR_LONG : 0) | (st & 0x03 ? HALO_PWR_EDGE : 0);
+   __atomic_fetch_or(&pwr_ev, ev, __ATOMIC_RELAXED);
++  const TaskHandle_t tell = pwr_task;
++  if (tell) xTaskNotifyGive(tell);
+   LOG("pwr:%s%s%s\n", ev & HALO_PWR_CLICK ? " click" : "", ev & HALO_PWR_LONG ? " long" : "",
+       st & 0x02 ? " down" : st & 0x01 ? " up" : "");
+ }
+@@ -186,6 +206,14 @@ uint8_t halo_pwr_event() {
+   return __atomic_exchange_n(&pwr_ev, 0, __ATOMIC_RELAXED);
+ }
+ 
++void halo_pwr_notify(TaskHandle_t t) {
++  pwr_task = t;
++}
++
++void halo_pwr_poll_ms(int ms) {
++  idle_ms = (uint16_t)constrain(ms, 60, 1000);
++}
++
+ uint8_t ht_rev() {
+   return rev;
+ }
+@@ -231,16 +259,44 @@ static void touch_wake_reset() {
+   if (go) halo_stay_awake(false);
+ }
+ 
++// The pin's interrupt back on after a report taken by level (tp_isr). Not while the pin is still low: armed then, it
++// fires at once for the report that was just read, and the task would read it again and again for as long as the pin
++// stays down, at its priority, with nothing below it run. The chip's pulse is about a millisecond, so the first wait
++// is normally all; behind a pin that stays low (a chip that holds it, or does not answer) each wait is twice the one
++// before, up to an eighth of a second. The first look that finds the pin high ends that. The flag is cleared before
++// arming: a new pulse sets it again, and that report is read too
++static uint8_t tp_low;  // waits in a row that ended with the pin still low (the touch task's own)
++
++static void tp_rearm() {
++  if (!tp_fired) return;
++  if (gpio_get_level((gpio_num_t)HALO_PIN_TP_INT)) tp_low = 0;
++  else {
++    vTaskDelay(pdMS_TO_TICKS(2u << tp_low));  // 2 ms ... 128 ms
++    if (gpio_get_level((gpio_num_t)HALO_PIN_TP_INT)) tp_low = 0;
++    else if (tp_low < 6) tp_low++;
++  }
++  portENTER_CRITICAL(&tp_mux);
++  if (tp_fired && tp_level) {
++    tp_fired = false;
++    gpio_ll_clear_intr_status(&GPIO, 1u << HALO_PIN_TP_INT);
++    gpio_intr_enable((gpio_num_t)HALO_PIN_TP_INT);
++  }
++  portEXIT_CRITICAL(&tp_mux);
++}
++
+ static void touch_task(void *) {
+   static uint32_t motion_at;
+   for (;;) {
++    tp_rearm();
+     if (tp_reset) tp_reset = false, touch_wake_reset();
+     ht_bus_lock();
+     pmu_poll();
+     battery_poll();
+     ht_bus_unlock();
+     if (millis() - motion_at >= 100) motion_at = millis(), hp_motion_poll();
+-    if (!ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(60))) {  // 60 ms without reports — the finger is gone
++    // 60 ms without reports — the finger is gone. With none on the screen the wait is only for the next look at the
++    // power chip, which a sketch can space out (halo_pwr_poll_ms): a report still ends it at once
++    if (!ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(hist_n ? 60 : idle_ms))) {
+       if (hist_n) release("timeout");
+       continue;
+     }
+@@ -415,6 +471,36 @@ void ht_touch_low_power(bool on, bool reset) {
+   if (!on && reset) ht_kick();  // the touch task: now, not when its wait runs out
+ }
+ 
++// The pin wakes the chip from ESP-IDF's automatic light sleep, or no longer (Halo.h). gpio_wakeup_enable sets the pin's
++// interrupt to the level as well, and gpio_wakeup_disable leaves it there: the edge is put back by hand, as after
++// halo_sleep's own sleep (halo_power.cpp). One caller at a time (the sketch's)
++void halo_touch_wake(bool on) {
++  const gpio_num_t tp = (gpio_num_t)HALO_PIN_TP_INT;
++  if (!task || on == tp_level) return;
++  portENTER_CRITICAL(&tp_mux);
++  gpio_intr_disable(tp);
++  if (on) {
++    tp_level = true, tp_fired = false;
++    gpio_wakeup_enable(tp, GPIO_INTR_LOW_LEVEL);
++    gpio_set_intr_type(tp, GPIO_INTR_LOW_LEVEL);  // the driver's own note of it: a level's flag is cleared after the handler
++  } else {
++    tp_level = false, tp_fired = false;
++    gpio_wakeup_disable(tp);
++    gpio_set_intr_type(tp, GPIO_INTR_NEGEDGE);
++    gpio_sleep_sel_dis(tp);  // as gpio_wakeup_enable left it: in a sleep the pin stays the input it is
++  }
++  gpio_ll_clear_intr_status(&GPIO, 1u << HALO_PIN_TP_INT);
++  gpio_intr_enable(tp);
++  portEXIT_CRITICAL(&tp_mux);
++}
++
++// As ht_kick, from where interrupts are off
++void IRAM_ATTR halo_touch_woke() {
++  irq_us = (uint32_t)esp_timer_get_time();
++  BaseType_t woken = pdFALSE;
++  if (task) vTaskNotifyGiveFromISR(task, &woken);
++}
++
+ // The same for a sketch whose board never sleeps (Halo.h). A finger down: the chip is awake and reporting, and as after
+ // a sleep that a touch ended, a report is read now, for the setting to go out behind it. No finger: the chip is in its
+ // low-power scan (or about to be, within the 2 s), and only its reset pin brings it out
+@@ -469,6 +555,8 @@ bool ht_begin() {
+   halo_command("pwr", [](const char *a) {  // pwr / pwr long / pwr edge — the same as the PWR button
+     __atomic_fetch_or(&pwr_ev, strstr(a, "long") ? HALO_PWR_LONG : strstr(a, "edge") ? HALO_PWR_EDGE : HALO_PWR_CLICK,
+                       __ATOMIC_RELAXED);
++    const TaskHandle_t tell = pwr_task;
++    if (tell) xTaskNotifyGive(tell);
+   });
+ 
+   // Its stack in PSRAM, as the frame task's (halo_frame.cpp): I2C and the log, never a flash operation, and none may

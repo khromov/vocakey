@@ -53,7 +53,13 @@ export interface SettingsFile {
   transcription: { inUse: number; profiles: (FileProfile | null)[] };
   keyboard: { layout: string; sendKey: string };
   phrases: string[];
-  display: { rotation: string; brightness: number; alwaysOn: boolean; dimAfterSeconds: number };
+  display: {
+    rotation: string;
+    brightness: number;
+    alwaysOn: boolean;
+    dimAfterSeconds: number;
+    batterySaver: boolean;
+  };
   sound: { volume: number };
   bluetooth: { on: boolean };
   updates: { withoutAsking: boolean };
@@ -84,6 +90,8 @@ export interface Imported {
   /** the profile in use, from 0 */
   inUse: number;
   unasked: boolean;
+  /** Battery saver; null: the file has none (written before the setting existed), and the device keeps its own */
+  saver: boolean | null;
   layout: string | null;
   sendkey: string | null;
   orient: string | null;
@@ -155,7 +163,13 @@ export function toFile(c: Stored, limits: Limits, now: Date): SettingsFile | str
     transcription: { inUse: inUse + 1, profiles },
     keyboard: { layout: c.layout || 'us', sendKey: SEND_KEYS[c.sendkey || 0] || 'enter' },
     phrases: c.phrases.slice(),
-    display: { rotation, brightness: p.bright, alwaysOn: !!p.aon, dimAfterSeconds: p.dim },
+    display: {
+      rotation,
+      brightness: p.bright,
+      alwaysOn: !!p.aon,
+      dimAfterSeconds: p.dim,
+      batterySaver: !!c.saver,
+    },
     sound: { volume: p.beep },
     bluetooth: { on: !!p.ble },
     updates: { withoutAsking: !!c.unasked },
@@ -261,6 +275,8 @@ export function readFile(
       profiles,
       inUse,
       unasked: bool(up, 'updates.withoutAsking'),
+      // The one key a file may lack: files written before the setting existed do. Present, it is checked as any other
+      saver: di.batterySaver === undefined ? null : bool(di, 'display.batterySaver'),
       layout: known(limits.layouts.includes(layout), 'keyboard layout', layout) ? layout : null,
       sendkey: known(SEND_KEYS.includes(sendKey), 'Send key', sendKey) ? String(SEND_KEYS.indexOf(sendKey)) : null,
       orient: known(Object.prototype.hasOwnProperty.call(ROTATIONS, rotation), 'rotation', rotation) ? String(ROTATIONS[rotation]) : null,

@@ -59,6 +59,9 @@
   // changes it too (Settings, Updates), and a page opened before it was switched off there must not switch it on
   // again with a save about something else
   let unaskedChanged = false;
+  // Battery saver: the same on the device (Settings, Battery saver), and sent by the same rule
+  let saver = $state(false);
+  let saverChanged = false;
   let advanced = $state(false);
   let phrases = $state<string[]>(Array(DEVICE.phrasesMax).fill(''));
   let phraseCount = $state(0);
@@ -121,6 +124,7 @@
     if (c.has_pass) pass = c.pass || '';
     tr.synced();
     unasked = !!c.unasked;
+    saver = !!c.saver;
     networkEdited();
     if (profiles.some((p) => p.used && p.insecure) || c.unasked) advanced = true;
     bt.show(c.bt);
@@ -251,6 +255,15 @@
     if (f.orient != null) orient = f.orient;
     unasked = f.unasked;
     unaskedChanged = true;
+    // A file from before the setting existed has none: the device keeps its own. So the switch goes back to what the
+    // device has and is not sent, whatever a file imported before this one, or a hand, had made of it
+    if (f.saver != null) {
+      saver = f.saver;
+      saverChanged = true;
+    } else {
+      saver = !!stored?.saver;
+      saverChanged = false;
+    }
     phrases = phrases.map((_, i) => f.phrases[i] || '');
     phraseCount = f.phrases.length;
     phrasesLoaded = true;
@@ -282,6 +295,7 @@
         }
         if (x.id == 'pass' && !v && (importedPrefs || (stored?.has_pass && ssid == stored.ssid))) body.push('clearpass=1');
         if (x.id == 'una' && unaskedChanged) body.push('unasked=' + (x.checked ? '1' : '0'));
+        if (x.id == 'bsv' && saverChanged) body.push('saver=' + (x.checked ? '1' : '0'));
         if (x.name && !x.disabled && (x.type != 'checkbox' || x.checked))
           body.push(encodeURIComponent(x.name) + '=' + encodeURIComponent(v));
       }
@@ -573,6 +587,22 @@
           <option value="4">Automatic</option>
         </select><label for="orient">Rotation</label>
       </div>
+      <!-- The chip may sleep while the screen is dark and no computer is on the USB cable: ESP-IDF's automatic light
+           sleep, with Wi-Fi and Bluetooth still connected (main/sleep_gate.h). Off by default. The same switch as
+           Settings, Battery saver on the device, and the same words. No name: save() sends it only when it was
+           changed here (saverChanged), as "Update firmware without asking" is. -->
+      <label class="o" id="bs"
+        >Battery saver<input
+          type="checkbox"
+          id="bsv"
+          bind:checked={saver}
+          onchange={() => (saverChanged = true)}
+        /></label
+      >
+      <p class="h" id="bsh">
+        Saves battery while the screen is off. Only works when Always On is off. If something doesn't work as expected,
+        turn this off.
+      </p>
       <!-- The rest of the Display and Sound settings, and the Bluetooth switch: set on the device itself, so no fields
            here. An imported settings file sends them with the save. -->
       {#if importedPrefs}

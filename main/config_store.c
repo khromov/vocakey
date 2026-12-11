@@ -27,6 +27,7 @@ static const char *TAG = "config";
 #define K_ORIENT "orient"
 #define K_KBD_LAYOUT "kbd_layout"
 #define K_UPD_UNASKED "upd_unasked"
+#define K_BATT_SAVER "batt_saver"
 /* The transcription profiles' keys, and the index of the one in use, are
  * core/sttprof.c's: profile 0's are the ones a single service always had
  * ("apikey", "stt_url", ...). */
@@ -238,6 +239,12 @@ static esp_err_t load_locked(app_config_t *cfg)
         (void)nvs_get_u8(h, K_UPD_UNASKED, &unasked);
         cfg->update_unasked = unasked == 1;
 
+        /* Absent on a device set up before the switch existed: off, and the
+         * chip never sleeps, as it never did. */
+        uint8_t saver = 0;
+        (void)nvs_get_u8(h, K_BATT_SAVER, &saver);
+        cfg->battery_saver = saver == 1;
+
         nvs_close(h);
         ESP_RETURN_ON_ERROR(err, TAG, "load");
     }
@@ -288,6 +295,7 @@ static esp_err_t save_locked(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_u8(h, K_SENDKEY, (uint8_t)cfg->send_key);
     if (err == ESP_OK) err = nvs_set_u8(h, K_ORIENT, (uint8_t)config_orient_from_int(cfg->orientation));
     if (err == ESP_OK) err = nvs_set_u8(h, K_UPD_UNASKED, cfg->update_unasked ? 1 : 0);
+    if (err == ESP_OK) err = nvs_set_u8(h, K_BATT_SAVER, cfg->battery_saver ? 1 : 0);
     if (err == ESP_OK) err = nvs_commit(h);
 
     nvs_close(h);

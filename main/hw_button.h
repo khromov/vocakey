@@ -29,3 +29,8 @@
 #include "esp_err.h"
 
 esp_err_t hw_button_start(void);
+
+/* The board is quiet (sleep_gate.h), or no longer. Quiet, BOOT is not polled
+ * while it is up: its interrupt wakes the task, and the chip if it sleeps.
+ * From any task. */
+void hw_button_quiet(bool quiet);

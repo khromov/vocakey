@@ -20,13 +20,13 @@ hotspot VocaKey-5E1A 27183645       # world: the setup network the QR code joins
 5.7    fling up 2600 220            # a flick: the layouts fly past
 7.2    tap 184 300                  # a layout: checked, and the picker closes itself
 8.0    fling up 1800 200            # the list flies to its end and settles back
-9.0    drag 184 150 184 262 0.35    # one card back down: the list ends with Updates, below Sound
+9.0    drag 184 150 184 374 0.35    # two cards back down: Display, with Battery saver and Sound below it
 9.6    tap 184 132                  # Display, back where it was
 10.3   tap 308 142                  # brightness +
 10.65  tap 308 142                  # + again: full
 11.2   tap 292 228                  # Always On's switch: off …
 11.9   tap 292 228                  # … and on
-12.6   swipe back                   # the list again, one card from its end
+12.6   swipe back                   # the list again, two cards from its end
 13.1   fling down 2600 300          # back up to its top
 14.0   tap 184 188                  # the Wi-Fi card: "Home", its address, the PIN (all the default world's)
 14.7   tap 184 390                  # Setup hotspot …
