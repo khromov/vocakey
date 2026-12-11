@@ -8,6 +8,7 @@
 // - to anything else in the repository (source, README, a folder, a doc not published here): GitHub;
 // - to the site itself (SITE): relative, so a local build stays local;
 // - images: the URL Vite gives the file, which must be one of IMAGES below.
+// A link with an affiliate code (aff_id, the board's shop) is marked rel="sponsored", as the install step's button is.
 // Every link into the repository is checked: the file must exist and the anchor must be a heading in it. A broken one
 // fails the build (and shows as an error in dev), naming the doc and the link. A link that leaves the repository must
 // be http, https or mailto. Raw HTML is shown as text, never run: the page puts this HTML in with {@html}.
@@ -197,7 +198,9 @@ function renderAll(): Map<DocSlug, RenderedDoc> {
 			link(this: Renderer, token: Tokens.Link): string {
 				const inner = this.parser.parseInline(token.tokens);
 				const title = token.title ? ` title="${escape(decodeEntities(token.title))}"` : '';
-				return `<a href="${escape(link(token.href))}"${title}>${inner}</a>`;
+				const href = link(token.href);
+				const rel = /^https?:[^#]*[?&]aff_id=/.test(href) ? ' rel="sponsored"' : '';
+				return `<a href="${escape(href)}"${title}${rel}>${inner}</a>`;
 			},
 			// Raw HTML, which GitHub would sanitise and this would not: a comment goes, anything else shows as text
 			html(token: Tokens.HTML | Tokens.Tag): string {

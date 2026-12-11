@@ -1,5 +1,6 @@
 <!--
-	Under the story: three numbered steps (get the board, install from the browser, scan the setup code). The installer
+	Under the story: three numbered steps (get the board, install from the browser, scan the setup code). The board's
+	button is an affiliate link, which the step says in words, with the shop's plain page under it. The installer
 	is esp-web-tools' <esp-web-install-button>, loaded in the browser only, whose click #lib/installer.ts takes: a running
 	VocaKey is asked to restart into its bootloader first (UpdateDialog). The talking points follow in Callouts.
 -->
@@ -9,6 +10,7 @@
 	import FlatDevice from '#lib/components/FlatDevice.svelte';
 	import UpdateDialog from '#lib/components/UpdateDialog.svelte';
 	import { docHref } from '#lib/docs.ts';
+	import { BOARD, BOARD_AFFILIATE } from '#lib/site.ts';
 	import { copy, around, lines, LINKED } from '#lib/copy.ts';
 	import type * as Installer from '#lib/installer.ts';
 
@@ -53,9 +55,11 @@
 	}
 
 	const t = $derived(copy.text.install);
-	// The board's sentence, cut around its name (a link) and then its price
+	// The board's sentence, cut around its name and then its price, both set apart
 	const board = $derived(around(t.board.body, LINKED.board));
 	const price = $derived(around(board[2], LINKED.price));
+	// Under the button: the shop's page without the affiliate code, cut around its link
+	const plain = $derived(around(t.board.plain, LINKED.plain));
 	// The pointer to the guide, cut around its name (a link)
 	const guide = $derived(around(t.setup.guide, LINKED.guide));
 </script>
@@ -79,10 +83,26 @@
 				<div class="content">
 					<h3 class="display">{t.board.title}</h3>
 					<p>
-						{board[0]}<a href="https://www.waveshare.com/esp32-s3-touch-amoled-1.8.htm">{board[1]}</a>{price[0]}<span
-							class="price">{price[1]}</span
-						>{price[2]}
+						{board[0]}<span class="name">{board[1]}</span>{price[0]}<span class="price">{price[1]}</span
+						>{price[2]}{' '}{t.board.affiliate}
 					</p>
+					<!-- rel="sponsored": an affiliate link, as search engines ask it to be marked -->
+					<p class="buy">
+						<a class="cta" href={BOARD_AFFILIATE} rel="sponsored">
+							<svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18">
+								<path
+									d="M5.5 8.5h13l-1 11.5h-11l-1-11.5ZM9 8.5V7a3 3 0 0 1 6 0v1.5"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="2.2"
+									stroke-linecap="round"
+									stroke-linejoin="round"
+								/>
+							</svg>
+							{t.board.button}
+						</a>
+					</p>
+					<p class="small">{plain[0]}<a href={BOARD}>{plain[1]}</a>{plain[2]}</p>
 				</div>
 			</li>
 
@@ -210,16 +230,30 @@
 	.content a:hover {
 		text-decoration-thickness: 2px;
 	}
+	.name,
 	.price {
 		color: var(--ink);
 		font-weight: 550;
+	}
+	.price {
 		white-space: nowrap;
 	}
 	/* The board's name moves to a line of its own rather than break at a hyphen; below 360px it does not fit one */
 	@media (min-width: 360px) {
+		.name,
 		.content a {
 			white-space: nowrap;
 		}
+	}
+
+	/* The install step's button, as a link: the paper on ink of the button, not the ink of the step's links */
+	.buy {
+		margin: 14px 0 16px;
+	}
+	.content a.cta {
+		color: var(--paper);
+		font-weight: 600;
+		text-decoration: none;
 	}
 
 	.installer {
