@@ -56,6 +56,14 @@ void sleepgate_host_power(sleepgate_host_t *h, bool present)
     }
 }
 
+sleepgate_wifi_t sleepgate_wifi(bool upload, bool quiet, unsigned listen)
+{
+    if (upload) {
+        return SLEEPGATE_WIFI_AWAKE;
+    }
+    return quiet && listen >= 2 ? SLEEPGATE_WIFI_LISTEN : SLEEPGATE_WIFI_DTIM;
+}
+
 const char *sleepgate_name(sleepgate_t why)
 {
     switch (why) {

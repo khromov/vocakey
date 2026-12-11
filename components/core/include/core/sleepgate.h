@@ -124,5 +124,18 @@ void sleepgate_host_configured(sleepgate_host_t *h, bool configured);
  * power chip can read low for a moment, and a read can fail. */
 void sleepgate_host_power(sleepgate_host_t *h, bool present);
 
+/* Wi-Fi's power saving, which two things ask to change (main/net_wifi.c
+ * applies the answer): an upload, which wants the radio up for as long as it
+ * runs, and the quiet, in which the station listens to one beacon in `listen`
+ * instead of every one. The upload wins, whichever asked first. With neither
+ * it is what it always was: every beacon that the access point delivers held
+ * traffic at (DTIM). A `listen` of 0 or 1 leaves the quiet at that too. */
+typedef enum {
+    SLEEPGATE_WIFI_DTIM,   /* every DTIM beacon: ESP-IDF's default, WIFI_PS_MIN_MODEM */
+    SLEEPGATE_WIFI_AWAKE,  /* no power saving: WIFI_PS_NONE */
+    SLEEPGATE_WIFI_LISTEN, /* one beacon in `listen`: WIFI_PS_MAX_MODEM */
+} sleepgate_wifi_t;
+sleepgate_wifi_t sleepgate_wifi(bool upload, bool quiet, unsigned listen);
+
 /* For the log */
 const char *sleepgate_name(sleepgate_t why);
