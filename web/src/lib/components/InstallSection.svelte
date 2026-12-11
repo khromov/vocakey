@@ -86,9 +86,10 @@
 						{board[0]}<span class="name">{board[1]}</span>{price[0]}<span class="price">{price[1]}</span
 						>{price[2]}{' '}{t.board.affiliate}
 					</p>
-					<!-- rel="sponsored": an affiliate link, as search engines ask it to be marked -->
+					<!-- rel="sponsored": an affiliate link, as search engines ask it to be marked. Both links to the shop open
+					     in a new tab, so the install steps stay where they were -->
 					<p class="buy">
-						<a class="cta" href={BOARD_AFFILIATE} rel="sponsored">
+						<a class="cta" href={BOARD_AFFILIATE} target="_blank" rel="sponsored noopener">
 							<svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18">
 								<path
 									d="M5.5 8.5h13l-1 11.5h-11l-1-11.5ZM9 8.5V7a3 3 0 0 1 6 0v1.5"
@@ -102,7 +103,7 @@
 							{t.board.button}
 						</a>
 					</p>
-					<p class="small">{plain[0]}<a href={BOARD}>{plain[1]}</a>{plain[2]}</p>
+					<p class="small">{plain[0]}<a href={BOARD} target="_blank" rel="noopener">{plain[1]}</a>{plain[2]}</p>
 				</div>
 			</li>
 
