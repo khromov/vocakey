@@ -779,12 +779,13 @@ static void worker_task(void *) {
       if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) ESP_LOGE(TAG, "could not store the preferences");
     }
 
-    // Twice a second: the network, the host. The stored settings, which the settings page in a browser changes
-    // behind our back, only when a screen that shows them opens, and shortly after a change made here, once the
-    // state machine has reloaded them
+    // Twice a second: the network, the host. Not while it is quiet: only a lit screen shows them, and the end of the
+    // quiet wakes this loop (ui_quiet), which then looks at once, the last look being old. The stored settings, which
+    // the settings page in a browser changes behind our back, only when a screen that shows them opens, and shortly
+    // after a change made here, once the state machine has reloaded them
     if (stored) config_at = (now + 400) | 1;
     const bool due = config_at && (int32_t)(now - config_at) >= 0;
-    if (todo || due || !config_seen || now - info_at >= 500) {
+    if (todo || due || !config_seen || (!quiet && now - info_at >= 500)) {
       const bool with_config = (todo & JOB_INFO) || due || !config_seen;
       info_refresh(with_config);
       info_at = now;
@@ -1060,7 +1061,10 @@ extern "C" void ui_quiet(bool on) {
   halo_frame_asleep_ms(on ? QUIET_FRAME_MS : 0);
   halo_pwr_poll_ms(on ? QUIET_PWR_POLL_MS : 0);
   halo_touch_wake(on);
-  worker_wake();  // out of the quiet: back to its 5 ms at once
+  // The battery is on the main screen and in About, nowhere in the dark. Out of the quiet it is read here and now:
+  // the frame that lights the screen is this task's, or comes after
+  halo_battery_pause(on);
+  worker_wake();  // out of the quiet: back to its 5 ms at once, and to its look at the network and the host
 }
 
 // From the sleep's exit callback, interrupts off. Halo's own check of its touch task is all there is to ask: start_ok
