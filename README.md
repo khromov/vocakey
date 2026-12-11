@@ -516,6 +516,7 @@ components/core/   pure C, no esp_* headers, host-testable
   menukey.c        BOOT and PWR in a menu: which is on top, whose press it is, what it does
   sleepgate.c      when the chip may sleep: Battery saver on, the screen dark,
                    no computer on USB
+  quietgrid.c      one grid for every timer while the chip may sleep: they wake it together
   devname.c        the device's name, VocaKey-A1B2: the hotspot's and the Bluetooth keyboard's
   cfgread.c        stored settings too long to read (other firmware's): never a default in their place
   audiopath.c      whether the codec and I2S should be up: asleep under a dark screen
