@@ -20,6 +20,7 @@
 #include <stdbool.h>
 #include "esp_wifi.h"
 #include "net_wifi.h"
+#include "nvs.h"
 #include "ui.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -1009,12 +1010,20 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
      *    OpenAI-compatible URLs). */
     memset(&s_stored, 0, sizeof(s_stored));
     (void)config_load(&s_stored);
+    unsigned kept = 0;
     if (npass <= 0 && nclearpass <= 0 && strcmp(cfg.wifi_ssid, s_stored.wifi_ssid) == 0) {
         memcpy(cfg.wifi_pass, s_stored.wifi_pass, sizeof(cfg.wifi_pass));
+        kept |= CFGREAD_PASS;
     }
     if (nkey <= 0 && nclear <= 0) {
         memcpy(cfg.api_key, s_stored.api_key, sizeof(cfg.api_key));
+        kept |= CFGREAD_KEY;
     }
+    /* A secret kept as stored but too long for this firmware to read (other
+     * firmware wrote it) stays stored, unread, rather than becoming empty. Not
+     * the key when the endpoint could not be read: this save names the
+     * endpoint, and that key was for another one (core/cfgread.h). */
+    cfg.unreadable = cfgread_page_keeps(s_stored.unreadable, kept);
     cfg.update_unasked = nunask == FORMDEC_NOT_FOUND ? s_stored.update_unasked : strcmp(unaskv, "1") == 0;
     cfg.battery_saver = nsaver == FORMDEC_NOT_FOUND ? s_stored.battery_saver : saver == 1;
     /* On the LAN, a new network means rejoining; anything else applies in place. */
@@ -1022,25 +1031,35 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
                               strcmp(cfg.wifi_pass, s_stored.wifi_pass) != 0;
     memset(&s_stored, 0, sizeof(s_stored));
 
+    /* Storage full is worth naming: trying again cannot help, and what fills
+     * it may be another firmware's, which an install keeps and only Erase
+     * device takes away. */
+    static const char FULL[] = "The device's storage is full. Install VocaKey again with Erase device ticked.";
+
     /* The phrases first: they are read when one is typed, so storing them
      * changes nothing else, and a refusal here leaves the rest as it was.
      * They go as one NVS value: the old list or the new one, whole. (If the
      * settings below then fail, the page says so, and a second save stores
      * the same phrases again.) */
     if (nph == PHRASES_OK) {
-        if (config_save_phrases(&sc->phrases) != ESP_OK) {
+        const esp_err_t stored = config_save_phrases(&sc->phrases);
+        if (stored != ESP_OK) {
             memset(&cfg, 0, sizeof(cfg));
             httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
-                                "The device could not store the phrases. Try again.");
+                                stored == ESP_ERR_NVS_NOT_ENOUGH_SPACE
+                                    ? FULL
+                                    : "The device could not store the phrases. Try again.");
             return ESP_OK;
         }
         ui_phrases_changed();
     }
 
-    if (config_save(&cfg) != ESP_OK) {
+    const esp_err_t saved = config_save(&cfg);
+    if (saved != ESP_OK) {
         memset(&cfg, 0, sizeof(cfg));
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
-                            "The device could not store the settings. Try again.");
+                            saved == ESP_ERR_NVS_NOT_ENOUGH_SPACE ? FULL
+                                                                  : "The device could not store the settings. Try again.");
         return ESP_OK;
     }
     memset(&cfg, 0, sizeof(cfg));

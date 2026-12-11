@@ -39,7 +39,8 @@ W, H, FPS = scenelib.W, scenelib.H, scenelib.FPS
 FRAME_US = int(1e6 / FPS + 0.5)  # Halo's clock advances by exactly this per step (halo_frame.cpp)
 NPX = W * H
 
-STATUS_RE = re.compile(rb"ui: demo=(\d) want=(\d) grab=(\d) home=(\d) frames=(\d+) clock_us=(\d+)")
+# Fields the firmware added later (menu=, closing=, flip=, ...) may sit between home= and frames=
+STATUS_RE = re.compile(rb"ui: demo=(\d) want=(\d) grab=(\d) home=(\d)(?: \w+=\S+)* frames=(\d+) clock_us=(\d+)")
 GRAB_RE = re.compile(rb"GRAB (\d+) (\d+) (\d+) ([01])((?: \d+)*)\n")  # + render, wait, encode us
 SHOT_HEAD = b"SHOT %d %d\n" % (W, H)
 

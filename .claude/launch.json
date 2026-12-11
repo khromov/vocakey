@@ -3,13 +3,16 @@
   "configurations": [
     {
       "name": "web",
-      "runtimeExecutable": "python3",
+      "runtimeExecutable": "npm",
       "runtimeArgs": [
-        "-m",
-        "http.server",
+        "--prefix",
+        "web",
+        "run",
+        "dev",
+        "--",
+        "--port",
         "4173",
-        "--directory",
-        "web"
+        "--strictPort"
       ],
       "port": 4173
     },

@@ -12,7 +12,7 @@ performance and audio code is the way it is, measured on the board; comments cit
 ## Commands
 
 There is no ESP-IDF on the host. Builds run in the pinned `espressif/idf:v6.1.1` container. That tag is also in
-`.github/workflows/deploy-pages.yml`, `test/host/Makefile` and `tools/release.sh`; change all four together. The
+`.github/workflows/deploy.yml`, `test/host/Makefile` and `tools/release.sh`; change all four together. The
 settings page is built on the host by [Bun](https://bun.sh) (pinned in `frontend/package.json`): `tools/idf.sh` builds
 it before every firmware build, so a firmware build needs Bun as well as Docker.
 
@@ -36,7 +36,7 @@ cd frontend && bun run test && bun run e2e  # unit tests; the page in headless C
 python3 tools/preview_portal.py             # settings page from a mock device: hotspot :4174, LAN :4175
 cd frontend && bun run dev                  # the page, rebuilt and reloaded on save: :5174 hotspot, :5175 PIN step
 tools/ui_assets.sh                          # regenerate main/ui/src/halo_assets.* from main/ui/assets/halo.conf
-tools/release.sh                            # reproduce CI's merged image into web/firmware/
+tools/release.sh                            # reproduce CI's firmware parts and merged image into web/static/firmware/
 tools/idf.sh size --format json2 --output-file build/size.json \
     && python3 tools/size_report.py build --size-json build/size.json   # CI's size report on build/ (ceilings: tools/size_budget.json)
 
@@ -45,19 +45,34 @@ tools/idf.sh size --format json2 --output-file build/size.json \
 ~/.local/share/uv/tools/esptool/bin/python test/device/perf_run.py run -o build-perf-x/run-1.json
 cd test/host && make equiv-clips            # the level stage vs its frozen copy, on scripts/audio-tap/clips/ (local)
 cd test/host && make equiv-mutants          # broken copies of the streamed level stage that test_cleanup_equiv must fail
+
+cd web && npm ci                            # once, and after package-lock.json changes (Node 22.17+ or 24+)
+cd web && npm run dev                       # the website; its installer flashes what release.sh put in static/firmware/
+cd web && npm run check                     # svelte-check; CI runs it
+cd web && npm run build                     # -> web/build/, served from the domain root (BASE_PATH for a prefix)
+build/assets-venv/bin/python tools/site_screens.py   # build/video/takes-site/<scene> -> the 3D device's screen frames
 ```
 
 `make test-linux` exists because glibc under `-std=c11` hides POSIX extras that Apple's libm exposes (`M_PI` once
 passed on macOS and failed CI).
 
-CI (`deploy-pages.yml`) runs the host tests and a smoke test of the measurement harness (`perf_run.py` compiles; its
+CI (`deploy.yml`) runs the host tests and a smoke test of the measurement harness (`perf_run.py` compiles; its
 `--help` and every subcommand's parse), and the settings page's job: `bun run build`, whose page both firmware builds
 take as an artifact, then `typecheck`, `test` and `e2e`. Then two firmware builds run in parallel, and both refuse to
 build if `main/secrets.h` exists:
 
 - The bring-up build is the only one that compiles the harness's firmware side and the debug code. Nothing of it
   is published.
-- The shipping build reports its size and merges the image, and on `main` only deploys `web/` to GitHub Pages.
+- The shipping build reports its size and copies the installer's parts where `web/static/manifest.json` points
+  (`tools/web_firmware.py assemble`, held to `build/flash_args` and checked before any is copied). It merges them into
+  one image and checks both (`tools/web_firmware.py check --merged`).
+
+The website builds alongside them (`npm run check`, `npm run build`). The firmware is then put next to the site's
+`manifest.json`, checked again, and built with it into an nginx image (`web/Dockerfile`, `web/nginx.conf`). Only on
+`main`, or in a manual run, does the image go to GHCR (`ghcr.io/khromov/vocakey-site`), and CapRover runs it as the
+app `vocakey` at https://vocakey.dev/ (secrets `CAPROVER_SERVER`, `CAPROVER_APP_TOKEN`). The check holds the
+partition table to `partitions.csv`, and NVS to where installed boards keep it (`INSTALLED_NVS`, 0x9000 + 0x6000): a
+table that moves it fails, since an update from the site would lose the settings.
 
 The size report is report-only and never fails CI. It compares the image and the static RAM (DIRAM
 .text/.data/.bss, `_heap_start`, IRAM, PSRAM .bss) with the ceilings in `tools/size_budget.json`. The table goes on
@@ -243,6 +258,49 @@ root. A patch that stops applying fails the build and names itself.
   container cannot read git from a worktree.
 - `main/secrets.h` (copy of `secrets.example.h`) optionally seeds NVS for bench builds. It is gitignored, and no
   image built with it may be shared.
+- An install from the site keeps NVS, so it can hold a string too long for this firmware's field (TapTalk's, or a
+  later VocaKey's). `config_load()` leaves it empty and marks it in `app_config_t.unreadable` (`core/cfgread.h`), never
+  a default in its place: while the endpoint or the key is unreadable nothing is uploaded and a press says so, a key
+  whose endpoint is unreadable is withheld, and a save leaves an unreadable value stored until the field gets one.
+
+### Website
+
+SvelteKit 3 in `web/`: config in `web/vite.config.ts` (no `svelte.config.js`), Svelte 5 runes, adapter-static, one
+prerendered page. Imports use the `#lib` alias with the file extension (`'#lib/story.ts'`). The chapters in
+`web/src/lib/story.ts` drive the copy, the three.js stage and the screen player. The device's screen plays frames cut
+by `tools/site_screens.py` from captures of `tools/video/scenes/site-*.scene`, `dictation` and `undo`.
+`web/static/manifest.json` points at four parts in `firmware/` (bootloader, partition table, blank otadata, app), which
+CI (or `tools/release.sh`) supplies; they are never committed. Each is written at its own offset, never over NVS, so an
+update from the site keeps the settings; ESP Web Tools' own "Erase device" box (`new_install_prompt_erase`) is the fresh
+start. Never point the manifest at the merged image: its padding blanks NVS. ESP Web Tools' last step after a
+successful install, an RTS reset that leaves this board in the ROM bootloader with the screen dark, is replaced by
+`web/src/lib/install-reset.ts`: the RTC watchdog, armed to fire about 3 s after the install (the `espWebToolsReset`
+plugin in `web/vite.config.ts` swaps it into `esp-web-tools/dist/flash.js`). Its error paths keep the RTS reset, which
+leaves the board in the bootloader for a retry. A new ESP Web Tools whose code there differs, or that the build takes
+in without the swap, stops the build until the replacement is checked against it. The install button's click is taken
+too (`InstallSection.svelte`, `web/src/lib/installer.ts`): a port that is a running VocaKey (303a:4004) gets the update
+request (`vocakey update`, as `tools/update_mode.py` sends it) and `UpdateDialog.svelte` waits for the tap on Restart.
+Then the bootloader's port (303a:1001) goes to ESP Web Tools' dialog. Any other port goes there at once, as ESP Web
+Tools' own `connect()` sends it. The share image `web/static/og.png` and
+the share video `web/static/og.mp4` (its first frame is the image, which is also its poster) are rendered from the
+`/og/` page by `web/scripts/og.mjs` and `web/scripts/og-video.mjs` (Playwright installed with `--no-save`; the video
+also needs ffmpeg). Whenever `og.png` changes, run `og-video.mjs` too, and commit both. Likewise `favicon.ico` is
+rendered from `favicon.svg` by `web/scripts/favicon.mjs`: run it whenever the SVG changes. Until the 3D stage draws its
+first frame, the home page shows that frame as a picture, the screen on boot's Ready (`DevicePlaceholder.svelte`; the
+intro's is inlined into the page's CSS so it comes with the first paint): `web/src/lib/stage/placeholder/`, rendered
+from the `/placeholder/` page by `web/scripts/placeholder.mjs`. Run it again, and commit what it writes, whenever the
+stage's first frame changes (the device's model or materials, the hero or the intro's first pose, the camera, the
+lights) or boot's still does. So that the 3D takes over unseen, in a cross-fade, the screen comes on already at rest on
+Ready at the first chapter (the boot scene plays only when scrolled back to), and the camera starts at `INTRO_DISTANCE`
+on every screen, the distance the picture is taken from.
+
+The docs pages (`/docs/<slug>/`) render `docs/*.md` at build time (`web/src/lib/server/docs.ts`, with `marked`), so
+the Markdown stays the one source and reads the same on GitHub. Headings get GitHub's ids (`server/headings.js`, which
+the link check shares); links to another published doc go to its page, anything else in the repo to GitHub, and a link
+or anchor that does not resolve fails the build. Raw HTML shows as text, and a link may leave the repo only by http(s)
+or mailto. `npm run check:links` (in CI after the build) checks every link in the built site. To publish a doc: add it
+to `DOCS` in `web/src/lib/docs.ts` and its name and one-line description to `docs.pages` in `copy.ts`; an image it
+shows must be in `IMAGES` in `server/docs.ts`. `docs/streaming-transcription.md` is deliberately not published.
 
 ## Working with the physical board
 
@@ -256,8 +314,9 @@ root. A patch that stops applying fails the build and names itself.
   (`core/updreq.h`). `tools/flash.sh` sends it, the device asks on its screen (`ui/ui_update.h`), and the person has
   to tap Restart: ask them. With "Update firmware without asking" on (Settings → Updates, `update_unasked` in
   `app_config_t`), the device restarts without asking. Firmware from before that has no such question: the person
-  holds BOOT, taps PWR, then releases BOOT. A running bring-up build flashes without buttons. Never send the
-  request yourself outside a flash the owner expects.
+  switches it off (holds PWR until the screen goes dark; a tap would be Undo), then holds BOOT, taps PWR and
+  releases BOOT. A running bring-up build flashes without buttons. Never send the request yourself outside a flash
+  the owner expects.
 - `main/ui/ui_debug.h` lists the `ui` console overrides for showing screens in states the hardware is not in
   (bring-up builds only).
 - The shipping build's `diag` line (every 5 s on its console) ends with how much the chip has slept, in the last 5 s

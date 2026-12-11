@@ -1,0 +1,246 @@
+/*
+ * A doc's rendered Markdown (#lib/server/docs.ts), set for reading: the site's paper, ink and faces. The page sets the
+ * measure (its article is about 70 characters wide); everything in it, code and tables included, takes that width.
+ * Loaded by the docs pages only. The headings are the site's: the display serif for sections, Inter for subsections.
+ * The one accent is the device's emerald, under links and beside the section being read.
+ */
+.prose {
+	font-size: 1.0625rem;
+	line-height: 1.65;
+	color: var(--ink);
+	/* Long names (ESP32-S3-Touch-AMOLED-1.8, CONFIG_…) may break anywhere rather than push the page sideways */
+	overflow-wrap: break-word;
+}
+.prose p,
+.prose ul,
+.prose ol,
+.prose pre,
+.prose .table-scroll,
+.prose blockquote {
+	margin: 0 0 1.1em;
+}
+
+/* Sections: a rule above, the display face, room to breathe */
+.prose h2 {
+	margin: 3.25rem 0 1rem;
+	padding-top: 1.5rem;
+	border-top: 1px solid var(--rule);
+	font-family: var(--display-family);
+	font-weight: var(--display-weight);
+	font-size: calc(var(--display-scale-small) * clamp(1.75rem, 3vw, 2.125rem));
+	letter-spacing: var(--display-tracking-small);
+	line-height: 1.05;
+	text-wrap: balance;
+}
+.prose h3 {
+	margin: 2.25rem 0 0.6rem;
+	font-size: 1.1875rem;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	line-height: 1.3;
+	text-wrap: balance;
+}
+.prose h4 {
+	margin: 1.6em 0 0.4em;
+	font-size: 1.0625rem;
+	font-weight: 600;
+}
+/* A section straight after the title needs no rule to set it off */
+.prose > h2:first-child {
+	margin-top: 0;
+	padding-top: 0;
+	border-top: 0;
+}
+/* Jumps land clear of the fixed header (and, on phones, the docs bar under it) */
+.prose :is(h2, h3, h4) {
+	scroll-margin-top: var(--jump-offset, 96px);
+}
+.prose :is(h2, h3) code {
+	font-size: 0.8em;
+}
+
+/* Each heading's link to itself, for the pointer: shown when the heading is pointed at, faintly always on touch
+   screens. It is hidden from assistive technology and the Tab key (docs.ts), so a heading's name is its text alone. */
+.prose .anchor {
+	margin-left: 0.3em;
+	padding: 0 0.15em;
+	color: var(--ink-3);
+	font-family: var(--font-body);
+	font-weight: 400;
+	text-decoration: none;
+	opacity: 0;
+	transition: opacity 0.15s ease;
+}
+.prose :is(h2, h3, h4):hover .anchor {
+	opacity: 1;
+}
+.prose .anchor:hover {
+	color: var(--accent-ink);
+}
+@media (hover: none) {
+	.prose .anchor {
+		opacity: 0.45;
+	}
+}
+
+.prose a:not(.anchor) {
+	text-decoration-line: underline;
+	text-decoration-color: var(--device-mint);
+	text-decoration-thickness: 2px;
+	text-underline-offset: 0.2em;
+	transition: text-decoration-color 0.15s ease;
+}
+.prose a:not(.anchor):hover {
+	text-decoration-color: var(--ink);
+}
+
+.prose strong {
+	font-weight: 620;
+}
+
+/* Lists: base.css takes their markers away for the rest of the site */
+.prose ul,
+.prose ol {
+	padding-left: 1.4em;
+}
+.prose ul {
+	list-style: disc;
+}
+.prose ol {
+	list-style: decimal;
+}
+.prose li {
+	padding-left: 0.2em;
+}
+.prose li + li,
+.prose li > ul,
+.prose li > ol {
+	margin-top: 0.45em;
+}
+.prose li > ul,
+.prose li > ol {
+	margin-bottom: 0;
+}
+.prose li::marker {
+	color: var(--ink-3);
+}
+.prose ol > li::marker {
+	font-family: var(--font-mono);
+	font-size: 0.875em;
+}
+
+/* Code: Geist Mono. Inline on a light tint; blocks in the device's black */
+.prose code {
+	font-family: var(--font-mono);
+	font-size: 0.85em;
+	padding: 0.1em 0.35em;
+	border-radius: 5px;
+	background: rgb(13 13 12 / 0.06);
+	overflow-wrap: anywhere;
+}
+.prose pre {
+	padding: 16px 20px;
+	border-radius: var(--radius);
+	background: #151514;
+	color: #ecece6;
+	overflow-x: auto;
+	font-size: 0.875rem;
+	line-height: 1.6;
+	tab-size: 4;
+}
+.prose pre code {
+	padding: 0;
+	background: none;
+	font-size: inherit;
+	overflow-wrap: normal;
+}
+.prose pre::selection,
+.prose pre ::selection {
+	background: var(--device-mint);
+	color: var(--ink);
+}
+
+/* Tables: ruled, no boxes; a wide one scrolls in its own frame */
+.prose .table-scroll {
+	overflow-x: auto;
+}
+.prose table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 0.9375rem;
+	line-height: 1.5;
+}
+.prose th,
+.prose td {
+	padding: 10px 16px 10px 0;
+	border-bottom: 1px solid var(--rule);
+	text-align: left;
+	vertical-align: top;
+}
+.prose th:last-child,
+.prose td:last-child {
+	padding-right: 0;
+}
+.prose th {
+	border-bottom-color: var(--ink);
+	font-size: 0.8125rem;
+	font-weight: 600;
+	color: var(--ink-2);
+	white-space: nowrap;
+}
+/* Code in a table stays whole (0x15, test_formdec.c). On a phone, where a table has no width to spare, a path or URL
+   may wrap after a slash (the renderer marks those) rather than push the table past the screen's edge. */
+.prose td code {
+	white-space: nowrap;
+}
+@media (max-width: 759px) {
+	.prose table {
+		font-size: 0.875rem;
+	}
+	.prose th,
+	.prose td {
+		padding-right: 10px;
+	}
+	.prose td code {
+		white-space: normal;
+		overflow-wrap: normal;
+		font-size: 0.8em;
+	}
+}
+.prose th[align='center'],
+.prose td[align='center'] {
+	text-align: center;
+}
+
+.prose blockquote {
+	padding-left: 18px;
+	border-left: 2px solid var(--device-mint);
+	color: var(--ink-2);
+}
+.prose hr {
+	margin: 2.5em 0;
+	border: 0;
+	border-top: 1px solid var(--rule);
+}
+
+/* A screen still (the setup screen): framed as the device frames it, at about the size of the board itself */
+.prose img {
+	height: auto;
+}
+.prose img.screen {
+	width: min(240px, 62%);
+	margin: 0.4em 0;
+	border: 10px solid #0b0b0c;
+	border-radius: 30px / 26px;
+	background: #000;
+	box-shadow:
+		0 2px 4px rgb(13 13 12 / 0.12),
+		0 24px 48px -20px rgb(13 13 12 / 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.prose .anchor,
+	.prose a {
+		transition: none;
+	}
+}

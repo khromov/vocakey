@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+	<!--
+		The device's screens on this page are the VocaKey firmware's own, recorded frame by frame. Their icons are from
+		Font Awesome Free 6 by @fontawesome, https://fontawesome.com, licence https://fontawesome.com/license/free
+		(icons: CC BY 4.0). See NOTICE in https://github.com/khromov/vocakey.
+	-->
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+		<meta name="color-scheme" content="light only" />
+		<meta name="theme-color" content="#f3f3ef" />
+		<!-- The ICO (scripts/favicon.mjs) for browsers that take no SVG icon; the others prefer the SVG -->
+		<link rel="icon" href="%sveltekit.assets%/favicon.ico" sizes="32x32" />
+		<link rel="icon" href="%sveltekit.assets%/favicon.svg" type="image/svg+xml" />
+		<!-- Visit counts (Umami), on the live site only: not from local dev, previews or scripts/og*.mjs -->
+		<script
+			defer
+			src="https://u.khromov.se/u.js"
+			data-website-id="c761d39f-b404-4b74-b7f6-66bc1e948b2a"
+			data-domains="vocakey.dev"
+		></script>
+		%sveltekit.head%
+	</head>
+	<body data-sveltekit-preload-data="hover">
+		<div style="display: contents">%sveltekit.body%</div>
+	</body>
+</html>

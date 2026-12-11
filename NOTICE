@@ -70,8 +70,67 @@ Redistributing a binary requires retaining the following attributions.
     Icons: CC BY 4.0. Fonts: SIL Open Font License 1.1
     https://fontawesome.com/license/free
 
-The installer page's drawing of the device (web/index.html) uses Font Awesome
-Free icon outlines, under CC BY 4.0; the attribution is in the page's source.
+The website (web/, published at https://vocakey.dev/) shows the firmware's own screens,
+captured from the device, on its 3D model of the board and in its videos. Those
+screens carry the Google Sans Flex glyphs and Font Awesome icons above, under
+the same licences. The site also bundles the following.
+
+  three.js
+    Copyright (c) 2010-2026 three.js authors
+    MIT License
+    https://github.com/mrdoob/three.js
+
+  Svelte (the page's runtime)
+    Copyright (c) 2016-2026 Svelte Contributors
+    MIT License
+    https://github.com/sveltejs/svelte
+
+  SvelteKit (the page's router and start-up)
+    Copyright (c) 2020 SvelteKit contributors
+    MIT License
+    https://github.com/sveltejs/kit
+    It brings in devalue (Copyright (c) 2018-19 devalue contributors; MIT
+    License).
+
+  ESP Web Tools (the browser installer)
+    Copyright (c) ESPHome maintainers
+    Apache License 2.0
+    https://github.com/esphome/esp-web-tools
+    It brings in esptool-js (Copyright (c) Espressif Systems (Shanghai) CO LTD)
+    and Improv Wi-Fi's serial SDK, both Apache License 2.0; Material Web
+    (Copyright (c) Google, Inc.; Apache License 2.0); Lit (Copyright (c) Google
+    LLC; BSD 3-Clause License); pako (MIT License and zlib License); atob-lite
+    (MIT License); and tslib (0BSD).
+
+  Inter
+    Copyright 2016 The Inter Project Authors
+    SIL Open Font License 1.1
+    https://github.com/rsms/inter
+
+  Inter Tight
+    Copyright 2022 The Inter Project Authors
+    SIL Open Font License 1.1
+    https://github.com/rsms/inter-tight
+
+  Archivo
+    Copyright 2020 The Archivo Project Authors
+    SIL Open Font License 1.1
+    https://github.com/Omnibus-Type/Archivo
+
+  Anton
+    Copyright 2020 The Anton Project Authors
+    SIL Open Font License 1.1
+    https://github.com/googlefonts/AntonFont
+
+  Instrument Serif
+    Copyright 2022 The Instrument Serif Project Authors
+    SIL Open Font License 1.1
+    https://github.com/Instrument/instrument-serif
+
+  Geist Mono
+    Copyright 2024 The Geist Project Authors
+    SIL Open Font License 1.1
+    https://github.com/vercel/geist-font
 
 The AXP2101 register map used in main/pmic.c was derived from XPowersLib
 (MIT License, Copyright (c) 2022 lewis he) and the AXP2101 datasheet v1.4.

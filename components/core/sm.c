@@ -11,6 +11,14 @@ static bool ready_to_record(const sm_guards_t *g)
     return g->wifi_up && g->usb_mounted;
 }
 
+/* A press records only when what it records can go somewhere: idle stays
+ * idle without it (Send, Undo and the phrases need no upload), but the press
+ * gets the error tone and why, as a missing network does. */
+static bool can_record(const sm_guards_t *g)
+{
+    return ready_to_record(g) && !g->upload_refused;
+}
+
 /* A phrase, from a state with nothing in flight. It is typed and sent like a
  * dictation and a Send in one go, through ST_SENDING (whose return to idle
  * puts nothing on Undo's stack: the Send chord at its end has submitted it),
@@ -93,11 +101,11 @@ sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
 
     case ST_IDLE_READY:
         if (event == EV_BTN_PRESS) {
-            return ready_to_record(g) ? out(ST_RECORDING, ACT_REC_START)
-                                      : out(ST_IDLE_READY, ACT_HINT_NOT_READY);
+            return can_record(g) ? out(ST_RECORDING, ACT_REC_START)
+                                 : out(ST_IDLE_READY, ACT_HINT_NOT_READY);
         }
         if (event == EV_BTN_PRESS_QUIET) {
-            return ready_to_record(g) ? out(ST_RECORDING, ACT_REC_START) : ignore;
+            return can_record(g) ? out(ST_RECORDING, ACT_REC_START) : ignore;
         }
         /* Send and Undo act on the dictation that was just typed. Both need a
          * host still listening and something pending; with neither, the buttons
@@ -200,8 +208,8 @@ sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
          * broken device. So record if we can; if not, say why, as idle does.
          * The new recording resets the clip, so nothing needs discarding. */
         if (event == EV_BTN_PRESS) {
-            return ready_to_record(g) ? out(ST_RECORDING, ACT_REC_START)
-                                      : out(ST_ERROR, ACT_HINT_NOT_READY);
+            return can_record(g) ? out(ST_RECORDING, ACT_REC_START)
+                                 : out(ST_ERROR, ACT_HINT_NOT_READY);
         }
         /* A phrase as well, for the same reason. Not on an unprovisioned
          * device: its error screen is where it stays (EV_TIMEOUT below), and

@@ -96,18 +96,40 @@ orient_t config_orient_from_int(int value)
     }
 }
 
-static esp_err_t get_str(nvs_handle_t h, const char *key, char *out, size_t cap)
+/* A string field into out; `field` (CFGREAD_*) goes into *unreadable when the
+ * stored value is one this firmware cannot hold. An install from the browser
+ * keeps NVS, so it can hold what other firmware wrote under this namespace
+ * (TapTalk's, a later VocaKey's with more room). Such a value is not an error,
+ * which would stop the boot, and not "unset" either, which would put a default
+ * in its place: the caller learns which, and a save leaves it as it is
+ * (core/cfgread.h). In IDF 6.1.1 only a value longer than the field gets here
+ * (INVALID_LENGTH): a value of another type reads as not found, so as unset.
+ * TYPE_MISMATCH is taken the same way, should a later IDF report it. */
+static esp_err_t get_str(nvs_handle_t h, const char *key, char *out, size_t cap, unsigned field,
+                         unsigned *unreadable)
 {
     size_t len = cap;
     const esp_err_t err = nvs_get_str(h, key, out, &len);
-    if (err == ESP_ERR_NVS_NOT_FOUND) {
-        out[0] = '\0';
+    if (err == ESP_OK) {
         return ESP_OK;
     }
-    if (err != ESP_OK) {
-        out[0] = '\0';
+    out[0] = '\0';
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        return ESP_OK;
+    }
+    if (err == ESP_ERR_NVS_INVALID_LENGTH || err == ESP_ERR_NVS_TYPE_MISMATCH) {
+        ESP_LOGW(TAG, "stored %s unreadable (%s): not used, and kept as stored", key, esp_err_to_name(err));
+        *unreadable |= field;
+        return ESP_OK;
     }
     return err;
+}
+
+/* What save_locked() writes for a string field: nothing for one that could
+ * not be read and is still empty (cfgread_save_keeps). */
+static esp_err_t set_str(nvs_handle_t h, const char *key, const char *value, unsigned field, unsigned unreadable)
+{
+    return cfgread_save_keeps(unreadable, field, value) ? ESP_OK : nvs_set_str(h, key, value);
 }
 
 static esp_err_t save_locked(const app_config_t *cfg);
@@ -134,13 +156,26 @@ static esp_err_t load_locked(app_config_t *cfg)
     } else if (err != ESP_OK) {
         return err;
     } else {
-        err = get_str(h, K_SSID, cfg->wifi_ssid, sizeof(cfg->wifi_ssid));
-        if (err == ESP_OK) err = get_str(h, K_PASS, cfg->wifi_pass, sizeof(cfg->wifi_pass));
-        if (err == ESP_OK) err = get_str(h, K_KEY, cfg->api_key, sizeof(cfg->api_key));
-        if (err == ESP_OK) err = get_str(h, K_STT_URL, cfg->stt_url, sizeof(cfg->stt_url));
-        if (err == ESP_OK) err = get_str(h, K_STT_MODEL, cfg->stt_model, sizeof(cfg->stt_model));
-        if (err == ESP_OK) err = get_str(h, K_STT_LANG, cfg->stt_language, sizeof(cfg->stt_language));
-        if (err == ESP_OK) err = get_str(h, K_KBD_LAYOUT, cfg->kbd_layout, sizeof(cfg->kbd_layout));
+        unsigned un = 0;
+        err = get_str(h, K_SSID, cfg->wifi_ssid, sizeof(cfg->wifi_ssid), CFGREAD_SSID, &un);
+        if (err == ESP_OK) err = get_str(h, K_PASS, cfg->wifi_pass, sizeof(cfg->wifi_pass), CFGREAD_PASS, &un);
+        if (err == ESP_OK) err = get_str(h, K_KEY, cfg->api_key, sizeof(cfg->api_key), CFGREAD_KEY, &un);
+        if (err == ESP_OK) err = get_str(h, K_STT_URL, cfg->stt_url, sizeof(cfg->stt_url), CFGREAD_URL, &un);
+        if (err == ESP_OK) {
+            err = get_str(h, K_STT_MODEL, cfg->stt_model, sizeof(cfg->stt_model), CFGREAD_MODEL, &un);
+        }
+        if (err == ESP_OK) {
+            err = get_str(h, K_STT_LANG, cfg->stt_language, sizeof(cfg->stt_language), CFGREAD_LANG, &un);
+        }
+        if (err == ESP_OK) {
+            err = get_str(h, K_KBD_LAYOUT, cfg->kbd_layout, sizeof(cfg->kbd_layout), CFGREAD_LAYOUT, &un);
+        }
+        /* A key is for the endpoint it was stored with: with that endpoint
+         * unknown, it is not used, shown or saved anywhere else. */
+        cfg->unreadable = cfgread_withhold(un);
+        if (cfg->unreadable & CFGREAD_KEY) {
+            memset(cfg->api_key, 0, sizeof(cfg->api_key));
+        }
 
         /* Absent on a device provisioned before Send existed: fall back to a
          * bare Enter, and ignore a corrupt value the same way. */
@@ -163,7 +198,8 @@ static esp_err_t load_locked(app_config_t *cfg)
          * they always were. */
         uint32_t any_cert = 0;
         (void)nvs_get_u32(h, K_STT_ANY_CERT, &any_cert);
-        cfg->stt_insecure = any_cert != 0 && any_cert == endpoint_tag(config_stt_url(cfg));
+        cfg->stt_insecure = any_cert != 0 && !(cfg->unreadable & CFGREAD_URL) &&
+                            any_cert == endpoint_tag(config_stt_url(cfg));
 
         /* Absent on a device set up before the switch existed: asked first. */
         uint8_t unasked = 0;
@@ -196,7 +232,8 @@ static esp_err_t load_locked(app_config_t *cfg)
     char masked[24];
     config_mask_key(cfg->api_key, masked, sizeof(masked));
     ESP_LOGI(TAG, "ssid=%s stt_url=%s%s stt_model=%s language=%s layout=%s api_key=%s",
-             cfg->wifi_ssid[0] ? cfg->wifi_ssid : "<unset>", config_stt_url(cfg),
+             cfg->wifi_ssid[0] ? cfg->wifi_ssid : "<unset>",
+             cfg->unreadable & CFGREAD_URL ? "<unreadable>" : config_stt_url(cfg),
              cfg->stt_insecure ? " (any certificate)" : "", config_stt_model(cfg),
              cfg->stt_language[0] ? cfg->stt_language : "<auto>", config_kbd_layout(cfg), masked);
     return ESP_OK;
@@ -215,16 +252,19 @@ static esp_err_t save_locked(const app_config_t *cfg)
     nvs_handle_t h;
     ESP_RETURN_ON_ERROR(nvs_open(NS, NVS_READWRITE, &h), TAG, "open rw");
 
-    esp_err_t err = nvs_set_str(h, K_SSID, cfg->wifi_ssid);
-    if (err == ESP_OK) err = nvs_set_str(h, K_PASS, cfg->wifi_pass);
-    if (err == ESP_OK) err = nvs_set_str(h, K_KEY, cfg->api_key);
-    if (err == ESP_OK) err = nvs_set_str(h, K_STT_URL, cfg->stt_url);
-    if (err == ESP_OK) err = nvs_set_str(h, K_STT_MODEL, cfg->stt_model);
-    if (err == ESP_OK) err = nvs_set_str(h, K_STT_LANG, cfg->stt_language);
-    if (err == ESP_OK) err = nvs_set_str(h, K_KBD_LAYOUT, cfg->kbd_layout);
+    const unsigned un = cfg->unreadable;
+    esp_err_t err = set_str(h, K_SSID, cfg->wifi_ssid, CFGREAD_SSID, un);
+    if (err == ESP_OK) err = set_str(h, K_PASS, cfg->wifi_pass, CFGREAD_PASS, un);
+    if (err == ESP_OK) err = set_str(h, K_KEY, cfg->api_key, CFGREAD_KEY, un);
+    if (err == ESP_OK) err = set_str(h, K_STT_URL, cfg->stt_url, CFGREAD_URL, un);
+    if (err == ESP_OK) err = set_str(h, K_STT_MODEL, cfg->stt_model, CFGREAD_MODEL, un);
+    if (err == ESP_OK) err = set_str(h, K_STT_LANG, cfg->stt_language, CFGREAD_LANG, un);
+    if (err == ESP_OK) err = set_str(h, K_KBD_LAYOUT, cfg->kbd_layout, CFGREAD_LAYOUT, un);
     if (err == ESP_OK) err = nvs_set_u8(h, K_SENDKEY, (uint8_t)cfg->send_key);
     if (err == ESP_OK) err = nvs_set_u8(h, K_ORIENT, (uint8_t)config_orient_from_int(cfg->orientation));
-    if (err == ESP_OK) {
+    /* The switch is stored for the endpoint it was turned on for: with that
+     * endpoint kept unread, so is the switch. */
+    if (err == ESP_OK && !cfgread_save_keeps(un, CFGREAD_URL, cfg->stt_url)) {
         err = nvs_set_u32(h, K_STT_ANY_CERT, cfg->stt_insecure ? endpoint_tag(config_stt_url(cfg)) : 0);
     }
     if (err == ESP_OK) err = nvs_set_u8(h, K_UPD_UNASKED, cfg->update_unasked ? 1 : 0);

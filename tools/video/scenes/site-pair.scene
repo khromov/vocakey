@@ -1,0 +1,12 @@
+# The website's Bluetooth pairing: Settings, the Bluetooth page ready to pair, then a computer pairs. 4.6 s.
+# In demo mode nothing reaches the radio: the pairing is the scene's `bluetooth` and `bonded` lines.
+
+host usb
+bonded off
+bluetooth pairing
+
+0      state ready
+0.5    tap settings                 # the gear: the list opens
+1.4    tap 184 300                  # the Bluetooth card: "Ready to pair"
+3.0    bluetooth connected; bonded on; host bluetooth    # the computer pairs: "Connected"
+4.6    end

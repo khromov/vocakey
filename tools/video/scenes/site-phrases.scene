@@ -1,0 +1,10 @@
+# The website's saved quick texts: the Phrases list opens, a tap on the first, and it goes out. 5.2 s.
+# The phrases are demo mode's made-up ones (main/ui/ui_debug.h), never the stored ones. In demo mode a tap types
+# nothing: what the state machine would do with it (type the phrase, then strike Send) is the scene's `state` lines.
+
+0      state ready
+0.5    tap phrases                  # the speech bubble beside Settings: the list opens
+2.0    tap 184 188                  # the first card: "Run the tests and fix what fails"
++0.1   state sending                # typed, then Send: the main screen comes back saying so
++0.9   state ready
+5.2    end

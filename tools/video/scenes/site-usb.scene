@@ -1,0 +1,10 @@
+# The website's "plug it in": no computer, then a USB cable goes in and the line under Ready says so. 2.6 s.
+
+host none
+usb off
+bluetooth off
+bonded off
+
+0      state ready
+1.0    usb on; host usb             # the cable: USB power, and typing goes over USB
+2.6    end

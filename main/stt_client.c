@@ -472,6 +472,14 @@ static esp_err_t start_request(const app_config_t *config, const uint8_t *wav, s
         snprintf(s_error, sizeof(s_error), "Empty recording");
         return ESP_ERR_INVALID_ARG;
     }
+    /* The state machine records nothing then (core/sm.c), so this is the last
+     * word, for every caller: an endpoint or key that could not be read is
+     * never replaced by the default (core/cfgread.h). */
+    const char *refused = cfgread_upload_refusal(config->unreadable);
+    if (refused != NULL) {
+        snprintf(s_error, sizeof(s_error), "%s", refused);
+        return ESP_ERR_INVALID_STATE;
+    }
 
     if (s_transcript == NULL) {
         char *buf = heap_caps_malloc(STT_TRANSCRIPT_CAP + RAW_CAP + CONFIG_STT_URL_CAP, MALLOC_CAP_SPIRAM);
