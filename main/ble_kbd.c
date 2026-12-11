@@ -678,11 +678,25 @@ bool ble_kbd_send_report(uint8_t mod, uint8_t key)
     return esp_hidd_dev_input_set(s_hid, 0, REPORT_ID_KBD, report, sizeof(report)) == ESP_OK;
 }
 
+#if !CONFIG_VOCAKEY_ENABLE_HID
+/* For ble_kbd_probe(): the hold as it was last asked for, and how often. */
+static volatile bool s_keying;
+static volatile uint32_t s_keying_holds, s_keying_releases;
+#endif
+
 void ble_kbd_keying(bool on)
 {
     if (!s_started) {
         return;
     }
+#if !CONFIG_VOCAKEY_ENABLE_HID
+    s_keying = on;
+    if (on) {
+        s_keying_holds = s_keying_holds + 1;
+    } else {
+        s_keying_releases = s_keying_releases + 1;
+    }
+#endif
     /* Either refuses when the controller is not up or has no modem sleep
      * (ESP_ERR_INVALID_STATE, ESP_ERR_NOT_SUPPORTED): nothing to hold then. */
     if (on) {
@@ -692,6 +706,26 @@ void ble_kbd_keying(bool on)
         (void)esp_bt_sleep_enable();
     }
 }
+
+#if !CONFIG_VOCAKEY_ENABLE_HID
+void ble_kbd_probe(ble_kbd_probe_t *out)
+{
+    *out = (ble_kbd_probe_t){.held = s_keying, .holds = s_keying_holds, .releases = s_keying_releases};
+    if (!s_started) {
+        return;
+    }
+    out->asleep = esp_bt_controller_is_sleeping();
+    struct ble_gap_conn_desc d;
+    const uint16_t conn = s_conn;
+    if (conn != BLE_HS_CONN_HANDLE_NONE && ble_gap_conn_find(conn, &d) == 0) {
+        out->connected = true;
+        out->itvl      = d.conn_itvl;
+        out->latency   = d.conn_latency;
+        out->timeout   = d.supervision_timeout;
+        out->map_ok    = ble_hs_hci_read_chan_map(conn, out->map) == 0;
+    }
+}
+#endif
 
 bool ble_kbd_bonded(void)
 {
@@ -769,6 +803,9 @@ ble_kbd_status_t ble_kbd_status(void) { return BLE_KBD_OFF; }
 bool ble_kbd_bonded(void) { return false; }
 bool ble_kbd_send_report(uint8_t mod, uint8_t key) { (void)mod; (void)key; return false; }
 void ble_kbd_keying(bool on) { (void)on; }
+#if !CONFIG_VOCAKEY_ENABLE_HID
+void ble_kbd_probe(ble_kbd_probe_t *out) { *out = (ble_kbd_probe_t){0}; }
+#endif
 void ble_kbd_open_pairing(void) {}
 void ble_kbd_forget_all(void) {}
 

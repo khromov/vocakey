@@ -1,9 +1,10 @@
-# Bring-up builds only: the measurement harness's console commands, and the canned dictation `stt bench` uploads
-# (perf_bench.h, test/device/README.md). The shipping build has neither.
+# Bring-up builds only: the measurement harness's console commands, the canned dictation `stt bench` uploads
+# (perf_bench.h, test/device/README.md), and the counters behind `radio` (radio_probe.h). The shipping build has none
+# of them.
 set(harness_srcs)
 set(harness_files)
 if(NOT CONFIG_VOCAKEY_ENABLE_HID)
-    set(harness_srcs "perf_bench.c")
+    set(harness_srcs "perf_bench.c" "radio_probe.c")
     set(harness_files "../test/device/bench_speech.wav")
 endif()
 
@@ -68,3 +69,13 @@ idf_component_register(
 # core/cleanup.c it keeps the two flags ESP-IDF adds with -Os (-freorder-blocks, -mno-target-align): the screens' frame
 # times and Halo's `bench` measured no slower with them.
 set_source_files_properties("ui/ui.cpp" PROPERTIES COMPILE_OPTIONS "-O2")
+
+# `radio` (radio_probe.c, bring-up builds) counts the radios' wake-ups, the packets between the Bluetooth host and
+# the controller and the I2C transfers by standing in front of these calls: the linker sends each to its __wrap_ there, which
+# counts and passes it on. A shipping build links them as they are.
+if(NOT CONFIG_VOCAKEY_ENABLE_HID)
+    target_link_options(${COMPONENT_LIB} INTERFACE
+        "-Wl,--wrap=esp_phy_enable" "-Wl,--wrap=esp_phy_disable" "-Wl,--wrap=esp_vhci_host_send_packet"
+        "-Wl,--wrap=ble_transport_to_hs_evt_impl" "-Wl,--wrap=ble_transport_to_hs_acl_impl"
+        "-Wl,--wrap=i2c_master_transmit" "-Wl,--wrap=i2c_master_transmit_receive")
+endif()

@@ -45,6 +45,7 @@ extern "C" {
 #include "pmic.h"
 #include "provisioning.h"
 #include "qrcode.h"
+#include "radio_probe.h"
 #include "sleep_gate.h"
 }
 #if !CONFIG_VOCAKEY_ENABLE_HID
@@ -614,6 +615,7 @@ static void worker_task(void *) {
   halo_command("stt", perf_stt_command);
   halo_command("kbd", perf_kbd_command);
   halo_command("sleep", sleep_gate_command);  // the chip's sleep while the screen is dark (sleep_gate.h)
+  halo_command("radio", radio_probe_command);  // what the radios and the network do to it (radio_probe.h)
 #endif
 
   HaloConfig cfg;

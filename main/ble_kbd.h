@@ -88,6 +88,22 @@ bool ble_kbd_send_report(uint8_t mod, uint8_t key);
  * go out. From the typing task, around each operation. */
 void ble_kbd_keying(bool on);
 
+#if !CONFIG_VOCAKEY_ENABLE_HID
+/* A bring-up build's `radio` (radio_probe.h): the link's parameters as they
+ * are now, in the stack's units (1.25 ms, events, 10 ms), and whether the
+ * controller may sleep: held awake for keys or not, how often it was held and
+ * let go, and whether it is asleep at this moment. */
+typedef struct {
+    bool connected;
+    uint16_t itvl, latency, timeout;
+    bool held, asleep;
+    uint32_t holds, releases;
+    bool map_ok;    /* the channel map was read: one HCI command, which wakes the controller */
+    uint8_t map[5]; /* 37 data channels, bit 0 of map[0] first */
+} ble_kbd_probe_t;
+void ble_kbd_probe(ble_kbd_probe_t *out);
+#endif
+
 /* Opens the pairing window for BLE_PAIR_WINDOW_S from now, even with hosts
  * already paired, and advertises as discoverable straight away -- or, if a host
  * is connected, as soon as it disconnects, if the window is still open then.
