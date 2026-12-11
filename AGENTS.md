@@ -193,6 +193,12 @@ root. A patch that stops applying fails the build and names itself.
 - "Quiet" is the state in which a sleep can happen. A task that wakes by the clock more often than every 8 ms stops
   the sleep altogether, and every other periodic wake-up costs one: periodic work waits for an event while quiet
   (`ui_quiet()`, `hw_button_quiet()`, `orient_quiet()` are told when), or its comment says what it costs.
+- A wait by the clock that stays while quiet ends on the quiet's grid, never "a period from now": the tick count's
+  multiples of `QUIET_GRID_MS` (200 ms, `sleep_gate.h`), through `core/quietgrid.c` (`quietgrid_wait()` and its
+  variants; `sleep_gate_is_quiet()` says when). Its period is a multiple of the grid's. Every task's wait then ends
+  on the same tick and the chip wakes once for all of them: five times a second, for PWR, and no more. Halo's own two
+  waits are timed the same way (`halo_wait_fn()`, patch 0016). What only a lit screen shows is not read while quiet
+  and is read again as the quiet ends (`halo_battery_pause()`, the worker's `info_refresh()`).
 - An enabled driver holds a lock of its own (I2S, the display's SPI bus, I2C during a transfer, the radios while
   on). `sleep locks` on a bring-up console says who holds what. USB does not run in the sleep, and nothing on USB
   can wake the chip: that is why a computer on the cable keeps it awake.

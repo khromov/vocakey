@@ -340,7 +340,8 @@ goes by its level. What is still not as it was before the sleep existed:
   after that the cable is taken for a charger's: power alone does not keep
   the chip awake. The power chip has no interrupt line to the ESP32, so the
   state machine asks it twice a second, and new power is noticed up to half
-  a second late.
+  a second late (0.6 s while quiet, when its looks are 0.4 and 0.6 s apart
+  in turn: "One grid", below).
 - **No computer has just shown on the bus.** A request (SETUP), the keyboard
   configured or let go of, a reset of the bus: each keeps the chip up for the
   same 5 s, and the next renews them. TinyUSB says so from its interrupt
@@ -364,8 +365,8 @@ been without power since. A cable pulled out leaves the USB stack saying
 finds no power is not believed either: a host configures a keyboard once, so
 a flag cleared by a reading that was wrong (a dip, a read that failed, a
 reading from the moment before the plug) would stay cleared, and the chip
-would sleep under a computer that is polling it. Two readings in a row, half
-a second apart, are an unplug, and they are counted from the moment the
+would sleep under a computer that is polling it. Two readings in a row,
+about half a second apart, are an unplug, and they are counted from the moment the
 computer configured the keyboard: a reading from before that is of a cable
 this computer was not yet on, and counted, one more stale reading after it
 would let go of a computer that had only just arrived (`sleepgate_host_t` in
@@ -412,13 +413,45 @@ no task is due for 8 ms and nobody holds a power-management lock:
   |---|---|---|
   | BOOT (`hw_button.c`) | polled every 5 ms | its interrupt, which also wakes the chip; polled again from there until the press is over |
   | The UI worker (`ui.cpp`) | every 5 ms | waits for a job; looks round once a second |
+  | Its look at the network, the host and the Bluetooth store | twice a second | not at all: again as the quiet ends |
   | The dark screen's frames (Halo) | 15 a second | 1 a second, and at once for whatever lights the screen |
-  | The power chip, for PWR and the battery (Halo) | every 120 ms | every 200 ms |
+  | The power chip, for PWR (Halo) | every 120 ms | every 200 ms |
+  | The power chip, for the battery (Halo) | 5 registers every 2 s, and a frame for each new reading | not at all: read again as the quiet ends, before the screen lights |
   | Automatic rotation (`orient.c`) | 5 reads a second | 1 a second |
-  | The state machine's tick | twice a second | the same: it is what watches the cable |
+  | The state machine's tick | twice a second | twice a second, 0.4 and 0.6 s apart in turn: it is what watches the cable |
+  | The `diag` line | every 5 s | every 5 s |
 
-  The capture task already waits while the path sleeps, and the `diag` line
-  comes every 5 s as ever. Nothing else in the firmware wakes by the clock.
+  The capture task already waits while the path sleeps.
+
+- **One grid.** A timer that runs out while the chip sleeps is a wake-up of
+  its own: the chip comes up, runs one task for a fraction of a millisecond
+  and goes down again. Waits that each ran "a period from now" ended wherever
+  their task had started them, ten or so a second in all. Every wait in the
+  Quiet column now ends on the tick count's multiples of 200 ms instead
+  (`core/quietgrid.c`, in `test_quietgrid.c`; `QUIET_GRID_MS`,
+  `sleep_gate.h`), which is the same tick for every task: PWR at each, the
+  frame, the worker and Automatic rotation at each whole second, the `diag`
+  line at every fifth, and the state machine's tick at the grid point nearest
+  each half second (600 and 400 ms apart in turn, so what it counts in ticks
+  keeps its length). The firmware's own timers then wake the chip five times
+  a second, whichever tasks are due. Halo's two waits are timed by the
+  firmware for that (`halo_wait_fn()`, patch `0016`), and a look at the power
+  chip that the grid brings is never left out as too soon after the last, so
+  a press of PWR still waits 200 ms at most.
+
+  With `CONFIG_VOCAKEY_QUIET_RIDE` (off by default, not measured) the look at
+  the power chip is also taken whenever the chip has woken for something else
+  and the last look is 100 ms old, and the next is due 200 ms after it or at
+  the grid point that falls in the second half of those: a look that would
+  have ended a sleep of its own rides on a radio's wake-up. The other waits
+  stay on the grid.
+
+  What else wakes the chip by the clock is not the firmware's own: the
+  radios (below), and lwIP's timers, once a second each for ARP, DHCP and
+  IPv6's neighbours, and every 250 ms for TCP while a connection is open or
+  in TIME_WAIT, which the one a dictation closes is for two minutes
+  afterwards [from the code, not measured: `radio` on a bring-up console
+  counts them, `test/device/README.md`].
 
 **What wakes it.**
 
@@ -451,8 +484,9 @@ no task is due for 8 ms and nobody holds a power-management lock:
   cannot take the core.
   Not tried with a finger: nobody was at the board.
 - **PWR** has no line to the chip (the power chip's interrupt ends at the IO
-  expander). It is asked every 200 ms while quiet: a press is noticed up to
-  200 ms after the power chip latches it, where it was 150.
+  expander). It is asked every 200 ms while quiet, at every point of the
+  grid above: a press is noticed up to 200 ms after the power chip latches
+  it, where it was 150.
 - **Wi-Fi and Bluetooth**, each for its own beacons and connection events,
   and **every timer**: a sleep ends when the next one is due.
 
@@ -773,8 +807,9 @@ sensors are off (CTRL7 = 0: about 15 µA instead of 133 µA at 62.5 Hz, the
 configuration kept) and nothing reads it. Switched on, its first good sample
 takes 3 ms plus three samples (51 ms); the first read comes a 200 ms poll later.
 While the board is quiet (the screen dark, the chip free to sleep) it is read
-once a second instead of five times: a turn is then followed after three
-seconds, and from the moment the screen lights as fast as ever (0.6 s).
+once a second instead of five times, at the whole seconds of the quiet's
+grid: a turn is then followed after three seconds, and from the moment the
+screen lights as fast as ever (0.6 s).
 
 ## USB, the console, and reflashing
 
