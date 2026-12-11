@@ -403,7 +403,7 @@ describe('the settings file, from before profiles (version 1)', () => {
     const r = v1();
     if (!('file' in r)) throw new Error(r.error);
     expect(r.file.profiles).toEqual([
-      { name: '', url: 'https://stt.example.com/v1/audio/transcriptions', model: 'whisper-1', lang: 'de', key: 'sk-file-1', insecure: true },
+      { name: null, url: 'https://stt.example.com/v1/audio/transcriptions', model: 'whisper-1', lang: 'de', key: 'sk-file-1', insecure: true },
     ]);
     expect(r.file.inUse).toBe(0);
   });
@@ -419,8 +419,8 @@ describe('the settings file, from before profiles (version 1)', () => {
     }
   });
 
-  test('a name in one is not read: version 1 had none', () => {
+  test('a name in one is not read: version 1 had none, and profile 1 keeps the one it has', () => {
     const r = v1((f) => (f.transcription.name = 'n'.repeat(99)));
-    expect('file' in r && r.file.profiles[0]!.name).toBe('');
+    expect('file' in r && r.file.profiles[0]!.name).toBe(null);
   });
 });

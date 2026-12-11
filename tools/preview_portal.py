@@ -512,33 +512,52 @@ class Handler(BaseHTTPRequestHandler):
         return self.json(403, b'{"error":"pin","left":%d}' % left)
 
     def save(self, d: Device, data: bytes):
-        """post_save(): the same checks, in the same order, with the same words."""
+        """post_save(): the same checks, in the same order, with the same words (save_refusal() in provisioning.c)."""
         f = {k: form_get(data, k) for k in FIELD_CAP}
-        too_long = [("ssid", "The network name is too long."),
-                    ("pass", "The Wi-Fi password is too long.")]
-        for k, s in enumerate(SUFFIX):
-            # A slot whose endpoint the form leaves empty is deleted: nothing else of it is read
-            if k and f[f"url{s}"] == "":
-                continue
-            say_k = f"Profile {k + 1}: " if k else ""
-            too_long += [(f"key{s}", say_k + "The API key is too long."),
-                         (f"url{s}", say_k + "The endpoint is too long."),
-                         (f"model{s}", say_k + "The model name is too long."),
-                         (f"lang{s}", say_k + "The language code is too long."),
-                         (f"pname{s}", f"Profile {k + 1}: The name is too long."),
-                         (f"clearkey{s}", "The form arrived malformed."),
-                         (f"insecure{s}", "The form arrived malformed.")]
-        too_long += [("layout", "The form arrived malformed."), ("clearpass", "The form arrived malformed."),
-                     ("unasked", "The form arrived malformed."), ("prof", "The form arrived malformed.")]
-        for k, msg in too_long:
-            if f[k] is False:
-                return self.text(400, msg)
-        if f["prof"] is not None and not re.fullmatch(rf"[0-{PROFILES - 1}]", f["prof"]):
-            return self.text(400, "The form arrived malformed.")
+        old = d.cfg
+        # Each profile: named by its endpoint field (absent: a page from before profiles, and it stays as stored),
+        # deleted by an empty one (not profile 0, which always exists); only a kept one's other fields are read
+        named = [f[f"url{s}"] is not None for s in SUFFIX]
+        kept = [named[k] and not (k and f[f"url{s}"] == "") for k, s in enumerate(SUFFIX)]
+
+        def too_long(k):  # prof_too_long()
+            s, say_k = SUFFIX[k], f"Profile {k + 1}: " if k else ""
+            for field, msg in ((f"key{s}", "The API key is too long."), (f"url{s}", "The endpoint is too long."),
+                               (f"model{s}", "The model name is too long."),
+                               (f"lang{s}", "The language code is too long.")):
+                if f[field] is False:
+                    return say_k + msg
+            return f"Profile {k + 1}: The name is too long." if f[f"pname{s}"] is False else None
+
+        def invalid(k):  # prof_invalid()
+            s, say_k = SUFFIX[k], f"Profile {k + 1}: " if k else ""
+            url, model, lang, key = f[f"url{s}"] or "", f[f"model{s}"] or "", f[f"lang{s}"] or "", f[f"key{s}"]
+            if not url or not printable(url) or "@" in url or not url.startswith(("https://", "http://")):
+                return say_k + "The endpoint must be an http:// or https:// address, with no spaces or @."
+            if key and not printable(key):
+                return say_k + "The API key must have no spaces."
+            if not model or not printable(model):
+                return say_k + "Enter a model name, with no spaces."
+            if not printable(lang):
+                return say_k + "The language code must have no spaces, as in en or pt."
+            if any(b < 0x20 or b == 0x7F for b in (f[f"pname{s}"] or "").encode("latin-1")):
+                return f"Profile {k + 1}: The name must be on one line."
+            return None
+
+        if f["ssid"] is False:
+            return self.text(400, "The network name is too long.")
+        if f["pass"] is False:
+            return self.text(400, "The Wi-Fi password is too long.")
+        if too_long(0):
+            return self.text(400, too_long(0))
         # The device's own preferences: only from an imported settings file, and then all five.
         prefs = {k: form_uint(f[k], top) for k, top in PREFS_MAX.items()}
         sent = [v for v in prefs.values() if v is not None]
-        if (any(v is False for v in sent) or len(sent) not in (0, len(PREFS_MAX))
+        prof = form_uint(f["prof"], PROFILES - 1)
+        if (f["layout"] is False or f["clearpass"] is False or f["unasked"] is False or prof is False
+                or any(kept[k] and (f[f"clearkey{s}"] is False or f[f"insecure{s}"] is False)
+                       for k, s in enumerate(SUFFIX))
+                or any(v is False for v in sent) or len(sent) not in (0, len(PREFS_MAX))
                 or (sent and prefs["dim"] not in (0, 15, 30, 60, 300))):  # ui_prefs_dim_offered()
             return self.text(400, "The form arrived malformed.")
         phrases = [f[f"ph{i}"] for i in range(PHRASES_MAX)]  # core/phrases.c: phrases_from_form()
@@ -551,39 +570,30 @@ class Handler(BaseHTTPRequestHandler):
             return self.text(400, f"The phrases take {pct}% of their space. Shorten them to save.")
         if not f["ssid"]:
             return self.text(400, "Enter the name of the Wi-Fi network.")
-        # Each profile: kept as stored when the form leaves its endpoint out (a page from before profiles), deleted
-        # when the endpoint is empty (not profile 0, which always exists), else checked as profile 0 always was
-        old = d.cfg
+        if invalid(0):
+            return self.text(400, invalid(0))
+        if f["layout"] and f["layout"] not in layouts():
+            return self.text(400, "This firmware does not have that keyboard layout.")
+        for k in range(1, PROFILES):
+            if kept[k] and (too_long(k) or invalid(k)):
+                return self.text(400, too_long(k) or invalid(k))
         new_profiles = []
         for k, s in enumerate(SUFFIX):
-            url = f[f"url{s}"]
-            if url is None and k:
+            if not named[k]:
                 new_profiles.append(dict(old["profiles"][k]))
                 continue
-            if url == "" and k:
+            if not kept[k]:
                 new_profiles.append(dict(NO_PROFILE))
                 continue
-            say_k = f"Profile {k + 1}: " if k else ""
-            url, model, lang, key = url or "", f[f"model{s}"] or "", f[f"lang{s}"] or "", f[f"key{s}"]
-            raw_name = (f[f"pname{s}"] or "").encode("latin-1")
-            if not url or not printable(url) or "@" in url or not url.startswith(("https://", "http://")):
-                return self.text(400, say_k + "The endpoint must be an http:// or https:// address, with no spaces or @.")
-            if key and not printable(key):
-                return self.text(400, say_k + "The API key must have no spaces.")
-            if not model or not printable(model):
-                return self.text(400, say_k + "Enter a model name, with no spaces.")
-            if not printable(lang):
-                return self.text(400, say_k + "The language code must have no spaces, as in en or pt.")
-            if any(b < 0x20 or b == 0x7F for b in raw_name):
-                return self.text(400, f"Profile {k + 1}: The name must be on one line.")
+            url, key, name = f[f"url{s}"], f[f"key{s}"], f[f"pname{s}"]
             new_profiles.append({
-                "name": raw_name.decode("utf-8", "replace"), "url": url, "model": model, "lang": lang,
+                # A page from before profiles has no name field: the stored name stays
+                "name": old["profiles"][k]["name"] if name is None else name.encode("latin-1").decode("utf-8", "replace"),
+                "url": url, "model": f[f"model{s}"], "lang": f[f"lang{s}"] or "",
                 # Empty keeps the slot's stored key, unless the page asked for it to go
                 "key": key or ("" if f[f"clearkey{s}"] else old["profiles"][k]["key"]),
                 "insecure": int(f[f"insecure{s}"] == "1" and url.startswith("https://"))})
-        if f["layout"] and f["layout"] not in layouts():
-            return self.text(400, "This firmware does not have that keyboard layout.")
-        prof = old["prof"] if f["prof"] is None else int(f["prof"])
+        prof = old["prof"] if prof is None else prof
         new = dict(FRESH, ssid=f["ssid"], layout=f["layout"] or "", unasked=old_unasked(d, f["unasked"]),
                    profiles=new_profiles, prof=prof if new_profiles[prof]["url"] else 0)
         try:

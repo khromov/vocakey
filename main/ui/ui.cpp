@@ -172,7 +172,8 @@ static uint32_t phrase_seen;
 
 // ---------- The transcription profiles, for Settings, Transcription: which exist, and what each is called ----------
 // The worker reads them from the store whenever it reads the stored settings, and hands the screens their names and a
-// line under each (the endpoint's host, or the model when the host is the name already); never a key. Which one is
+// line under each (the endpoint's host, or the model when the host is the name already, and the language); never a
+// key. Which one is
 // in use is Info's. No initialisers: zeroed, so in .bss, which is PSRAM
 struct ProfileList {
   unsigned used;  // bit k: profile k exists
@@ -505,7 +506,11 @@ static void profiles_refresh() {
     char host[sizeof(n.sub[0])];
     sttprof_title(k, p.name, url, n.title[k], sizeof(n.title[k]));
     sttprof_host(url, host, sizeof(host));
-    strlcpy(n.sub[k], strcmp(host, n.title[k]) ? host : config_stt_model(&p), sizeof(n.sub[k]));
+    // The host, or the model when the host is the title already; and the language, if one is set: two profiles of one
+    // service that differ only in it are then told apart
+    const char *what = strcmp(host, n.title[k]) ? host : config_stt_model(&p);
+    strlcpy(n.sub[k], what, sizeof(n.sub[k]));  // cut to fit, as the card cuts it again to its width
+    if (p.language[0]) strlcat(n.sub[k], ", ", sizeof(n.sub[k])), strlcat(n.sub[k], p.language, sizeof(n.sub[k]));
     n.used |= 1u << k;
   }
   memset(&p, 0, sizeof(p));
@@ -1073,6 +1078,11 @@ extern "C" void ui_phrases_changed(void) {
   // Not job(): in demo mode too. Reading them only changes the list the screen shows outside demo mode, and a demo
   // that ignored the save would leave the old list up after it
   __atomic_fetch_or(&jobs, JOB_PHRASES, __ATOMIC_RELAXED);
+}
+
+extern "C" void ui_settings_changed(void) {
+  // Not job(), as for the phrases: the worker reads the store in demo mode too, and the screens take it when it ends
+  __atomic_fetch_or(&jobs, JOB_INFO, __ATOMIC_RELAXED);
 }
 
 extern "C" uint8_t ui_pwr_event(void) {

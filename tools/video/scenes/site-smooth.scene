@@ -6,7 +6,7 @@
 0.4    tap settings                 # the gear: the list opens
 1.2    fling up 2600 220            # a flick: the list flies to its end and settles back
 2.5    fling down 2600 300          # and back up to its top
-3.5    drag 184 330 184 200 0.35    # the list up a little: Keyboard into reach
+3.5    drag 184 330 184 88 0.6      # the list up two cards: Keyboard into reach (Transcription is above it)
 4.1    tap 184 282                  # Keyboard: the layout picker
 4.9    fling up 2600 220            # the layouts fly past
 6.3    fling down 2600 300          # and back

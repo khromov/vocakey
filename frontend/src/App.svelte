@@ -195,7 +195,11 @@
       notes.push(`The file is from ${f.device}; this device is ${stored.id}.`);
     // The profiles as the form will have them: the file's, and (from a file of one service) the rest as they are
     const next = profiles.map((p, k) =>
-      k < f.profiles.length ? (f.profiles[k] ? { ...f.profiles[k]!, used: true } : unused()) : { ...p },
+      k < f.profiles.length
+        ? f.profiles[k]
+          ? { ...f.profiles[k]!, name: f.profiles[k]!.name ?? p.name, used: true }
+          : unused()
+        : { ...p },
     );
     const several = next.filter((p) => p.used).length > 1;
     if (f.profiles.length == 1 && several)
@@ -318,6 +322,13 @@
   }
 
   function save(e: SubmitEvent) {
+    // The settings the form starts from have not come (the hotspot's /config failed, or has not answered yet): the
+    // form holds the defaults, and a save would put them over what is stored, the endpoints included. Not sent.
+    if (!stored) {
+      e.preventDefault();
+      saveError = 'The device’s settings have not loaded, so saving now could undo them. Reload the page, then save.';
+      return;
+    }
     // Phrases over their space: the device would refuse the save, so it is not sent.
     if (phrasesLoaded && used(phrases) > DEVICE.phrasesBytes) {
       e.preventDefault();
@@ -586,7 +597,7 @@
       <p class="err" id="ee" role="alert">{eraseError}</p>
     </form>
     <p class="n">
-      The API key and endpoint are stored unencrypted. Anyone with this device and a USB cable can read them. Erase
+      The API keys and endpoints are stored unencrypted. Anyone with this device and a USB cable can read them. Erase
       them before you lend it.
     </p>
     {#if lan}

@@ -134,6 +134,9 @@ static void apply_config(void)
 {
     hid_kbd_set_layout(config_kbd_layout(&s_cfg));
     orient_set_mode(s_cfg.orientation);
+    /* The screens show some of it (the transcription profile in use, on the
+     * main screen): they read it again now. */
+    ui_settings_changed();
     /* A save from an imported settings file brings the preferences set on
      * the device itself too: the screens own them, and take them here, with
      * the rest of the save, never halfway through a dictation. */

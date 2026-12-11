@@ -40,6 +40,8 @@
   const many = $derived(profiles.filter((p) => p.used).length > 1);
 
   let showKey = $state(Array.from({ length: DEVICE.profiles }, () => false));
+  // Added again here after a Remove: its stored key goes with the save (clearkey), so the field has none to delete
+  let fresh = $state(Array.from({ length: DEVICE.profiles }, () => false));
   let tabs: HTMLButtonElement[] = $state([]);
   let firsts: HTMLInputElement[] = $state([]);
   let adds: HTMLButtonElement[] = $state([]);
@@ -51,6 +53,7 @@
   /** The form was filled from elsewhere (the device, a file): its endpoints are the ones the switches vouch for. */
   export function synced() {
     certHosts = profiles.map((p) => tlsHost(p.url));
+    fresh = fresh.map(() => false);
   }
 
   function endpointEdited(k: number) {
@@ -87,6 +90,7 @@
     flushSync(() => {
       profiles[k] = added(DEVICE);
       certHosts[k] = tlsHost(DEVICE.url);
+      fresh[k] = true;
     });
     firsts[k].focus();
   }
@@ -248,12 +252,14 @@
         >
       </div>
       <p class="h" id="kh{s}">
-        {hasKey[k] ? 'Clear the field to delete the stored key.' : 'Not needed by most local servers.'}
+        {hasKey[k] && !fresh[k] ? 'Clear the field to delete the stored key.' : 'Not needed by most local servers.'}
       </p>
       <!-- Which one the device uses: said only once there is a choice. -->
       {#if prof == k}
         {#if many}<p class="h pq" id="pq{k}">
-            In use on the device.{k ? ' To remove it, put another profile in use first.' : ''}
+            {profChanged ? 'In use from the next save.' : 'In use on the device.'}{k
+              ? ' To remove it, put another profile in use first.'
+              : ''}
           </p>{/if}
       {:else}
         <div class="pb">

@@ -423,11 +423,21 @@ static esp_err_t send_config(httpd_req_t *req)
      * phrases out, and a page that then saved would delete them. */
     struct {
         phrases_t ph;
-        stt_profile_t prof;
+        stt_profile_t prof[CONFIG_PROFILES];
     } *sc = scratch(sizeof(*sc));
     if (sc == NULL) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "The device is out of memory. Try again.");
         return ESP_OK;
+    }
+    /* The profiles too, all of them: one sent as empty would read as no
+     * profile, and the page's next save would delete it. */
+    for (int k = 0; k < CONFIG_PROFILES; k++) {
+        if (config_load_profile(k, &sc->prof[k], NULL) != ESP_OK) {
+            memset(sc, 0, sizeof(*sc));
+            free(sc);
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "The device could not read its settings. Try again.");
+            return ESP_OK;
+        }
     }
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -454,21 +464,21 @@ static esp_err_t send_config(httpd_req_t *req)
     httpd_resp_sendstr_chunk(req, flags);
     /* "profiles":[{...} x4]: profile 0's endpoint and model empty when it was
      * never given any (the page shows the defaults); another's endpoint empty
-     * when it does not exist. One at a time, wiped after: each holds a key. */
+     * when it does not exist, or is too long for this firmware (a save leaves
+     * such a one stored: save_form). Each wiped once sent: it holds a key. */
     httpd_resp_sendstr_chunk(req, ",\"profiles\":[");
     for (int k = 0; k < CONFIG_PROFILES; k++) {
-        (void)config_load_profile(k, &sc->prof, NULL); /* failure leaves it empty: "none" */
+        const stt_profile_t *p = &sc->prof[k];
         httpd_resp_sendstr_chunk(req, k ? ",{" : "{");
-        send_cfg_field(req, "name", sc->prof.name);
-        send_cfg_field(req, "url", sc->prof.url);
-        send_cfg_field(req, "model", sc->prof.model);
-        send_cfg_field(req, "lang", sc->prof.language);
-        send_cfg_field(req, "key", sc->prof.key);
+        send_cfg_field(req, "name", p->name);
+        send_cfg_field(req, "url", p->url);
+        send_cfg_field(req, "model", p->model);
+        send_cfg_field(req, "lang", p->language);
+        send_cfg_field(req, "key", p->key);
         char pf[40];
-        snprintf(pf, sizeof(pf), "\"insecure\":%d,\"has_key\":%d}", sc->prof.insecure ? 1 : 0,
-                 sc->prof.key[0] ? 1 : 0);
+        snprintf(pf, sizeof(pf), "\"insecure\":%d,\"has_key\":%d}", p->insecure ? 1 : 0, p->key[0] ? 1 : 0);
         httpd_resp_sendstr_chunk(req, pf);
-        memset(&sc->prof, 0, sizeof(sc->prof));
+        memset(&sc->prof[k], 0, sizeof(sc->prof[k]));
     }
     httpd_resp_sendstr_chunk(req, "]");
     send_phrases(req, &sc->ph);
@@ -1140,18 +1150,35 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
      * endpoint, and that key was for another one (core/cfgread.h). */
     cfg.unreadable = cfgread_page_keeps(s_stored.unreadable, kept);
     for (int k = 0; k < CONFIG_PROFILES; k++) {
-        const prof_sent_t *s = &sc->sent[k];
-        if (!prof_kept(k, s)) {
+        prof_sent_t *s = &sc->sent[k];
+        if (!prof_named(s)) {
             continue;
         }
         stt_profile_t *p = &sc->prof[k];
         (void)config_load_profile(k, &sc->stored, NULL);
-        unsigned pkept = 0;
-        if (s->key <= 0 && s->clear <= 0) {
-            memcpy(p->key, sc->stored.key, sizeof(p->key));
-            pkept |= CFGREAD_KEY;
+        if (prof_removed(k, s)) {
+            /* A profile whose endpoint this firmware cannot read (a later
+             * VocaKey's, longer) is sent to the page as none, so the page
+             * sends it back empty: it stays stored, for the firmware that
+             * wrote it, until the page gives the slot a profile of its own
+             * (core/cfgread.h). */
+            if (sc->stored.unreadable & CFGREAD_URL) {
+                s->url = FORMDEC_NOT_FOUND;
+            }
+        } else {
+            unsigned pkept = 0;
+            if (s->key <= 0 && s->clear <= 0) {
+                memcpy(p->key, sc->stored.key, sizeof(p->key));
+                pkept |= CFGREAD_KEY;
+            }
+            /* The name: a page from before profiles has no field for it, and
+             * keeps it as stored */
+            if (s->name == FORMDEC_NOT_FOUND) {
+                memcpy(p->name, sc->stored.name, sizeof(p->name));
+                pkept |= CFGREAD_NAME;
+            }
+            p->unreadable = cfgread_page_keeps(sc->stored.unreadable, pkept);
         }
-        p->unreadable = cfgread_page_keeps(sc->stored.unreadable, pkept);
         memset(&sc->stored, 0, sizeof(sc->stored));
     }
     cfg.update_unasked = f.unasked == FORMDEC_NOT_FOUND ? s_stored.update_unasked : strcmp(unaskv, "1") == 0;

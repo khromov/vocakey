@@ -187,7 +187,11 @@ static int in_use_h(nvs_handle_t h)
 {
     uint8_t k = 0;
     (void)nvs_get_u8(h, STTPROF_KEY_IN_USE, &k);
-    return k < CONFIG_PROFILES && profile_used_h(h, k) ? k : 0;
+    unsigned used = 0;
+    for (int j = 0; j < CONFIG_PROFILES; j++) {
+        used |= profile_used_h(h, j) ? 1u << j : 0;
+    }
+    return sttprof_in_use(k, used);
 }
 
 static esp_err_t load_locked(app_config_t *cfg)
@@ -378,7 +382,10 @@ static esp_err_t save_profile_locked(int k, const stt_profile_t *p)
     if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
     ESP_RETURN_ON_ERROR(err, TAG, "save profile %d", k + 1);
-    ESP_LOGI(TAG, "profile %d %s", k + 1, k > 0 && p->url[0] == '\0' ? "removed" : "saved");
+    nvs_stats_t room = {0};
+    (void)nvs_get_stats(NULL, &room);
+    ESP_LOGI(TAG, "profile %d %s (NVS: %u of %u entries used)", k + 1, k > 0 && p->url[0] == '\0' ? "removed" : "saved",
+             (unsigned)room.used_entries, (unsigned)room.total_entries);
     return ESP_OK;
 }
 

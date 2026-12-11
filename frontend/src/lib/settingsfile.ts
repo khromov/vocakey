@@ -61,7 +61,8 @@ export interface SettingsFile {
 
 /** A transcription profile, read and checked: what its fields take. */
 export interface ImportedProfile {
-  name: string;
+  /** null: the file has no name for it (version 1), and the form's stays */
+  name: string | null;
   url: string;
   model: string;
   lang: string;
@@ -280,7 +281,7 @@ export function readFile(
 }
 
 /** One profile's values, checked as the device checks them; `path` names them in a refusal. A version 1 file's one
- *  service has no name. */
+ *  service has no name: the name stays as the form has it (null). */
 function profile(o: Record<string, any>, path: string, m: Limits['max'], named: boolean): ImportedProfile {
   const url = str(o, `${path}.endpoint`, m.url);
   if (!URL_RULE.test(url)) throw new Bad(`${path}.endpoint must be an http:// or https:// address, with no spaces or @`);
@@ -297,9 +298,9 @@ function profile(o: Record<string, any>, path: string, m: Limits['max'], named: 
   if (!ASCII.test(lang)) throw new Bad(`${path}.language must be a code such as en, with no spaces`);
   const key = str(o, `${path}.apiKey`, m.key);
   if (!ASCII.test(key)) throw new Bad(`${path}.apiKey must have no spaces`);
-  const name = named ? str(o, `${path}.name`, m.name) : '';
+  const name = named ? str(o, `${path}.name`, m.name) : null;
   // The device's screen shows it on one line, and refuses what is not text
-  if (/[\x00-\x1f\x7f]/.test(name)) throw new Bad(`${path}.name has a control character in it`);
+  if (name != null && /[\x00-\x1f\x7f]/.test(name)) throw new Bad(`${path}.name has a control character in it`);
   // Only an https:// endpoint has a certificate to accept.
   const insecure = bool(o, `${path}.acceptAnyCertificate`) && url.slice(0, 8) == 'https://';
   return { name, url, model, lang, key, insecure };

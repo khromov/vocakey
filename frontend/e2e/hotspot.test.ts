@@ -78,7 +78,7 @@ describe('hotspot', () => {
     expect(await visible('#pa')).toBe(true);
     expect(await visible('#ph0')).toBe(false);
     expect(await text('#set > .n')).toBe(
-      'The API key and endpoint are stored unencrypted. Anyone with this device and a USB cable can read them. Erase them before you lend it.',
+      'The API keys and endpoints are stored unencrypted. Anyone with this device and a USB cable can read them. Erase them before you lend it.',
     );
   });
 
@@ -911,7 +911,8 @@ withProfiles('hotspot: transcription profiles', () => {
     expect(await text('#puse1')).toBe('Use this profile');
     await page.click('#puse1');
     expect(await focused()).toBe('pt1');
-    expect(await text('#pq1')).toBe('In use on the device. To remove it, put another profile in use first.');
+    // Not yet on the device: from the save on
+    expect(await text('#pq1')).toBe('In use from the next save. To remove it, put another profile in use first.');
     expect(await tabs()).toEqual(['1 Profile 1: OpenAI', '2 Profile 2: Groq In use', '3 Profile 3: Add', '4 Profile 4: Add']);
     posts.length = 0;
     await page.click('#sb');
@@ -967,6 +968,8 @@ withProfiles('hotspot: transcription profiles', () => {
     await page.click('#pt1');
     await page.click('#prm1');
     await page.click('#padd1');
+    // Its field has no key to delete: the save deletes the stored one anyway
+    expect(await text('#kh1')).toBe('Not needed by most local servers.');
     posts.length = 0;
     await page.click('#sb');
     expect(await posted('/save')).toContain('&clearkey1=1&key1=&');
@@ -1030,7 +1033,7 @@ withProfiles('hotspot: transcription profiles', () => {
     expect((await stored(AP)).profiles[1].name).toBe('å'.repeat(12));
   });
 
-  test('until the device’s profiles have arrived, a save leaves them alone', async () => {
+  test('until the device’s settings have arrived, nothing is saved over them', async () => {
     await saveDirect(TWO(1));
     await page.setRequestInterception(true);
     page.on('request', (r) => {
@@ -1041,12 +1044,12 @@ withProfiles('hotspot: transcription profiles', () => {
     await open(AP);
     await untilVisible('#nb');
     expect(await prop<boolean>('#padd1', 'disabled')).toBe(true);
+    // The form holds the defaults: saved, they would replace profile 1 (its stored key kept, for another server)
     await page.type('#ssid', 'Net');
     await page.click('#sb');
-    const body = await posted('/save');
-    expect(body).not.toContain('url1');
-    expect(body).not.toContain('prof');
-    await untilText('h1', 'Saved');
+    await untilText('#se', 'The device’s settings have not loaded, so saving now could undo them. Reload the page, then save.');
+    await Bun.sleep(300);
+    expect(posts.filter((p) => p.path == '/save')).toEqual([]);
     const c = await stored(AP);
     expect(c.prof).toBe(1);
     expect(c.profiles[1].key).toBe('gsk-1');
@@ -1127,7 +1130,9 @@ withProfiles('hotspot: the settings file’s profiles', () => {
     await untilText('h1', 'Saved');
     const c = await stored(AP);
     expect(c.prof).toBe(0);
-    expect(c.profiles[0]).toMatchObject({ name: '', url: 'https://stt.example.com/v1/audio/transcriptions', key: 'sk-file-1' });
+    // The file has no name for it: profile 1 keeps its own
+    expect(body).toContain('&pname=OpenAI&url=https%3A%2F%2Fstt.example.com');
+    expect(c.profiles[0]).toMatchObject({ name: 'OpenAI', url: 'https://stt.example.com/v1/audio/transcriptions', key: 'sk-file-1' });
     expect(c.profiles[1]).toMatchObject({ name: 'Groq', key: 'gsk-1' });
   });
 });

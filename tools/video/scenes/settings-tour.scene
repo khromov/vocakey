@@ -15,7 +15,7 @@ hotspot VocaKey-5E1A 27183645       # world: the setup network the QR code joins
 2.6    tap 292 134                  # on: "Turning on" …
 3.2    bluetooth connected          # … and the paired computer is back
 3.9    swipe back                   # from the left edge: back to the list
-4.4    drag 184 330 184 200 0.35    # the list up a little: Keyboard into reach
+4.4    drag 184 330 184 88 0.6      # the list up two cards: Keyboard into reach (Transcription is above it)
 5.0    tap 184 282                  # Keyboard: the layout picker, on English (US)
 5.7    fling up 2600 220            # a flick: the layouts fly past
 7.2    tap 184 300                  # a layout: checked, and the picker closes itself
