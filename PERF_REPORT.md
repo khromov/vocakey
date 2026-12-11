@@ -140,6 +140,18 @@ pace and boot did not move (two `perf_run.py run`s of each, and four zeroed `kbd
 2 KB lower (151 KB free at Ready on the shipping build, the largest block 76 KB): `docs/hardware.md` has the numbers, what the sleep costs, and what was left alone (Wi-Fi's own power
 saving, which is most of the time still awake).
 
+**Fewer wake-ups while it sleeps (12 December 2026, PR #31). Not measured: no board was free.** #19's dark legs woke
+the chip about 22 times a second: 10.8 for Wi-Fi's beacons, 6.3 for Bluetooth, the rest the firmware's own timers
+and lwIP's. Three things, all only while it is quiet (Battery saver on, dark, no computer on USB):
+
+| What | Change | Expected |
+|---|---|---|
+| Wi-Fi's beacons | One beacon in three (`WIFI_PS_MAX_MODEM`, `CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS`), every beacon again the moment the quiet ends, and for half a minute after a connection to the settings page. With Bluetooth up the listen interval counts only with ESP-IDF's coexistence power management (`CONFIG_ESP_COEX_POWER_MANAGEMENT`, `esp_wifi_coex_pwr_configure()`): without it the coexistence scheme's one-beacon period decides, which is why `WIFI_PS_MAX_MODEM` alone had changed nothing (the "Not this" under L4). Uploads still run with `WIFI_PS_NONE` (L4), and win | 10.8 → about 3.3 wake-ups a second, plus one or two that are not beacons [code]; 4–6 mA at 3.3 V [estimate] |
+| The firmware's timers | Every wait by the clock on one 200 ms grid (`core/quietgrid.c`): five wake-ups a second for PWR, and every other wait on one of those. The battery and the worker's look at the network are not read while nothing shows them. Optional, off: the look at the power chip rides on the radios' wake-ups (`CONFIG_VOCAKEY_QUIET_RIDE`) | About two wake-ups a second fewer, 0.5–0.7 mA [model] |
+| Bluetooth | Nothing changed. Why it wakes more often than its latency says (2.9 a second on a Mac's link, 3.4 to 8.5 measured) is not proven: the controller listens to every event while a channel map update's instant is pending, and tries a failed event again at the next; neither is the firmware's to change. `radio` on a bring-up console tells them apart | – |
+
+`docs/hardware.md` has each in full, and what is not known; the PR has the board session that decides.
+
 ## How this was made
 
 Six reviewers covered three areas, each area reviewed by one Claude Opus 5.5 agent and one Gemini 4 Neon agent
@@ -758,6 +770,8 @@ the flash items (F) and the measure-first items (X).
   `finish()`, which every exit path reaches. With Bluetooth on, Wi-Fi still yields its coexistence slots.
 - **Not this:** Gemini's `WIFI_PS_MAX_MODEM` at idle works against this item (section 4, "Corrected or dropped").
   Opus expects only about 1–2 mA from it.
+  - **Since PR #31** it is used all the same, but only while the chip may sleep (dark, Battery saver on), where no
+    answer is being waited for: an upload sets `WIFI_PS_NONE` as here, and wins (`net_wifi.c` owns the mode).
 - **On the device:** M3 with 10 dictations.
   - Compare the median and spread of `answer`.
   - **Fail:** Bluetooth warnings after the answer.

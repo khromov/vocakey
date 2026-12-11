@@ -198,7 +198,8 @@ the two I²C transfers: `-Wl,--wrap`, bring-up builds only) and passes each on a
 - **TCP connections:** active, in TIME_WAIT, listening. An active one or one in TIME_WAIT keeps lwIP's 250 ms timer
   running, four wake-ups a second: a dictation's connection is in TIME_WAIT for two minutes after it if the device
   closed first [from the code].
-- **I²C transfers a second:** 5 for PWR alone on the quiet's grid, up to 10 with `CONFIG_VOCAKEY_QUIET_RIDE`.
+- **I²C transfers a second:** about 7 while quiet, 5 for PWR on the quiet's grid and 2 for the cable's power; up to
+  12 with `CONFIG_VOCAKEY_QUIET_RIDE`.
 
 `radio ps 0` leaves Wi-Fi at every beacon while quiet, as when not quiet, and `radio ps 1` goes back to one in
 `CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS`: an A/B in one boot, with no reflash between the legs. Until the next restart.
