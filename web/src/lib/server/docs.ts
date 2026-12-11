@@ -9,6 +9,7 @@
 // - to the site itself (SITE): relative, so a local build stays local;
 // - images: the URL Vite gives the file, which must be one of IMAGES below.
 // A link with an affiliate code (aff_id, the board's shop) is marked rel="sponsored", as the install step's button is.
+// A link to the board's shop (BOARD, BOARD_AFFILIATE) opens in a new tab, as the install step's two do.
 // Every link into the repository is checked: the file must exist and the anchor must be a heading in it. A broken one
 // fails the build (and shows as an error in dev), naming the doc and the link. A link that leaves the repository must
 // be http, https or mailto. Raw HTML is shown as text, never run: the page puts this HTML in with {@html}.
@@ -17,7 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Marked, Renderer, type Token, type Tokens } from 'marked';
 import { DOCS, isDocSlug, type DocSlug, type RenderedDoc, type TocEntry } from '#lib/docs.ts';
-import { REPO, SITE } from '#lib/site.ts';
+import { BOARD, BOARD_AFFILIATE, REPO, SITE } from '#lib/site.ts';
 import { anchorsIn, decodeEntities, headingIds, lex, plain } from '#lib/server/headings.js';
 
 /** The docs, keyed by their path from this file. In dev an edit to one reloads the page. */
@@ -199,8 +200,11 @@ function renderAll(): Map<DocSlug, RenderedDoc> {
 				const inner = this.parser.parseInline(token.tokens);
 				const title = token.title ? ` title="${escape(decodeEntities(token.title))}"` : '';
 				const href = link(token.href);
-				const rel = /^https?:[^#]*[?&]aff_id=/.test(href) ? ' rel="sponsored"' : '';
-				return `<a href="${escape(href)}"${title}${rel}>${inner}</a>`;
+				const sponsored = /^https?:[^#]*[?&]aff_id=/.test(href);
+				const shop = href === BOARD || href === BOARD_AFFILIATE;
+				const rel = [sponsored && 'sponsored', shop && 'noopener'].filter(Boolean).join(' ');
+				const attrs = `${shop ? ' target="_blank"' : ''}${rel ? ` rel="${rel}"` : ''}`;
+				return `<a href="${escape(href)}"${title}${attrs}>${inner}</a>`;
 			},
 			// Raw HTML, which GitHub would sanitise and this would not: a comment goes, anything else shows as text
 			html(token: Tokens.HTML | Tokens.Tag): string {
