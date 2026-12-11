@@ -95,9 +95,9 @@ bool pmic_power_sources(uint8_t *on, uint8_t *off, bool *switched_on);
  * 0x04), which does nothing else. It outlasts every restart, and the board
  * being switched off, for as long as the chip has a battery or USB power; 0
  * once it has lost both. pmic_note() writes it. pmic_note_take() returns what
- * is there and leaves 0 behind (0 too before pmic_init(), or if the chip does
- * not answer). diagnostics.c keeps "a computer asked for the bootloader" in
- * it, across the flash. */
+ * is there and leaves 0 behind (0 too before pmic_init() has found the chip,
+ * or if it does not answer). diagnostics.c keeps "a computer asked for the
+ * bootloader" in it, across the flash. */
 void pmic_note(uint8_t note);
 uint8_t pmic_note_take(void);
 
