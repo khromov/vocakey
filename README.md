@@ -548,6 +548,8 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   sleep_gate.c     light sleep while the screen is dark (core/sleepgate.c says
                    when): the lock that keeps the chip awake otherwise, and
                    what goes quiet so that it can sleep
+  net_wifi.c       the station, its retries, and Wi-Fi's power saving: fewer
+                   beacons while the chip may sleep, awake for an upload
   orient.c         upright, upside down, or picked by the QMI8658 accelerometer
   config_store.c   settings and phrases in NVS, plaintext (see docs/security.md)
   provisioning.c   the settings page: SoftAP + captive portal, and on the LAN
@@ -565,6 +567,8 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   psram_task.h     a task with its stack in PSRAM, for tasks that never touch flash
   perf_bench.c     `stt bench` and `kbd type`, the measurement harness's
                    console commands (bring-up builds only)
+  radio_probe.c    `radio`: each radio's wake-ups, the Bluetooth link, Wi-Fi's power
+                   saving and lwIP's connections, counted (bring-up builds only)
 
 test/host/         Makefile + a C compiler; no cmake needed
 test/device/       the measurement harness: perf_run.py (boot, heap, uploads,
