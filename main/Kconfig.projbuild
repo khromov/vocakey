@@ -91,10 +91,11 @@ menu "VocaKey"
 
             What it costs, only in that state: the settings page on the
             network answers its first packet up to this many beacons late
-            (3: 0.3 s at most, 0.15 s on average), and a computer that has
-            never talked to the device before can take a second or two longer
-            to find it, because the broadcast question "who has this
-            address?" is heard at one beacon in this many.
+            (3: 0.3 s at most, 0.15 s on average; a connection to the page
+            then has every beacon listened to for half a minute), and a
+            computer that has never talked to the device before can take a
+            second or two longer to find it, because the broadcast question
+            "who has this address?" is heard at one beacon in this many.
 
             The number is told to the access point when the device joins, so
             that it holds traffic that long. 3 is what ESP-IDF tells it

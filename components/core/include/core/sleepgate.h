@@ -129,13 +129,15 @@ void sleepgate_host_power(sleepgate_host_t *h, bool present);
  * runs, and the quiet, in which the station listens to one beacon in `listen`
  * instead of every one. The upload wins, whichever asked first. With neither
  * it is what it always was: every beacon that the access point delivers held
- * traffic at (DTIM). A `listen` of 0 or 1 leaves the quiet at that too. */
+ * traffic at (DTIM). A `listen` of 0 or 1 leaves the quiet at that too, and
+ * so does `page`: somebody has just connected to the settings page, whose
+ * first packet waited for a listened beacon and whose next ones are not to. */
 typedef enum {
     SLEEPGATE_WIFI_DTIM,   /* every DTIM beacon: ESP-IDF's default, WIFI_PS_MIN_MODEM */
     SLEEPGATE_WIFI_AWAKE,  /* no power saving: WIFI_PS_NONE */
     SLEEPGATE_WIFI_LISTEN, /* one beacon in `listen`: WIFI_PS_MAX_MODEM */
 } sleepgate_wifi_t;
-sleepgate_wifi_t sleepgate_wifi(bool upload, bool quiet, unsigned listen);
+sleepgate_wifi_t sleepgate_wifi(bool upload, bool quiet, bool page, unsigned listen);
 
 /* For the log */
 const char *sleepgate_name(sleepgate_t why);

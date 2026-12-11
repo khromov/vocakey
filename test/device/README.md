@@ -192,7 +192,7 @@ the two I²C transfers: `-Wl,--wrap`, bring-up builds only) and passes each on a
   itself sends for the channel map. And what the controller handed the host: data packets are the computer's own
   traffic (a read of an attribute, the Caps Lock LED).
 - **Wi-Fi's power saving:** as the driver has it, whether coexistence power management is on, who asked (upload,
-  quiet), the listen interval the access point was told and the one the quiet uses. Printed after a window it is the
+  quiet, somebody at the settings page), the listen interval the access point was told and the one the quiet uses. Printed after a window it is the
   awake state again: `MIN_MODEM`, off. The driver logs each change itself (`wifi:Set ps type: 2, coexist: 1`), and
   the access point's beacon interval and DTIM period at each connect.
 - **TCP connections:** active, in TIME_WAIT, listening. An active one or one in TIME_WAIT keeps lwIP's 250 ms timer

@@ -275,21 +275,27 @@ TEST_MAIN("sleepgate", {
     }
 
     /* --- Wi-Fi's power saving: the upload wins, the quiet listens to fewer beacons, the rest is as it was --- */
-    CHECK_EQ_INT(sleepgate_wifi(false, false, 3), SLEEPGATE_WIFI_DTIM);
-    CHECK_EQ_INT(sleepgate_wifi(false, true, 3), SLEEPGATE_WIFI_LISTEN);
-    CHECK_EQ_INT(sleepgate_wifi(false, true, 10), SLEEPGATE_WIFI_LISTEN);
-    CHECK_EQ_INT(sleepgate_wifi(true, false, 3), SLEEPGATE_WIFI_AWAKE);
-    CHECK_EQ_INT(sleepgate_wifi(true, true, 3), SLEEPGATE_WIFI_AWAKE); /* an upload in the quiet: awake */
+    CHECK_EQ_INT(sleepgate_wifi(false, false, false, 3), SLEEPGATE_WIFI_DTIM);
+    CHECK_EQ_INT(sleepgate_wifi(false, true, false, 3), SLEEPGATE_WIFI_LISTEN);
+    CHECK_EQ_INT(sleepgate_wifi(false, true, false, 10), SLEEPGATE_WIFI_LISTEN);
+    CHECK_EQ_INT(sleepgate_wifi(true, false, false, 3), SLEEPGATE_WIFI_AWAKE);
+    CHECK_EQ_INT(sleepgate_wifi(true, true, false, 3), SLEEPGATE_WIFI_AWAKE); /* an upload in the quiet: awake */
+    /* Somebody at the settings page: every beacon while they are, quiet or not */
+    CHECK_EQ_INT(sleepgate_wifi(false, true, true, 3), SLEEPGATE_WIFI_DTIM);
+    CHECK_EQ_INT(sleepgate_wifi(false, false, true, 3), SLEEPGATE_WIFI_DTIM);
+    CHECK_EQ_INT(sleepgate_wifi(true, true, true, 3), SLEEPGATE_WIFI_AWAKE);
     /* An interval of 0 or 1 is every beacon: the quiet then changes nothing */
-    CHECK_EQ_INT(sleepgate_wifi(false, true, 0), SLEEPGATE_WIFI_DTIM);
-    CHECK_EQ_INT(sleepgate_wifi(false, true, 1), SLEEPGATE_WIFI_DTIM);
-    CHECK_EQ_INT(sleepgate_wifi(true, true, 0), SLEEPGATE_WIFI_AWAKE);
-    /* Every order of the two askers comes to the same answer: it has no memory */
-    for (int upload = 0; upload <= 1; upload++) {
-        for (int quiet = 0; quiet <= 1; quiet++) {
-            const sleepgate_wifi_t w = sleepgate_wifi(upload, quiet, 3);
-            CHECK(upload ? w == SLEEPGATE_WIFI_AWAKE : quiet ? w == SLEEPGATE_WIFI_LISTEN : w == SLEEPGATE_WIFI_DTIM);
-        }
+    CHECK_EQ_INT(sleepgate_wifi(false, true, false, 0), SLEEPGATE_WIFI_DTIM);
+    CHECK_EQ_INT(sleepgate_wifi(false, true, false, 1), SLEEPGATE_WIFI_DTIM);
+    CHECK_EQ_INT(sleepgate_wifi(true, true, false, 0), SLEEPGATE_WIFI_AWAKE);
+    /* Every combination: it has no memory, so the order the askers came in cannot matter. Fewer beacons only in
+     * the quiet with nobody at the page and no upload; never anything but the default without the quiet or an
+     * upload */
+    for (int m = 0; m < 8; m++) {
+        const bool upload = m & 1, quiet = m & 2, page = m & 4;
+        const sleepgate_wifi_t w = sleepgate_wifi(upload, quiet, page, 3);
+        CHECK(upload ? w == SLEEPGATE_WIFI_AWAKE
+                     : quiet && !page ? w == SLEEPGATE_WIFI_LISTEN : w == SLEEPGATE_WIFI_DTIM);
     }
 
     /* --- every answer has a name for the log --- */

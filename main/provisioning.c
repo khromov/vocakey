@@ -1141,6 +1141,20 @@ static esp_err_t post_erase(httpd_req_t *req)
     return ESP_OK;
 }
 
+/* A browser has connected. While the chip may sleep Wi-Fi listens to one
+ * beacon in three, and the access point held this connection's first packet
+ * until one of them; for the next half minute it listens to every beacon, so
+ * that the rest of the page comes as fast as ever (net_wifi.h). On the
+ * server's task, which may wait for the Wi-Fi task as its handlers wait for
+ * the store. */
+static esp_err_t on_connection(httpd_handle_t hd, int sockfd)
+{
+    (void)hd;
+    (void)sockfd;
+    net_wifi_ps_page();
+    return ESP_OK;
+}
+
 /* Not named httpd_start(): that is esp_http_server's own symbol, and shadowing
  * it here turns the call below into unbounded recursion. */
 static esp_err_t start_http_server(void)
@@ -1159,6 +1173,7 @@ static esp_err_t start_http_server(void)
      * keep a stalled client from holding the single worker. */
     cfg.recv_wait_timeout = 5;
     cfg.send_wait_timeout = 5;
+    cfg.open_fn           = on_connection;
 
     ESP_RETURN_ON_ERROR(httpd_start(&s_httpd, &cfg), TAG, "httpd");
 

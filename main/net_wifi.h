@@ -59,11 +59,19 @@ void net_wifi_stay(void);
  *     included: it only notes what was asked. net_wifi_ps_sync() applies it,
  *     from a task that may wait for the Wi-Fi task (the UI worker, at every
  *     pass of its loop; ui_quiet() wakes it).
+ *   - the settings page (provisioning.c): somebody has just connected to it.
+ *     For NET_WIFI_PAGE_S from then the station listens to every beacon,
+ *     quiet or not: the access point held that first packet for up to the
+ *     quiet's listen interval, and should not hold each of the page's next
+ *     ones as long. From the server's task; applied before this returns.
+ *     The worker's passes see it run out.
  *
- * The upload wins. With neither, nothing is ever asked of the driver and its
- * power saving is ESP-IDF's default, as before any of this. */
+ * The upload wins. With no upload and no quiet, nothing is ever asked of the
+ * driver and its power saving is ESP-IDF's default, as before any of this. */
+#define NET_WIFI_PAGE_S 30
 void net_wifi_ps_upload(bool on);
 void net_wifi_ps_quiet(bool on);
+void net_wifi_ps_page(void);
 void net_wifi_ps_sync(void);
 
 #if !CONFIG_VOCAKEY_ENABLE_HID
@@ -74,7 +82,7 @@ void net_wifi_ps_sync(void);
  * the quiet's part switched off or on again, until the next restart. */
 typedef struct {
     int ps;
-    bool upload, quiet, coex;
+    bool upload, quiet, page, coex;
     unsigned listen_assoc, listen_quiet;
 } net_wifi_probe_t;
 void net_wifi_probe(net_wifi_probe_t *out);

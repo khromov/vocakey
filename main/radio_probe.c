@@ -287,9 +287,10 @@ void radio_probe_command(const char *a)
     net_wifi_probe(&w);
     static const char *const ps_name[] = {"none, awake (NONE)", "every DTIM beacon (MIN_MODEM)",
                                           "the listen interval (MAX_MODEM)"};
-    printf("radio: Wi-Fi power saving now: %s, coexistence power management %s; asked for: upload %d, quiet %d;"
-           " the access point was told %u beacons (0: ESP-IDF's 3), the quiet listens to one in %u (0: every one)\n",
-           w.ps >= 0 && w.ps < 3 ? ps_name[w.ps] : "not read", w.coex ? "on" : "off", w.upload, w.quiet,
+    printf("radio: Wi-Fi power saving now: %s, coexistence power management %s; asked for: upload %d, quiet %d,"
+           " somebody at the settings page %d; the access point was told %u beacons (0: ESP-IDF's 3), the quiet"
+           " listens to one in %u (0: every one)\n",
+           w.ps >= 0 && w.ps < 3 ? ps_name[w.ps] : "not read", w.coex ? "on" : "off", w.upload, w.quiet, w.page,
            w.listen_assoc, w.listen_quiet);
 
     tcp_count_t t = {0};

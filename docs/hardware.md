@@ -462,11 +462,14 @@ no task is due for 8 ms and nobody holds a power-management lock:
   - **What it costs, only while quiet.** What the access point holds for the
     device reaches it up to three beacons late: the settings page's first
     packet waits 0.3 s at most, 0.15 s on average, where it waited 0.1 s at
-    most. Broadcast is heard at one beacon in three, so a computer that has
-    never talked to the device (no ARP entry) can take a second or two
-    longer to find it, until one of its repeated questions is heard. The
-    device's own traffic is not held up: a dictation ends the quiet before it
-    uploads.
+    most. Only the first: a connection to the settings server puts the
+    station back to every beacon for half a minute (`net_wifi_ps_page()`,
+    from the server's `open_fn`), or every pause of 50 ms in the page's
+    loading would wait for a listened beacon again. Broadcast is heard at one
+    beacon in three, so a computer that has never talked to the device (no
+    ARP entry) can take a second or two longer to find it, until one of its
+    repeated questions is heard. The device's own traffic is not held up: a
+    dictation ends the quiet before it uploads.
   - **Not measured: there was no board.** Expected: about 3.3 beacon wake-ups
     a second instead of 9.8, and something else that already wakes the Wi-Fi
     radio once or twice a second today. Unknown: what Bluetooth's share of

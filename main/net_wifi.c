@@ -9,6 +9,7 @@
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -83,12 +84,24 @@ static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
  * as it was. */
 static SemaphoreHandle_t s_ps_lock;
 static volatile bool s_ps_upload, s_ps_quiet;
+static int64_t s_ps_page_until_us; /* somebody is at the settings page until then; under s_mux */
 static volatile uint8_t s_ps_listen = CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS;
 static volatile sleepgate_wifi_t s_ps_now = SLEEPGATE_WIFI_DTIM;
 static bool s_ps_coex;          /* esp_wifi_coex_pwr_configure(true) is in effect */
 static volatile bool s_ps_used; /* the driver has been told something since the start */
 
-static sleepgate_wifi_t ps_want(void) { return sleepgate_wifi(s_ps_upload, s_ps_quiet, s_ps_listen); }
+static bool ps_page(void)
+{
+    portENTER_CRITICAL(&s_mux);
+    const bool page = esp_timer_get_time() < s_ps_page_until_us;
+    portEXIT_CRITICAL(&s_mux);
+    return page;
+}
+
+static sleepgate_wifi_t ps_want(void)
+{
+    return sleepgate_wifi(s_ps_upload, s_ps_quiet, ps_page(), s_ps_listen);
+}
 
 static void ps_coex(bool on)
 {
@@ -156,6 +169,14 @@ void net_wifi_ps_upload(bool on)
 
 void net_wifi_ps_quiet(bool on) { s_ps_quiet = on; }
 
+void net_wifi_ps_page(void)
+{
+    portENTER_CRITICAL(&s_mux);
+    s_ps_page_until_us = esp_timer_get_time() + (int64_t)NET_WIFI_PAGE_S * 1000000;
+    portEXIT_CRITICAL(&s_mux);
+    net_wifi_ps_sync();
+}
+
 #if !CONFIG_VOCAKEY_ENABLE_HID
 void net_wifi_probe(net_wifi_probe_t *out)
 {
@@ -165,6 +186,7 @@ void net_wifi_probe(net_wifi_probe_t *out)
         .ps           = esp_wifi_get_ps(&ps) == ESP_OK ? (int)ps : -1,
         .upload       = s_ps_upload,
         .quiet        = s_ps_quiet,
+        .page         = ps_page(),
         .coex         = s_ps_coex,
         .listen_assoc = esp_wifi_get_config(WIFI_IF_STA, &wc) == ESP_OK ? wc.sta.listen_interval : 0,
         .listen_quiet = s_ps_listen >= 2 ? s_ps_listen : 0,
