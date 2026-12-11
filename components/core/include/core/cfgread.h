@@ -22,6 +22,7 @@ enum {
     CFGREAD_MODEL  = 1u << 4,
     CFGREAD_LANG   = 1u << 5,
     CFGREAD_LAYOUT = 1u << 6,
+    CFGREAD_NAME   = 1u << 7, /* a transcription profile's name (core/sttprof.h) */
 };
 
 /* The mask a load keeps, from the fields it could not read: the key marked too when the endpoint is (the caller

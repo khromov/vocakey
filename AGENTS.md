@@ -218,6 +218,11 @@ root. A patch that stops applying fails the build and names itself.
 - App options are the `CONFIG_VOCAKEY_*` entries in `main/Kconfig.projbuild`.
 - The version is `VOCAKEY_RELEASE` plus the git hash (`CMakeLists.txt`). `tools/idf.sh` passes it in because the
   container cannot read git from a worktree.
+- Transcription profiles (`core/sttprof.h`): up to four, each a whole Transcription section, profile 0 under the NVS
+  keys a single service always had (older firmware still reads it). `app_config_t.stt` is the profile in use, read by
+  `config_load()`; `config_save()` writes neither it nor which one is in use: `config_save_profile()` and
+  `config_use_profile()` do. The page sends profile 0's fields under their old names (`url`, `key`, ...) and the
+  others' with a suffix (`url1`, ...), and `prof` only when it changed the one in use there.
 - `main/secrets.h` (copy of `secrets.example.h`) optionally seeds NVS for bench builds. It is gitignored, and no
   image built with it may be shared.
 - An install from the site keeps NVS, so it can hold a string too long for this firmware's field (TapTalk's, or a

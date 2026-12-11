@@ -160,8 +160,8 @@ describe('home network', () => {
     await page.click('#sb');
     const body = await posted('/save');
     expect(body).toBe(
-      'ssid=HomeWiFi-5G&pass=correct%20horse&url=https%3A%2F%2Fapi.openai.com%2Fv1%2Faudio%2Ftranscriptions' +
-        '&model=gpt-transcribe&lang=sv&key=sk-mock-0000&layout=se-mac&sendkey=1' +
+      'ssid=HomeWiFi-5G&pass=correct%20horse&pname=&url=https%3A%2F%2Fapi.openai.com%2Fv1%2Faudio%2Ftranscriptions' +
+        '&model=gpt-transcribe&lang=sv&key=sk-mock-0000&url1=&url2=&url3=&layout=se-mac&sendkey=1' +
         '&ph0=On%20my%20way!&ph1=Quote%20%22%20and%20back%5Cslash&ph2=Sounds%20good%2C%20thanks!' +
         '&ph3=&ph4=&ph5=&ph6=&ph7=&ph8=&ph9=&orient=4&pin=654321',
     );
@@ -188,11 +188,11 @@ describe('home network', () => {
     await set('#pass', '');
     await page.click('#sb');
     const body = await posted('/save');
-    expect(body).toContain('ssid=HomeWiFi-5G&clearpass=1&pass=&url=');
-    expect(body).toContain('&clearkey=1&key=&layout=');
+    expect(body).toContain('ssid=HomeWiFi-5G&clearpass=1&pass=&pname=&url=');
+    expect(body).toContain('&clearkey=1&key=&url1=');
     await untilText('h1', 'Saved');
     const c = await stored(LAN);
-    expect(c.has_key).toBe(0);
+    expect(c.profiles[0].has_key).toBe(0);
     expect(c.has_pass).toBe(0);
   });
 
@@ -345,11 +345,20 @@ describe.skipIf(!!process.env.E2E_ROOT)('home network: the settings file', () =>
       device: 'VocaKey-3C4D',
       wifi: { network: 'HomeWiFi-5G', password: 'correct horse' },
       transcription: {
-        endpoint: 'https://api.openai.com/v1/audio/transcriptions',
-        model: 'gpt-transcribe',
-        language: '',
-        apiKey: 'sk-mock-0000',
-        acceptAnyCertificate: false,
+        inUse: 1,
+        profiles: [
+          {
+            name: '',
+            endpoint: 'https://api.openai.com/v1/audio/transcriptions',
+            model: 'gpt-transcribe',
+            language: '',
+            apiKey: 'sk-mock-0000',
+            acceptAnyCertificate: false,
+          },
+          null,
+          null,
+          null,
+        ],
       },
       keyboard: { layout: 'se-mac', sendKey: 'cmd-enter' },
       phrases: ['On my way!', 'Quote " and back\\slash', 'Sounds good, thanks!'],
@@ -389,8 +398,8 @@ describe.skipIf(!!process.env.E2E_ROOT)('home network: the settings file', () =>
     ]);
     await page.click('#sb');
     expect(await posted('/save')).toBe(
-      'ssid=Cabin&pass=pine%20cones&url=https%3A%2F%2Fstt.example.com%2Fv1%2Faudio%2Ftranscriptions' +
-        '&model=whisper-1&lang=de&key=sk-file-1&insecure=1&unasked=0&layout=de&sendkey=2' +
+      'ssid=Cabin&pass=pine%20cones&pname=&url=https%3A%2F%2Fstt.example.com%2Fv1%2Faudio%2Ftranscriptions' +
+        '&model=whisper-1&lang=de&key=sk-file-1&url1=&url2=&url3=&prof=0&insecure=1&unasked=0&layout=de&sendkey=2' +
         '&ph0=Bis%20gleich!&ph1=Danke%20%26%20tsch%C3%BCss&ph2=&ph3=&ph4=&ph5=&ph6=&ph7=&ph8=&ph9=' +
         `&orient=1&bright=2&aon=0&dim=0&beep=0&ble=0&pin=${PIN}`,
     );
@@ -422,10 +431,11 @@ describe.skipIf(!!process.env.E2E_ROOT)('home network: the settings file', () =>
     expect(await attr('#uah', 'class')).toBe('h warn');
     await page.click('#sb');
     const body = await posted('/save');
-    expect(body).toContain('ssid=HomeWiFi-5G&clearpass=1&pass=&url=');
-    expect(body).toContain('&clearkey=1&key=&insecure=1&unasked=1&layout=de&');
+    expect(body).toContain('ssid=HomeWiFi-5G&clearpass=1&pass=&pname=&url=');
+    expect(body).toContain('&clearkey=1&key=&url1=&url2=&url3=&prof=0&insecure=1&unasked=1&layout=de&');
     await untilText('h1', 'Saved');
     const c = await stored(LAN);
-    expect(c).toMatchObject({ has_key: 0, has_pass: 0, unasked: 1, prefs: { bright: 2, aon: 0, dim: 0, beep: 0, ble: 0 } });
+    expect(c).toMatchObject({ has_pass: 0, unasked: 1, prefs: { bright: 2, aon: 0, dim: 0, beep: 0, ble: 0 } });
+    expect(c.profiles[0].has_key).toBe(0);
   });
 });

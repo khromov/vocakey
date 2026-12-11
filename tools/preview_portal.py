@@ -33,7 +33,14 @@ browser tab can do it):
   /__device/new-pin  the screen's "New PIN" button (?pin=NNNNNN picks it)
   /__device/bt-paired  a computer pairs and connects, if pairing is open
   /__device/bt-away    the paired computer goes out of range
+  /__device/profile?k=N  the Transcription picker: profile N (from 0) in use,
+                     if it is set up
   /__reset           both mock devices back to how they started
+
+Transcription profiles: /config and /unlock carry every slot ("profiles") and
+the one in use ("prof"); a save takes each profile's fields (url, url1, ...),
+keeps a slot whose endpoint the form leaves out, and deletes one whose endpoint
+is empty, as save_form() does. The home network's device has one profile.
 
 Bluetooth: the hotspot's device starts with nothing paired ("Ready to pair"),
 the home network's with a computer connected. /bt answers as post_bt() does.
@@ -77,13 +84,23 @@ MOCK_SCAN = [
     {"s": "openguest", "p": 0},
 ]
 
-FRESH = {"ssid": "", "pass": "", "key": "", "url": "", "model": "", "lang": "",
-         "layout": "", "sendkey": 0, "orient": 0, "insecure": 0, "unasked": 0, "phrases": []}
-SET_UP = {"ssid": "HomeWiFi-5G", "pass": "correct horse", "key": "sk-mock-0000",
-          "url": "https://api.openai.com/v1/audio/transcriptions",
-          "model": "gpt-transcribe", "lang": "", "layout": "se-mac",
-          "sendkey": 1, "orient": 4, "insecure": 0, "unasked": 0,
-          "phrases": ["On my way!", 'Quote " and back\\slash', "Sounds good, thanks!"]}
+# A transcription profile (stt_profile_t). Profile 0 always exists, its empty endpoint and model the defaults; any
+# other exists while it has an endpoint.
+NO_PROFILE = {"name": "", "url": "", "model": "", "lang": "", "key": "", "insecure": 0}
+
+
+def profiles(*first):
+    """Every slot: the profiles given, from 0, then empty ones."""
+    return [dict(NO_PROFILE, **p) for p in first] + [dict(NO_PROFILE) for _ in range(PROFILES - len(first))]
+
+
+FRESH = {"ssid": "", "pass": "", "layout": "", "sendkey": 0, "orient": 0, "unasked": 0, "phrases": [],
+         "prof": 0}
+SET_UP = {"ssid": "HomeWiFi-5G", "pass": "correct horse", "layout": "se-mac",
+          "sendkey": 1, "orient": 4, "unasked": 0,
+          "phrases": ["On my way!", 'Quote " and back\\slash', "Sounds good, thanks!"], "prof": 0}
+SET_UP_PROFILE = {"key": "sk-mock-0000", "url": "https://api.openai.com/v1/audio/transcriptions",
+                  "model": "gpt-transcribe"}
 # The preferences set on the device itself (ui_prefs_t), but for the Bluetooth switch, which is the mock's bt_on: the
 # defaults (UI_PREFS_DEFAULT_*), which an erase puts back, and the set-up device's.
 FRESH_PREFS = {"bright": 6, "aon": 1, "dim": 30, "beep": 65}
@@ -146,17 +163,39 @@ def define(path: Path, name: str) -> int:
     return int(m.group(1))
 
 
+def expression(name: str, depth: int = 0) -> int:
+    """A #define of provisioning.c that is arithmetic on other defines (MAX_BODY), worked out: each name in it is a
+    define of provisioning.c, config_store.h or phrases.h, itself a number or such an expression."""
+    if depth > 8:
+        sys.exit(f"{name}: defines nested too deep")
+    for path in (SRC, CAPS, PHRASES_H):
+        text = re.sub(r"\\\n", " ", uncommented(path))  # a define continued over lines, as one
+        m = re.search(rf"^[ \t]*#define\s+{name}\s+(.+?)\s*$", text, re.M)
+        if m:
+            break
+    else:
+        sys.exit(f"could not find {name} in {SRC}, {CAPS} or {PHRASES_H}")
+    expr = re.sub(r"[A-Za-z_]\w*", lambda n: str(expression(n[0], depth + 1)), m.group(1))
+    if not re.fullmatch(r"[\d\s()+*/-]+", expr):
+        sys.exit(f"{name}: not arithmetic: {m.group(1)}")
+    return int(eval(expr))  # digits, spaces, parentheses and + - * / only, checked above
+
+
 PHRASES_MAX = define(PHRASES_H, "PHRASES_MAX")
 PHRASES_BYTES_MAX = define(PHRASES_H, "PHRASES_BYTES_MAX")
-# post_save's buffer: the settings, then each phrase's "&phN=" and their space as %XX, twice over (provisioning.c).
-MAX_BODY = define(SRC, "MAX_BODY_SETTINGS") + PHRASES_MAX * 6 + 3 * 2 * PHRASES_BYTES_MAX
+PROFILES = define(CAPS, "CONFIG_PROFILES")
+# What each profile's fields are called after: nothing for profile 0 (url, key, ...), its index for the others.
+SUFFIX = ["" if k == 0 else str(k) for k in range(PROFILES)]
+# post_save's buffer: the settings, the profiles, then the phrases (provisioning.c).
+MAX_BODY = expression("MAX_BODY")
 PIN_MAX_FAILS = define(SRC, "PIN_MAX_FAILS")
 # Each field's buffer in app_config_t, terminator included, as form_get sees it.
+PROFILE_CAP = {"pname": define(CAPS, "CONFIG_PROFILE_NAME_CAP"), "key": define(CAPS, "CONFIG_API_KEY_CAP"),
+               "url": define(CAPS, "CONFIG_STT_URL_CAP"), "model": define(CAPS, "CONFIG_STT_MODEL_CAP"),
+               "lang": define(CAPS, "CONFIG_STT_LANGUAGE_CAP"), "clearkey": 8, "insecure": 8}
 FIELD_CAP = {"ssid": define(CAPS, "CONFIG_SSID_CAP"), "pass": define(CAPS, "CONFIG_PASS_CAP"),
-             "key": define(CAPS, "CONFIG_API_KEY_CAP"), "url": define(CAPS, "CONFIG_STT_URL_CAP"),
-             "model": define(CAPS, "CONFIG_STT_MODEL_CAP"),
-             "lang": define(CAPS, "CONFIG_STT_LANGUAGE_CAP"),
-             "layout": define(CAPS, "CONFIG_KBD_LAYOUT_CAP"), "clearkey": 8, "clearpass": 8, "insecure": 8, "unasked": 8,
+             **{f"{k}{s}": cap for s in SUFFIX for k, cap in PROFILE_CAP.items()},
+             "layout": define(CAPS, "CONFIG_KBD_LAYOUT_CAP"), "clearpass": 8, "unasked": 8, "prof": 8,
              "sendkey": 8, "orient": 8, "pin": 8, **{k: 8 for k in PREFS_MAX},
              **{f"ph{i}": PHRASES_BYTES_MAX + 1 for i in range(PHRASES_MAX)}}
 
@@ -244,7 +283,8 @@ class Device:
         self.reset()
 
     def reset(self):
-        self.cfg = dict(SET_UP if self.mode == "lan" else FRESH)
+        self.cfg = dict(SET_UP if self.mode == "lan" else FRESH,
+                        profiles=profiles(SET_UP_PROFILE) if self.mode == "lan" else profiles())
         self.prefs = dict(SET_UP_PREFS if self.mode == "lan" else FRESH_PREFS)
         self.pin = FIXED_PIN or new_pin()
         self.fails, self.locked = 0, False
@@ -256,7 +296,7 @@ class Device:
     def erase(self):
         """post_erase(): config_erase() takes the settings and the preferences (the defaults come back, Bluetooth on),
         ble_kbd_forget_all() every pairing."""
-        self.cfg = dict(FRESH)
+        self.cfg = dict(FRESH, profiles=profiles())
         self.prefs = dict(FRESH_PREFS)
         self.bt_on = True
         self.bt_bonded = self.bt_linked = self.bt_window = False
@@ -284,15 +324,20 @@ class Device:
 
     def config_json(self) -> bytes:
         c = self.cfg
-        return json.dumps({"id": DEVICE_ID[self.mode], "fw": "preview", "ssid": c["ssid"], "url": c["url"],
-                           "model": c["model"],
-                           "lang": c["lang"], "layout": c["layout"], "sendkey": c["sendkey"],
-                           "orient": c["orient"], "insecure": c["insecure"], "unasked": c["unasked"],
-                           "has_pass": int(bool(c["pass"])),
-                           "has_key": int(bool(c["key"])), "key": c["key"], "pass": c["pass"],
-                           "lan": int(self.mode == "lan"),
+        return json.dumps({"id": DEVICE_ID[self.mode], "fw": "preview", "ssid": c["ssid"],
+                           "layout": c["layout"], "pass": c["pass"], "sendkey": c["sendkey"],
+                           "orient": c["orient"], "unasked": c["unasked"],
+                           "has_pass": int(bool(c["pass"])), "lan": int(self.mode == "lan"), "prof": c["prof"],
+                           "profiles": [dict(p, has_key=int(bool(p["key"]))) for p in c["profiles"]],
                            "phrases": c["phrases"], "prefs": dict(self.prefs, ble=int(self.bt_on)), "bt": self.bt()},
                           separators=(",", ":")).encode()
+
+    def use_profile(self, k: int) -> bool:
+        """The device's Transcription picker: profile k in use, if it is set up."""
+        if not 0 <= k < PROFILES or (k and not self.cfg["profiles"][k]["url"]):
+            return False
+        self.cfg["prof"] = k
+        return True
 
     def try_pin(self, given) -> tuple:
         """pin_try(): ("ok"|"wrong"|"locked", tries left)."""
@@ -370,6 +415,13 @@ class Handler(BaseHTTPRequestHandler):
             with d.lock:
                 d.bt_linked = False
                 msg = f"Bluetooth: {d.bt()}"
+        elif self.path.startswith("/__device/profile"):
+            chosen = re.search(r"[?&]k=(\d)\b", self.path)
+            with d.lock:
+                if not chosen or not d.use_profile(int(chosen.group(1))):
+                    self.text(400, "no such profile")
+                    return True
+                msg = f"profile {d.cfg['prof'] + 1} in use"
         else:
             self.text(404, "no such hook")
             return True
@@ -463,16 +515,26 @@ class Handler(BaseHTTPRequestHandler):
         """post_save(): the same checks, in the same order, with the same words."""
         f = {k: form_get(data, k) for k in FIELD_CAP}
         too_long = [("ssid", "The network name is too long."),
-                    ("pass", "The Wi-Fi password is too long."),
-                    ("key", "The API key is too long."), ("url", "The endpoint is too long."),
-                    ("model", "The model name is too long."),
-                    ("lang", "The language code is too long."),
-                    ("layout", "The form arrived malformed."), ("clearkey", "The form arrived malformed."),
-                    ("clearpass", "The form arrived malformed."),
-                    ("insecure", "The form arrived malformed."), ("unasked", "The form arrived malformed.")]
+                    ("pass", "The Wi-Fi password is too long.")]
+        for k, s in enumerate(SUFFIX):
+            # A slot whose endpoint the form leaves empty is deleted: nothing else of it is read
+            if k and f[f"url{s}"] == "":
+                continue
+            say_k = f"Profile {k + 1}: " if k else ""
+            too_long += [(f"key{s}", say_k + "The API key is too long."),
+                         (f"url{s}", say_k + "The endpoint is too long."),
+                         (f"model{s}", say_k + "The model name is too long."),
+                         (f"lang{s}", say_k + "The language code is too long."),
+                         (f"pname{s}", f"Profile {k + 1}: The name is too long."),
+                         (f"clearkey{s}", "The form arrived malformed."),
+                         (f"insecure{s}", "The form arrived malformed.")]
+        too_long += [("layout", "The form arrived malformed."), ("clearpass", "The form arrived malformed."),
+                     ("unasked", "The form arrived malformed."), ("prof", "The form arrived malformed.")]
         for k, msg in too_long:
             if f[k] is False:
                 return self.text(400, msg)
+        if f["prof"] is not None and not re.fullmatch(rf"[0-{PROFILES - 1}]", f["prof"]):
+            return self.text(400, "The form arrived malformed.")
         # The device's own preferences: only from an imported settings file, and then all five.
         prefs = {k: form_uint(f[k], top) for k, top in PREFS_MAX.items()}
         sent = [v for v in prefs.values() if v is not None]
@@ -487,22 +549,43 @@ class Handler(BaseHTTPRequestHandler):
         if need > PHRASES_BYTES_MAX:
             pct = (need * 100 + PHRASES_BYTES_MAX - 1) // PHRASES_BYTES_MAX
             return self.text(400, f"The phrases take {pct}% of their space. Shorten them to save.")
-        url, model, lang = f["url"] or "", f["model"] or "", f["lang"] or ""
         if not f["ssid"]:
             return self.text(400, "Enter the name of the Wi-Fi network.")
-        if not url or not printable(url) or "@" in url or not url.startswith(("https://", "http://")):
-            return self.text(400, "The endpoint must be an http:// or https:// address, with no spaces or @.")
-        if f["key"] and not printable(f["key"]):
-            return self.text(400, "The API key must have no spaces.")
-        if not model or not printable(model):
-            return self.text(400, "Enter a model name, with no spaces.")
-        if not printable(lang):
-            return self.text(400, "The language code must have no spaces, as in en or pt.")
+        # Each profile: kept as stored when the form leaves its endpoint out (a page from before profiles), deleted
+        # when the endpoint is empty (not profile 0, which always exists), else checked as profile 0 always was
+        old = d.cfg
+        new_profiles = []
+        for k, s in enumerate(SUFFIX):
+            url = f[f"url{s}"]
+            if url is None and k:
+                new_profiles.append(dict(old["profiles"][k]))
+                continue
+            if url == "" and k:
+                new_profiles.append(dict(NO_PROFILE))
+                continue
+            say_k = f"Profile {k + 1}: " if k else ""
+            url, model, lang, key = url or "", f[f"model{s}"] or "", f[f"lang{s}"] or "", f[f"key{s}"]
+            raw_name = (f[f"pname{s}"] or "").encode("latin-1")
+            if not url or not printable(url) or "@" in url or not url.startswith(("https://", "http://")):
+                return self.text(400, say_k + "The endpoint must be an http:// or https:// address, with no spaces or @.")
+            if key and not printable(key):
+                return self.text(400, say_k + "The API key must have no spaces.")
+            if not model or not printable(model):
+                return self.text(400, say_k + "Enter a model name, with no spaces.")
+            if not printable(lang):
+                return self.text(400, say_k + "The language code must have no spaces, as in en or pt.")
+            if any(b < 0x20 or b == 0x7F for b in raw_name):
+                return self.text(400, f"Profile {k + 1}: The name must be on one line.")
+            new_profiles.append({
+                "name": raw_name.decode("utf-8", "replace"), "url": url, "model": model, "lang": lang,
+                # Empty keeps the slot's stored key, unless the page asked for it to go
+                "key": key or ("" if f[f"clearkey{s}"] else old["profiles"][k]["key"]),
+                "insecure": int(f[f"insecure{s}"] == "1" and url.startswith("https://"))})
         if f["layout"] and f["layout"] not in layouts():
             return self.text(400, "This firmware does not have that keyboard layout.")
-        new = dict(FRESH, ssid=f["ssid"], url=url, model=model, lang=lang, layout=f["layout"] or "",
-                   insecure=int(f["insecure"] == "1" and url.startswith("https://")),
-                   unasked=old_unasked(d, f["unasked"]))
+        prof = old["prof"] if f["prof"] is None else int(f["prof"])
+        new = dict(FRESH, ssid=f["ssid"], layout=f["layout"] or "", unasked=old_unasked(d, f["unasked"]),
+                   profiles=new_profiles, prof=prof if new_profiles[prof]["url"] else 0)
         try:
             sk = int(f["sendkey"] or 0)
             new["sendkey"] = sk if 0 <= sk < 4 else 0
@@ -513,9 +596,7 @@ class Handler(BaseHTTPRequestHandler):
             new["orient"] = {2: 0, 3: 1}.get(o, o if o in (0, 1, 4) else 0)
         except ValueError:
             pass
-        old = d.cfg
         new["pass"] = f["pass"] or (old["pass"] if new["ssid"] == old["ssid"] and not f["clearpass"] else "")
-        new["key"] = f["key"] or ("" if f["clearkey"] else old["key"])
         # None of the fields: a page without phrases, and the stored ones stay.
         if all(v is None for v in phrases):
             new["phrases"] = old["phrases"]
@@ -530,7 +611,9 @@ class Handler(BaseHTTPRequestHandler):
             if bool(prefs["ble"]) != d.bt_on:
                 d.bt_do("on" if prefs["ble"] else "off")
             say(f"[{d.mode}] preferences from a settings file: {prefs}")
-        shown = {k: ("•" * len(v) if k in ("pass", "key") and v else v) for k, v in new.items()}
+        hide = lambda v: "•" * len(v) if v else v
+        shown = dict(new, **{"pass": hide(new["pass"])},
+                     profiles=[dict(p, key=hide(p["key"])) for p in new["profiles"] if p["url"]])
         say(f"[{d.mode}] saved {shown}")
         if d.mode == "ap":
             return self.html(result("PAGE_SAVED"))

@@ -169,7 +169,9 @@ async function serve() {
         const c = JSON.parse(body);
         hide(c.ssid, '«ssid»');
         hide(c.pass, '«wifi-password»');
+        // Every profile's key (and, from firmware before profiles, the one key)
         hide(c.key, '«api-key»');
+        if (Array.isArray(c.profiles)) c.profiles.forEach((p: any, k: number) => hide(p?.key, k ? `«api-key-${k + 1}»` : '«api-key»'));
       } catch {}
     }
   });
@@ -189,7 +191,7 @@ async function serve() {
         const hit = (t: string) => values.some((s) => t.includes(s));
         document.querySelectorAll('input, select, textarea').forEach((e) => {
           const el = e as HTMLInputElement;
-          if (hit(el.value) || (onDevice && ['ssid', 'pass', 'key', 'pi'].includes(el.id))) boxes.push(el.getBoundingClientRect());
+          if (hit(el.value) || (onDevice && (['ssid', 'pass', 'pi'].includes(el.id) || /^key\d?$/.test(el.id)))) boxes.push(el.getBoundingClientRect());
         });
         if (onDevice) document.querySelectorAll('#bx').forEach((e) => boxes.push(e.getBoundingClientRect()));
         const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);

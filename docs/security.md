@@ -5,7 +5,9 @@ Read this before you put a real API key on the device.
 ## The key is not protected at rest
 
 The transcription API key is stored in **plaintext in NVS**, which lives in the
-board's unencrypted SPI flash.
+board's unencrypted SPI flash. So is every other profile's: the device keeps up
+to four transcription profiles, each with its own endpoint and key, and
+everything below holds for each of them.
 
 **Anyone with physical access to the board and a USB cable can read it:**
 
@@ -41,7 +43,7 @@ That is not a bug. It is the result of a deliberate choice:
   on a board that is new to you: second-hand, borrowed, or one that ran other
   firmware.
 - **A settings file is the key too.** **Export settings** on the settings page
-  writes the Wi-Fi password and the API key into the file as plain text (see
+  writes the Wi-Fi password and every profile's API key into the file as plain text (see
   [The settings file](#the-settings-file)). Keep it where you would keep the
   key, and delete it when you no longer need it.
 - **Phrases are not secret either.** They are stored in plaintext beside the
@@ -55,7 +57,8 @@ That is not a bug. It is the result of a deliberate choice:
   credentials compiled in.
 - **Scope the key.** Create a provider key used only by this device, with a
   spend limit where the provider supports one, so a leak is limited and you
-  can revoke it. A local endpoint may not need a key at all.
+  can revoke it. A local endpoint may not need a key at all. A profile you no
+  longer use still holds its key: remove it on the settings page.
 
 ## The setup portal
 
@@ -72,9 +75,10 @@ a form on it. Your Wi-Fi password, endpoint, and API key cross that link.
   link is the confidentiality boundary.
 - At most **two clients** can join at a time.
 - Reopening setup prefills the form from the stored configuration
-  (`GET /config`): SSID, endpoint, model, language, whether any certificate is
-  accepted, keyboard layout, Send key, orientation, phrases, firmware version,
-  **the API key and the Wi-Fi password**, the device's name (`VocaKey-XXXX`)
+  (`GET /config`): SSID, each transcription profile (its name, endpoint, model,
+  language, whether any certificate is accepted, and **its API key**) and which
+  one is in use, keyboard layout, Send key, orientation, phrases, firmware
+  version, **the Wi-Fi password**, the device's name (`VocaKey-XXXX`)
   and the preferences set on the device itself (brightness, dimming, the
   tones' volume, the Bluetooth switch), and the state of the Bluetooth
   keyboard (switched on, a computer paired, connected).
@@ -150,7 +154,8 @@ Settings → Wi-Fi.
 JSON file:
 
 - the Wi-Fi network and **its password**;
-- the endpoint, model and **API key**;
+- each transcription profile: its name, endpoint, model and **API key**, and
+  which profile is in use;
 - the layout, the Send key and the phrases;
 - "Update firmware without asking";
 - the preferences set on the device itself.
@@ -161,7 +166,7 @@ your network). So whoever may export could already read every value on the
 page: the export gives no one anything new. What it changes is where the
 secrets end up: in a downloads folder, a backup, a synced drive. So the page
 asks first, in a dialog of its own that says the file holds the Wi-Fi password
-and the API key, and saves nothing until you click OK.
+and the API keys, and saves nothing until you click OK.
 
 The settings PIN is never in the file, and neither are the Bluetooth pairings.
 The device has no way to hand out a pairing's keys, or to take one in. So a
@@ -184,9 +189,10 @@ numbers. The device refuses the save if any of them is not a plain number in
 its range (`form_get_uint`, `core/formdec.c`), and applies them only once
 nothing is being dictated.
 
-A file can set another endpoint, which would then receive your recordings and
-the API key sent with each. It can also switch on "Update firmware without
-asking". The page says so when an import changes either, before you save. Only
+A file can set another endpoint in any profile, which would then receive your
+recordings and that profile's API key once it is in use. It can also change
+which profile is in use, and switch on "Update firmware without asking". The
+page says so when an import changes any of them, before you save. Only
 import a file you made, or one whose source you trust as you would trust
 someone typing into the page.
 

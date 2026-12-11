@@ -31,6 +31,7 @@ extern "C" {
 #include "ble_kbd.h"
 #include "config_store.h"
 #include "core/menukey.h"
+#include "core/sttprof.h"
 #include "diagnostics.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
@@ -97,7 +98,7 @@ static volatile bool demo;  // demo mode, as the frame task took it at the start
 static HaloSpringK K_PRESS, K_RELEASE, K_GROUP_PRESS, K_M3_FAST, K_M3_DEFAULT, K_M3X_FAST, K_POWER, K_LEVEL;
 static HaloEase EASE_SHARP, EASE_EMPH;
 // The middle of the letters of each font (halo_text_mid), from a representative string: text is centred by it
-static float MID_TITLE, MID24, MID20, MID_N48, MID_IC18, MID_IC24, MID_IC32, MID_IC56;
+static float MID_TITLE, MID24, MID20, MID_N48, MID_N13, MID_D24, MID_IC18, MID_IC24, MID_IC32, MID_IC56;
 
 // ---------- The model: what the other tasks tell the screen ----------
 struct Model {
@@ -131,6 +132,7 @@ struct Info {
   bool ble_bonded = false;
   int layout = 0, send_key = 0, orient = 0;  // the stored settings: an index into LAYOUTS, send_key_t, orient_t
   bool update_unasked = false;               // and "Update firmware without asking" (Settings, Updates)
+  int profile = 0;                           // and the transcription profile in use (0..CONFIG_PROFILES-1)
 };
 static Info info;  // written by the worker, under info_mux
 static Info I;     // the frame task's copy
@@ -140,7 +142,7 @@ static uint32_t info_seen;
 static bool info_same(const Info &a, const Info &b) {  // every field of Info
   return a.sta == b.sta && !strcmp(a.ssid, b.ssid) && !strcmp(a.ip, b.ip) && !strcmp(a.pin, b.pin) && a.host == b.host &&
          a.ble_bonded == b.ble_bonded && a.layout == b.layout && a.send_key == b.send_key && a.orient == b.orient &&
-         a.update_unasked == b.update_unasked;
+         a.update_unasked == b.update_unasked && a.profile == b.profile;
 }
 // The device's name, "VocaKey-A1B2" (net_device_name): what the computer's Bluetooth list calls the keyboard, and the
 // setup hotspot's network. Read once, in ui_init, before the worker and the frame task exist, and never written again:
@@ -168,6 +170,20 @@ static portMUX_TYPE phrase_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint32_t phrase_gen;  // goes up when phrase_list changes: the frame task then takes a copy
 static uint32_t phrase_seen;
 
+// ---------- The transcription profiles, for Settings, Transcription: which exist, and what each is called ----------
+// The worker reads them from the store whenever it reads the stored settings, and hands the screens their names and a
+// line under each (the endpoint's host, or the model when the host is the name already); never a key. Which one is
+// in use is Info's. No initialisers: zeroed, so in .bss, which is PSRAM
+struct ProfileList {
+  unsigned used;  // bit k: profile k exists
+  char title[CONFIG_PROFILES][48], sub[CONFIG_PROFILES][48];
+};
+static ProfileList profile_list;  // written by the worker, under profile_mux
+static ProfileList PL;            // the frame task's copy
+static portMUX_TYPE profile_mux = portMUX_INITIALIZER_UNLOCKED;
+static volatile uint32_t profile_gen;  // goes up when profile_list changes: the frame task then takes a copy
+static uint32_t profile_seen;
+
 // The preferences this screen owns (config_store keeps them): changed on the frame task, saved by the worker a
 // moment after the last change
 static ui_prefs_t prefs = {.brightness = UI_PREFS_DEFAULT_BRIGHTNESS, .always_on = UI_PREFS_DEFAULT_ALWAYS_ON, .dim_s = UI_PREFS_DEFAULT_DIM_S,
@@ -190,6 +206,7 @@ enum : uint32_t {
 static volatile uint32_t jobs;
 static volatile int job_layout = -1, job_send_key = -1, job_orient = -1;  // a stored setting to change (−1 — none)
 static volatile int job_unasked = -1;  // "Update firmware without asking" switched on the device: 0 / 1 (−1 — no)
+static volatile int job_profile = -1;  // the transcription profile chosen on the device (−1 — none)
 static volatile int bt_request = -1;     // the Bluetooth switch thrown from the settings page: 0 / 1 (−1 — no)
 static ui_prefs_t prefs_request;         // ui_set_prefs: every preference at once, under prefs_req_mux
 static uint32_t prefs_request_erase;     // and the store's erase count at the save that brought them
@@ -376,6 +393,11 @@ static void model_take() {
     P = phrase_list, phrase_seen = phrase_gen;
     portEXIT_CRITICAL(&phrase_mux);
   }
+  if (profile_gen != profile_seen) {
+    portENTER_CRITICAL(&profile_mux);
+    PL = profile_list, profile_seen = profile_gen;
+    portEXIT_CRITICAL(&profile_mux);
+  }
 #if UI_DEBUG
   dbg_apply();
 #endif
@@ -436,6 +458,7 @@ static void draw() {  // for each band with changes, on a black background
 }
 
 // ---------- The worker: Halo's own loop, and whatever must not run on the frame task ----------
+static void profiles_refresh();
 static void info_refresh(bool with_config) {
   Info n;
   portENTER_CRITICAL(&info_mux);
@@ -455,8 +478,10 @@ static void info_refresh(bool with_config) {
         if (!strcmp(config_kbd_layout(&cfg), LAYOUTS[i].id)) n.layout = i;
       n.send_key = (int)cfg.send_key, n.orient = (int)cfg.orientation;
       n.update_unasked = cfg.update_unasked;
+      n.profile = cfg.stt_profile;
       memset(&cfg, 0, sizeof(cfg));  // it held both secrets
     }
+    profiles_refresh();
   }
   portENTER_CRITICAL(&info_mux);
   memcpy(n.pin, info.pin, sizeof(n.pin));  // the PIN is set by its own jobs
@@ -464,6 +489,34 @@ static void info_refresh(bool with_config) {
   info = n;
   portEXIT_CRITICAL(&info_mux);
   if (!same) info_changed();
+}
+
+// The profiles from the store, for the screens: which exist, their names and the line under each. One at a time, each
+// wiped after: it holds a key. A profile that could not be read is left out
+static void profiles_refresh() {
+  static ProfileList n;           // in PSRAM (ui is in linker.lf), not on this task's stack
+  static stt_profile_t p;         // likewise
+  memset(&n, 0, sizeof(n));       // every byte: the lists are compared whole
+  for (int k = 0; k < CONFIG_PROFILES; k++) {
+    bool used = false;
+    if (config_load_profile(k, &p, &used) != ESP_OK || !used) continue;
+    // Profile 0's empty endpoint is the default one; another's is one this firmware could not read
+    const char *url = k == 0 ? config_stt_url(&p) : p.url;
+    char host[sizeof(n.sub[0])];
+    sttprof_title(k, p.name, url, n.title[k], sizeof(n.title[k]));
+    sttprof_host(url, host, sizeof(host));
+    strlcpy(n.sub[k], strcmp(host, n.title[k]) ? host : config_stt_model(&p), sizeof(n.sub[k]));
+    n.used |= 1u << k;
+  }
+  memset(&p, 0, sizeof(p));
+  portENTER_CRITICAL(&profile_mux);
+  const bool same = !memcmp(&n, &profile_list, sizeof(n));
+  if (!same) profile_list = n;
+  portEXIT_CRITICAL(&profile_mux);
+  if (!same) {
+    profile_gen = profile_gen + 1;
+    halo_frame_wake();
+  }
 }
 
 // The phrases from the store, for the screen: the start of each, read one at a time (config_each_phrase). A list that
@@ -537,6 +590,23 @@ static void store_setting(int layout, int send_key, int orient, int unasked, uin
   app_sm_post(EV_SETTINGS_CHANGED);
 }
 
+// A profile chosen on the device (Settings, Transcription): put in use, then the state machine reloads the settings
+// when it is quiet, as after any change made here. One that has gone since the list was read (deleted on the settings
+// page) is refused by the store, and the screens follow what is stored at the next read
+static void use_profile(int k, uint32_t erase_seen) {
+  const esp_err_t err = config_use_profile(k, erase_seen);
+  if (err == ESP_ERR_INVALID_STATE) return;  // erased meanwhile: the erase wins, and the worker reads the store again
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "profile %d not put in use (%s)", k + 1, esp_err_to_name(err));
+    return;
+  }
+  portENTER_CRITICAL(&info_mux);
+  info.profile = k;
+  portEXIT_CRITICAL(&info_mux);
+  info_changed();
+  app_sm_post(EV_SETTINGS_CHANGED);
+}
+
 static SemaphoreHandle_t started;
 static volatile bool start_ok;
 
@@ -556,6 +626,8 @@ static void worker_task(void *) {
   MID24 = halo_text_mid(t24, "Ready");
   MID20 = halo_text_mid(t20, "Ready");
   MID_N48 = halo_text_mid(n48, "0123456789");
+  MID_N13 = halo_text_mid(n13, "1234");
+  MID_D24 = halo_text_mid(t24, "1234");
   MID_IC18 = halo_text_mid(ic18, "\uf1eb");
   MID_IC24 = halo_text_mid(ic24, "\uf013");
   MID_IC32 = halo_text_mid(ic32, "\uf067");
@@ -666,6 +738,7 @@ static void worker_task(void *) {
       job_send_key = -1;
       job_orient = -1;
       job_unasked = -1;
+      job_profile = -1;
       ui_prefs_t p = prefs;
       if (config_load_ui_prefs(&p) == ESP_OK) {
         const bool bt_changed = p.bluetooth != prefs.bluetooth;
@@ -684,8 +757,12 @@ static void worker_task(void *) {
     const int send_key = __atomic_exchange_n(&job_send_key, -1, __ATOMIC_RELAXED);
     const int orient = __atomic_exchange_n(&job_orient, -1, __ATOMIC_RELAXED);
     const int unasked = __atomic_exchange_n(&job_unasked, -1, __ATOMIC_RELAXED);
-    const bool stored = layout >= 0 || send_key >= 0 || orient >= 0 || unasked >= 0;
-    if (stored) store_setting(layout, send_key, orient, unasked, erase_seen);
+    const int profile = __atomic_exchange_n(&job_profile, -1, __ATOMIC_RELAXED);
+    const bool stored = layout >= 0 || send_key >= 0 || orient >= 0 || unasked >= 0 || profile >= 0;
+    if (layout >= 0 || send_key >= 0 || orient >= 0 || unasked >= 0) {
+      store_setting(layout, send_key, orient, unasked, erase_seen);
+    }
+    if (profile >= 0) use_profile(profile, erase_seen);
     uint32_t todo = __atomic_exchange_n(&jobs, 0, __ATOMIC_RELAXED);
     // A computer asked to flash. Whether to ask is read from the store now, not from what the screens last read
     // (info): a page that just switched "without asking" off must be obeyed at once. Asked: the question goes up.

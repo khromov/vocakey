@@ -6,7 +6,7 @@
  * config_save() is two holds of that lock, not one: whoever changes a single
  * field of what is stored uses config_update(), which is one.
  *
- * SECURITY: the transcription API key is stored in PLAINTEXT. Flash encryption is not
+ * SECURITY: the transcription API keys (one per profile) are stored in PLAINTEXT. Flash encryption is not
  * enabled (it burns eFuses irreversibly and breaks plaintext reflashing, which
  * the web-flasher story depends on). Anyone with physical access to the board
  * and a USB cable can recover the key with `esptool read_flash`. This is a
@@ -35,6 +35,13 @@ extern "C" {
 #define CONFIG_STT_MODEL_CAP   64
 #define CONFIG_STT_LANGUAGE_CAP 16
 #define CONFIG_KBD_LAYOUT_CAP  16
+
+/* Transcription profiles: up to this many services, each a whole Transcription
+ * section (stt_profile_t), one of them in use. Numbered 1..4 on the screens,
+ * 0..3 here. Profile 0 always exists; any other exists while it has an
+ * endpoint. A name is optional, at most 24 bytes of UTF-8. */
+#define CONFIG_PROFILES        4
+#define CONFIG_PROFILE_NAME_CAP 25
 
 /* The settings page (frontend/) reads these, and each field's limit above, from this file when it
  * is built (before every firmware build): the endpoint and model fields start with them, and their
@@ -76,24 +83,38 @@ typedef enum {
  * ORIENT_UPRIGHT. */
 orient_t config_orient_from_int(int value);
 
+/* A transcription profile (core/sttprof.h): a whole Transcription section. */
 typedef struct {
-    char wifi_ssid[CONFIG_SSID_CAP];
-    char wifi_pass[CONFIG_PASS_CAP];
-    char api_key[CONFIG_API_KEY_CAP];
-    char stt_url[CONFIG_STT_URL_CAP];
-    char stt_model[CONFIG_STT_MODEL_CAP];
-    char stt_language[CONFIG_STT_LANGUAGE_CAP];
-    /* A keymap name from core/keymap.h — the layout the HOST is configured
-     * with, not a preference of ours: the host interprets our scancodes
-     * through whatever layout it has set. */
-    char kbd_layout[CONFIG_KBD_LAYOUT_CAP];
+    char name[CONFIG_PROFILE_NAME_CAP]; /* optional: the screens fall back on the endpoint's host */
+    char url[CONFIG_STT_URL_CAP];       /* profile 0: empty is the default (config_stt_url); others: empty is none */
+    char model[CONFIG_STT_MODEL_CAP];
+    char language[CONFIG_STT_LANGUAGE_CAP];
+    char key[CONFIG_API_KEY_CAP];
     /* "Accept any certificate": an https:// endpoint is used without checking
      * its certificate at all, for a server with a self-signed one. Off by
      * default, and off in a record that predates it. It is stored as a
      * fingerprint of the endpoint it was turned on for, and reads back on
      * only while the endpoint is still that one: a URL changed any other way
      * (firmware that does not know the switch, say) is checked again. */
-    bool stt_insecure;
+    bool insecure;
+    /* Its string fields stored but not readable here (CFGREAD_NAME, _URL,
+     * _MODEL, _LANG, _KEY; core/cfgread.h), each left empty: the key too while
+     * the endpoint is unreadable. Set by a load; never stored. */
+    unsigned unreadable;
+} stt_profile_t;
+
+typedef struct {
+    char wifi_ssid[CONFIG_SSID_CAP];
+    char wifi_pass[CONFIG_PASS_CAP];
+    /* The transcription profile in use (0..CONFIG_PROFILES-1), and the
+     * profile itself. config_save() stores neither: config_save_profile()
+     * stores a profile, config_use_profile() which one is in use. */
+    int stt_profile;
+    stt_profile_t stt;
+    /* A keymap name from core/keymap.h — the layout the HOST is configured
+     * with, not a preference of ours: the host interprets our scancodes
+     * through whatever layout it has set. */
+    char kbd_layout[CONFIG_KBD_LAYOUT_CAP];
     send_key_t send_key;
     orient_t orientation; /* never a legacy value after config_load() */
     /* "Update firmware without asking": a computer's request to restart into
@@ -105,8 +126,9 @@ typedef struct {
     /* The string fields stored but not readable here (CFGREAD_*, core/cfgread.h):
      * longer than their field, written by other firmware. Each is left empty, the
      * key too while the endpoint is unreadable, and nothing is uploaded while
-     * either is (cfgread_upload_refusal). A save leaves each stored as it is
-     * while it is still empty. Set by config_load(); never stored. */
+     * either is (cfgread_upload_refusal). The profile's are here too (as in
+     * stt.unreadable). A save leaves each stored as it is while it is still
+     * empty. Set by config_load(); never stored. */
     unsigned unreadable;
 } app_config_t;
 
@@ -116,15 +138,17 @@ typedef struct {
 esp_err_t config_load(app_config_t *cfg);
 
 /* Writes every field, but a field marked in cfg->unreadable that is still
- * empty: that one stays stored as it is (cfgread_save_keeps). */
+ * empty: that one stays stored as it is (cfgread_save_keeps). Not the
+ * transcription profile, nor which one is in use: see below. */
 esp_err_t config_save(const app_config_t *cfg);
 
 /* A load, an edit and a save under one hold of the lock: edit() is handed
  * what is stored and changes the fields it is about, and nothing else can be
  * saved in between -- so a field set on the device's screen cannot undo a save
  * the settings page made a moment earlier, or the other way round. edit() runs
- * with the lock held: it must only touch *cfg. Returns what the load or the
- * save returned; after a failed load nothing is saved. */
+ * with the lock held: it must only touch *cfg, and not the profile (which
+ * config_save() does not store). Returns what the load or the save returned;
+ * after a failed load nothing is saved. */
 typedef void (*config_edit_fn)(app_config_t *cfg, void *arg);
 /* erase_count is config_erase_count() as the caller last saw it: if the store
  * has been erased since, nothing is saved and ESP_ERR_INVALID_STATE comes
@@ -137,11 +161,30 @@ esp_err_t config_update(config_edit_fn edit, void *arg, uint32_t erase_count);
 bool config_is_provisioned(const app_config_t *cfg);
 
 /* Older NVS records predate configurable backends. Empty URL/model fields map
- * to the OpenAI defaults so firmware upgrades preserve existing behaviour. An
+ * to the OpenAI defaults so firmware upgrades preserve existing behaviour (only
+ * profile 0 can be such a record: another with no endpoint does not exist). An
  * unreadable URL is empty too, but is no such record: check
  * cfgread_upload_refusal(cfg->unreadable) before sending anything to it. */
-const char *config_stt_url(const app_config_t *cfg);
-const char *config_stt_model(const app_config_t *cfg);
+const char *config_stt_url(const stt_profile_t *p);
+const char *config_stt_model(const stt_profile_t *p);
+
+/* The transcription profiles (core/sttprof.h). config_load() reads the one in
+ * use into cfg->stt; these read and write any of them, k in 0..CONFIG_PROFILES-1.
+ *
+ * config_load_profile(): profile k as stored. One that does not exist (k > 0
+ * with no endpoint) reads back all empty, with *used false (used may be NULL).
+ *
+ * config_save_profile(): profile k, as config_save() writes a field: a value
+ * marked in p->unreadable and still empty stays stored. For k > 0 an empty
+ * endpoint deletes the profile instead; if it was the one in use, profile 0
+ * is from then on. (Profile 0 with an empty endpoint is the default one.)
+ *
+ * config_use_profile(): puts profile k in use. ESP_ERR_NOT_FOUND: it does not
+ * exist; ESP_ERR_INVALID_STATE: the store was erased since the caller read
+ * erase_count (config_erase_count()), as config_update(). */
+esp_err_t config_load_profile(int k, stt_profile_t *p, bool *used);
+esp_err_t config_save_profile(int k, const stt_profile_t *p);
+esp_err_t config_use_profile(int k, uint32_t erase_count);
 
 /* Empty maps to "us" — records written before layouts were configurable keep
  * typing exactly as they did. */

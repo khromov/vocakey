@@ -29,6 +29,8 @@ import {
 
 const URL0 = 'https://api.openai.com/v1/audio/transcriptions';
 const EMPTY_PHRASES = Array.from({ length: 10 }, (_, i) => `ph${i}=`).join('&');
+/** What a save sends for the profiles that are not set up, 1 to 3: their empty endpoints. */
+const NO_MORE = '&url1=&url2=&url3=';
 
 /** What the mock device on the hotspot stores after a save of `body` (straight to it, not through the page). */
 async function saveDirect(body: string) {
@@ -235,15 +237,19 @@ describe('hotspot', () => {
     await page.click('#sb');
     const body = await posted('/save');
     expect(body).toBe(
-      'ssid=MyNet&pass=%20secret%20pw%20&url=https%3A%2F%2Fapi.openai.com%2Fv1%2Faudio%2Ftranscriptions' +
-        '&model=gpt-transcribe&lang=sv&key=sk-abc&insecure=1&layout=de&sendkey=2' +
+      'ssid=MyNet&pass=%20secret%20pw%20&pname=&url=https%3A%2F%2Fapi.openai.com%2Fv1%2Faudio%2Ftranscriptions' +
+        '&model=gpt-transcribe&lang=sv&key=sk-abc' +
+        NO_MORE +
+        '&insecure=1&layout=de&sendkey=2' +
         '&ph0=Hi%20%26%20bye&' +
         EMPTY_PHRASES.replace('ph0=&', '') +
         '&orient=4',
     );
     await untilText('h1', 'Saved');
     const c = await stored(AP);
-    expect(c).toMatchObject({ ssid: 'MyNet', pass: ' secret pw ', key: 'sk-abc', lang: 'sv', layout: 'de', sendkey: 2, orient: 4, insecure: 1, phrases: ['Hi & bye'] });
+    expect(c).toMatchObject({ ssid: 'MyNet', pass: ' secret pw ', layout: 'de', sendkey: 2, orient: 4, phrases: ['Hi & bye'], prof: 0 });
+    expect(c.profiles[0]).toMatchObject({ key: 'sk-abc', lang: 'sv', insecure: 1, url: URL0 });
+    expect(c.profiles.slice(1).map((p: any) => p.url)).toEqual(['', '', '']);
   });
 
   test('a stored configuration fills the form, and the certificate switch opens Advanced', async () => {
@@ -272,9 +278,9 @@ describe('hotspot', () => {
     await retype('#key', '');
     posts.length = 0;
     await page.click('#sb');
-    expect(await posted('/save')).toContain('&clearkey=1&key=&');
+    expect(await posted('/save')).toContain('&clearkey=1&key=&url1=');
     await untilText('h1', 'Saved');
-    expect((await stored(AP)).has_key).toBe(0);
+    expect((await stored(AP)).profiles[0].has_key).toBe(0);
   });
 
   test('Update firmware without asking: off unless switched on, a warning when it is, and Advanced opens for it', async () => {
@@ -291,7 +297,7 @@ describe('hotspot', () => {
     expect(await attr('#uah', 'class')).toBe('h warn');
     await page.type('#ssid', 'Net');
     await page.click('#sb');
-    expect(await posted('/save')).toContain('&key=&unasked=1&layout=us&');
+    expect(await posted('/save')).toContain('&key=&url1=&url2=&url3=&unasked=1&layout=us&');
     await untilText('h1', 'Saved');
     expect((await stored(AP)).unasked).toBe(1);
     await load();
@@ -469,16 +475,18 @@ withFile('hotspot: the settings file', () => {
     delete f.exported;
     expect(f).toEqual({
       format: 'vocakey-settings',
-      version: 1,
+      version: 2,
       device: 'VocaKey-1A2B',
       firmware: 'preview',
       wifi: { network: 'Net', password: 'pw 1' },
       transcription: {
-        endpoint: 'https://stt.example.com/v1',
-        model: 'm-1',
-        language: 'sv',
-        apiKey: 'sk-1',
-        acceptAnyCertificate: true,
+        inUse: 1,
+        profiles: [
+          { name: '', endpoint: 'https://stt.example.com/v1', model: 'm-1', language: 'sv', apiKey: 'sk-1', acceptAnyCertificate: true },
+          null,
+          null,
+          null,
+        ],
       },
       keyboard: { layout: 'de', sendKey: 'shift-enter' },
       phrases: ['Hi there', 'Bye'],
@@ -557,25 +565,29 @@ withFile('hotspot: the settings file', () => {
     expect(await text('#xr')).toBe('');
     await page.click('#sb');
     expect(await posted('/save')).toBe(
-      'ssid=Cabin&pass=pine%20cones&url=https%3A%2F%2Fstt.example.com%2Fv1%2Faudio%2Ftranscriptions' +
-        '&model=whisper-1&lang=de&key=sk-file-1&insecure=1&unasked=0&layout=de&sendkey=2' +
+      'ssid=Cabin&pass=pine%20cones&pname=&url=https%3A%2F%2Fstt.example.com%2Fv1%2Faudio%2Ftranscriptions' +
+        '&model=whisper-1&lang=de&key=sk-file-1' +
+        NO_MORE +
+        '&prof=0&insecure=1&unasked=0&layout=de&sendkey=2' +
         '&ph0=Bis%20gleich!&ph1=Danke%20%26%20tsch%C3%BCss&' +
         EMPTY_PHRASES.replace('ph0=&ph1=&', '') +
         '&orient=1&bright=2&aon=0&dim=0&beep=0&ble=0',
     );
     await untilText('h1', 'Saved');
     const c = await stored(AP);
-    expect(c).toMatchObject({
-      ssid: 'Cabin',
-      pass: 'pine cones',
+    expect(c.profiles[0]).toMatchObject({
       key: 'sk-file-1',
       url: 'https://stt.example.com/v1/audio/transcriptions',
       model: 'whisper-1',
       lang: 'de',
+      insecure: 1,
+    });
+    expect(c).toMatchObject({
+      ssid: 'Cabin',
+      pass: 'pine cones',
       layout: 'de',
       sendkey: 2,
       orient: 1,
-      insecure: 1,
       unasked: 0,
       phrases: ['Bis gleich!', 'Danke & tschüss'],
       prefs: { bright: 2, aon: 0, dim: 0, beep: 0, ble: 0 },
@@ -599,7 +611,9 @@ withFile('hotspot: the settings file', () => {
     expect(body).toContain('clearkey=1');
     expect(body).toContain('clearpass=1');
     await untilText('h1', 'Saved');
-    expect(await stored(AP)).toMatchObject({ ssid: 'Cabin', pass: '', key: '', has_pass: 0, has_key: 0 });
+    const c = await stored(AP);
+    expect(c).toMatchObject({ ssid: 'Cabin', pass: '', has_pass: 0 });
+    expect(c.profiles[0]).toMatchObject({ key: '', has_key: 0 });
   });
 
   test('a save without a file leaves the preferences set on the device alone', async () => {
@@ -617,7 +631,7 @@ withFile('hotspot: the settings file', () => {
     for (const [file, message] of [
       ['{"hello": 1}', 'This is not a VocaKey settings file.'],
       ['not json', 'This is not a VocaKey settings file.'],
-      [settingsFile((f) => (f.version = 2)), 'This settings file is from newer firmware (format version 2). Update this device, then import it again.'],
+      [settingsFile((f) => (f.version = 3)), 'This settings file is from newer firmware (format version 3). Update this device, then import it again.'],
       [settingsFile((f) => (f.wifi.password = 'p'.repeat(65))), 'This file cannot be imported: wifi.password is too long.'],
       [settingsFile((f) => (f.display.brightness = 99)), 'This file cannot be imported: display.brightness must be a whole number from 0 to 8.'],
     ]) {
@@ -799,5 +813,321 @@ withFile('hotspot: the settings file', () => {
     expect(await text('#xd')).toBe('');
     expect(await page.$('#xw')).toBe(null);
     expect(await visible('#xj')).toBe(false);
+  });
+});
+
+// Not on the old page (E2E_ROOT), which had one service.
+const withProfiles = describe.skipIf(!!process.env.E2E_ROOT);
+
+const GROQ = 'https%3A%2F%2Fapi.groq.com%2Fopenai%2Fv1%2Faudio%2Ftranscriptions';
+/** A device with two profiles: 1 the default service, 2 Groq; `prof` the one in use. */
+const TWO = (prof = 0) =>
+  `ssid=Net&pname=OpenAI&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&key=sk-0` +
+  `&pname1=Groq&url1=${GROQ}&model1=whisper-large-v3&key1=gsk-1&prof=${prof}&layout=us&ph0=&orient=0`;
+const tabs = () => page.$$eval('[role=tab]', (t) => t.map((x) => (x as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
+const selected = () => page.$$eval('[role=tab]', (t) => t.findIndex((x) => x.getAttribute('aria-selected') == 'true'));
+
+withProfiles('hotspot: transcription profiles', () => {
+  test('a tab for each, in its colour and with its number; the page opens on the one in use', async () => {
+    await saveDirect(TWO(1));
+    await load();
+    expect(await tabs()).toEqual(['1 Profile 1: OpenAI', '2 Profile 2: Groq In use', '3 Profile 3: Add', '4 Profile 4: Add']);
+    expect(await selected()).toBe(1);
+    expect(await visible('#pp1')).toBe(true);
+    expect(await visible('#pp0')).toBe(false);
+    expect(await value('#url1')).toBe('https://api.groq.com/openai/v1/audio/transcriptions');
+    expect(await value('#key1')).toBe('gsk-1');
+    expect(await text('#kh1')).toBe('Clear the field to delete the stored key.');
+    const colors = await page.$$eval('[role=tab] .pd', (d) => d.map((x) => getComputedStyle(x).getPropertyValue('--c')));
+    expect(colors).toEqual(['#34D399', '#7CACF8', '#FDD663', '#F6B5EA']);
+    expect(await attr('#pt2 .pd', 'class')).toBe('pd e');
+    expect(await text('#pq1')).toBe('In use on the device. To remove it, put another profile in use first.');
+    expect(await page.$('#prm1')).toBe(null);
+    // The arrows move along the tabs, as tabs go
+    await page.focus('#pt1');
+    await page.keyboard.press('ArrowRight');
+    expect(await focused()).toBe('pt2');
+    expect(await selected()).toBe(2);
+    expect(await text('#pp2 .h')).toBe(
+      'Profile 3 is not set up. Add another service, or the same one with another model, language or key.',
+    );
+    await page.keyboard.press('Home');
+    expect(await focused()).toBe('pt0');
+    await page.keyboard.press('ArrowLeft');
+    expect(await focused()).toBe('pt3');
+  });
+
+  test('one profile: no tab says In use, and nothing offers to switch', async () => {
+    await load();
+    expect(await tabs()).toEqual(['1 Profile 1: api.openai.com', '2 Profile 2: Add', '3 Profile 3: Add', '4 Profile 4: Add']);
+    expect(await page.$('#pq0')).toBe(null);
+    expect(await page.$('#puse0')).toBe(null);
+  });
+
+  test('Add profile, then Save: the exact body, and the device has it', async () => {
+    await load();
+    await page.type('#ssid', 'Net');
+    await page.click('#pt1');
+    await page.click('#padd1');
+    expect(await focused()).toBe('pname1');
+    expect(await value('#url1')).toBe(URL0);
+    expect(await value('#model1')).toBe('gpt-transcribe');
+    await page.type('#pname1', 'Groq');
+    await set('#url1', 'https://api.groq.com/openai/v1/audio/transcriptions');
+    await retype('#model1', 'whisper-large-v3');
+    await page.type('#key1', ' gsk-1 ');
+    // Two now: which one the device uses is said
+    expect(await tabs()).toEqual(['1 Profile 1: api.openai.com In use', '2 Profile 2: Groq', '3 Profile 3: Add', '4 Profile 4: Add']);
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(
+      `ssid=Net&pass=&pname=&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&lang=&key=` +
+        `&pname1=Groq&url1=${GROQ}&model1=whisper-large-v3&lang1=&key1=gsk-1&url2=&url3=` +
+        '&layout=us&sendkey=0&' +
+        EMPTY_PHRASES +
+        '&orient=0',
+    );
+    await untilText('h1', 'Saved');
+    const c = await stored(AP);
+    expect(c.prof).toBe(0);
+    expect(c.profiles[1]).toEqual({
+      name: 'Groq',
+      url: 'https://api.groq.com/openai/v1/audio/transcriptions',
+      model: 'whisper-large-v3',
+      lang: '',
+      key: 'gsk-1',
+      insecure: 0,
+      has_key: 1,
+    });
+  });
+
+  test('Use this profile: the one in use is sent only once it was changed here', async () => {
+    await saveDirect(TWO(0));
+    await load();
+    await page.click('#sb');
+    expect(await posted('/save')).not.toContain('prof=');
+    await untilText('h1', 'Saved');
+    await load();
+    await page.click('#pt1');
+    expect(await text('#puse1')).toBe('Use this profile');
+    await page.click('#puse1');
+    expect(await focused()).toBe('pt1');
+    expect(await text('#pq1')).toBe('In use on the device. To remove it, put another profile in use first.');
+    expect(await tabs()).toEqual(['1 Profile 1: OpenAI', '2 Profile 2: Groq In use', '3 Profile 3: Add', '4 Profile 4: Add']);
+    posts.length = 0;
+    await page.click('#sb');
+    expect(await posted('/save')).toContain('&key1=gsk-1&url2=&url3=&prof=1&layout=us&');
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).prof).toBe(1);
+  });
+
+  test('a page opened before the device switched profiles does not switch it back', async () => {
+    await saveDirect(TWO(0));
+    await load();
+    // Meanwhile, on the device: Settings, Transcription, Groq
+    await device(AP, '/__device/profile?k=1');
+    expect((await stored(AP)).prof).toBe(1);
+    await retype('#lang', 'sv');
+    await page.click('#sb');
+    expect(await posted('/save')).not.toContain('prof=');
+    await untilText('h1', 'Saved');
+    const c = await stored(AP);
+    expect(c.prof).toBe(1);
+    expect(c.profiles[0].lang).toBe('sv');
+  });
+
+  test('Remove profile: its endpoint goes empty, and the device deletes it, key and all', async () => {
+    await saveDirect(TWO(0));
+    await load();
+    expect(await page.$('#prm0')).toBe(null); // the first is never removed
+    await page.click('#pt1');
+    await page.click('#prm1');
+    expect(await focused()).toBe('padd1');
+    expect(await tabs()).toEqual(['1 Profile 1: OpenAI', '2 Profile 2: Add', '3 Profile 3: Add', '4 Profile 4: Add']);
+    await page.click('#sb');
+    const body = await posted('/save');
+    expect(body).toContain('&key=sk-0&url1=&url2=&url3=&layout=');
+    expect(body).not.toContain('pname1');
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).profiles[1]).toMatchObject({ url: '', key: '', has_key: 0 });
+  });
+
+  test('a profile’s emptied key is deleted (clearkey1), the others’ keys stay', async () => {
+    await saveDirect(TWO(0));
+    await load();
+    await page.click('#pt1');
+    await set('#key1', '  ');
+    await page.click('#sb');
+    expect(await posted('/save')).toContain('&lang1=&clearkey1=1&key1=&url2=');
+    await untilText('h1', 'Saved');
+    const c = await stored(AP);
+    expect([c.profiles[0].has_key, c.profiles[1].has_key]).toEqual([1, 0]);
+    // Removed and added again in one visit: an empty key there still deletes the stored one
+    await saveDirect(TWO(0));
+    await load();
+    await page.click('#pt1');
+    await page.click('#prm1');
+    await page.click('#padd1');
+    posts.length = 0;
+    await page.click('#sb');
+    expect(await posted('/save')).toContain('&clearkey1=1&key1=&');
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).profiles[1]).toMatchObject({ url: URL0, has_key: 0 });
+  });
+
+  test('the certificate switch is each profile’s own', async () => {
+    await saveDirect(TWO(0));
+    await load();
+    await page.click('#adv');
+    expect(await visible('#ib')).toBe(true);
+    expect(await visible('#ib1')).toBe(false);
+    await page.click('#pt1');
+    expect(await visible('#ib')).toBe(false);
+    expect(await visible('#ib1')).toBe(true);
+    expect(await text('#advs > .h')).toBe('For your own https:// server with a self-signed certificate. Profile 2 only.');
+    await page.click('#ins1');
+    // Another host turns this profile's off, not the other's
+    await set('#url1', 'https://other.example/v1');
+    expect(await prop<boolean>('#ins1', 'checked')).toBe(false);
+    await page.click('#ins1');
+    await page.click('#pt0');
+    await page.click('#ins');
+    await set('#url', 'https://elsewhere.example/v1');
+    expect(await prop<boolean>('#ins', 'checked')).toBe(false);
+    expect(await prop<boolean>('#ins1', 'checked')).toBe(true);
+    await page.click('#sb');
+    const body = await posted('/save');
+    expect(body).toContain('&url2=&url3=&insecure1=1&layout=');
+    await untilText('h1', 'Saved');
+    const c = await stored(AP);
+    expect([c.profiles[0].insecure, c.profiles[1].insecure]).toEqual([0, 1]);
+  });
+
+  test('Save shows a hidden profile the browser refuses, rather than doing nothing', async () => {
+    await saveDirect(TWO(0));
+    await load();
+    await page.click('#pt1');
+    await set('#url1', 'ftp://nope');
+    await page.click('#pt0');
+    await page.click('#sb');
+    expect(await selected()).toBe(1);
+    expect(await visible('#url1')).toBe(true);
+    expect(await page.$eval('#url1', (e) => (e as HTMLInputElement).matches(':invalid'))).toBe(true);
+    // And by Enter in a field, which is a click on Save too
+    await set('#url1', 'https://api.groq.com/v1');
+    await set('#pname1', 'å'.repeat(13)); // 13 letters, 26 bytes: more than the device has room for
+    await page.click('#pt0');
+    await page.focus('#lang');
+    await page.keyboard.press('Enter');
+    expect(await selected()).toBe(1);
+    expect(await page.$eval('#pname1', (e) => (e as HTMLInputElement).validationMessage)).toBe(
+      'At most 24 bytes: fewer letters, or fewer with accents.',
+    );
+    await Bun.sleep(300);
+    expect(posts.filter((p) => p.path == '/save')).toEqual([]);
+    await set('#pname1', 'å'.repeat(12));
+    await page.click('#sb');
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).profiles[1].name).toBe('å'.repeat(12));
+  });
+
+  test('until the device’s profiles have arrived, a save leaves them alone', async () => {
+    await saveDirect(TWO(1));
+    await page.setRequestInterception(true);
+    page.on('request', (r) => {
+      if (r.isInterceptResolutionHandled()) return;
+      if (r.url().endsWith('/config')) r.respond({ status: 500, contentType: 'text/html', body: 'busy' });
+      else r.continue();
+    });
+    await open(AP);
+    await untilVisible('#nb');
+    expect(await prop<boolean>('#padd1', 'disabled')).toBe(true);
+    await page.type('#ssid', 'Net');
+    await page.click('#sb');
+    const body = await posted('/save');
+    expect(body).not.toContain('url1');
+    expect(body).not.toContain('prof');
+    await untilText('h1', 'Saved');
+    const c = await stored(AP);
+    expect(c.prof).toBe(1);
+    expect(c.profiles[1].key).toBe('gsk-1');
+  });
+
+  test('a refusal about another profile names it', async () => {
+    await saveDirect(TWO(0));
+    await load();
+    await page.click('#pt1');
+    await set('#lang1', 'has space');
+    await page.click('#sb');
+    await untilText('#se', 'Profile 2: The language code must have no spaces, as in en or pt.');
+  });
+});
+
+/** A settings file as this page exports one (version 2): Cabin's, with two profiles, the second in use. */
+function settingsFile2(edit: (f: any) => void = () => {}): string {
+  const f = JSON.parse(settingsFile());
+  f.version = 2;
+  f.transcription = {
+    inUse: 2,
+    profiles: [
+      { name: 'Cloud', endpoint: 'https://stt.example.com/v1/audio/transcriptions', model: 'whisper-1', language: 'de', apiKey: 'sk-file-1', acceptAnyCertificate: false },
+      { name: 'Groq', endpoint: 'https://api.groq.com/openai/v1/audio/transcriptions', model: 'whisper-large-v3', language: '', apiKey: 'gsk-file', acceptAnyCertificate: false },
+      null,
+      null,
+    ],
+  };
+  edit(f);
+  return JSON.stringify(f, null, 2);
+}
+
+withProfiles('hotspot: the settings file’s profiles', () => {
+  test('a file with profiles: every one, and the one in use, said and sent', async () => {
+    await saveDirect(TWO(0).replace('pname1=Groq', 'pname1=Old'));
+    await load();
+    await chooseFile(settingsFile2((f) => (f.transcription.profiles[2] = null)));
+    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
+    const notes = await page.$$eval('#xm p', (p) => p.map((x) => x.textContent));
+    expect(notes).toContain('Profile 1 sends recordings, and its API key, to stt.example.com.');
+    expect(notes).toContain('It puts profile 2 in use.');
+    expect(notes.some((n) => n!.includes('Profile 2 sends'))).toBe(false); // the same server as stored
+    expect(await tabs()).toEqual(['1 Profile 1: Cloud', '2 Profile 2: Groq In use', '3 Profile 3: Add', '4 Profile 4: Add']);
+    expect(await selected()).toBe(1);
+    await page.click('#sb');
+    const body = await posted('/save');
+    expect(body).toContain(
+      `&pname1=Groq&url1=${GROQ}&model1=whisper-large-v3&lang1=&key1=gsk-file&url2=&url3=&prof=1&unasked=0&`,
+    );
+    await untilText('h1', 'Saved');
+    const c = await stored(AP);
+    expect(c.prof).toBe(1);
+    expect(c.profiles.map((p: any) => p.name)).toEqual(['Cloud', 'Groq', '', '']);
+  });
+
+  test('a file that removes a profile says so', async () => {
+    await saveDirect(TWO(0) + `&pname2=Home&url2=http%3A%2F%2F10.0.0.2%2Fv1&model2=w`);
+    await load();
+    await chooseFile(settingsFile2((f) => (f.transcription.inUse = 1)));
+    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
+    expect(await page.$$eval('#xm p', (p) => p.map((x) => x.textContent))).toContain('It removes profile 3 (Home).');
+  });
+
+  test('a file from before profiles: profile 1 is its service, put in use, and the others stay', async () => {
+    await saveDirect(TWO(1));
+    await load();
+    await chooseFile(settingsFile());
+    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
+    const notes = await page.$$eval('#xm p', (p) => p.map((x) => x.textContent));
+    expect(notes).toContain('The file has one service, for profile 1: the other profiles here stay as they are.');
+    expect(notes).toContain('Profile 1 sends recordings, and its API key, to stt.example.com.');
+    expect(notes).toContain('It switches on Accept any certificate for profile 1 (Advanced options).');
+    expect(notes).toContain('It puts profile 1 in use.');
+    expect(await selected()).toBe(0);
+    await page.click('#sb');
+    const body = await posted('/save');
+    expect(body).toContain(`&pname1=Groq&url1=${GROQ}&model1=whisper-large-v3&lang1=&key1=gsk-1&url2=&url3=&prof=0&`);
+    await untilText('h1', 'Saved');
+    const c = await stored(AP);
+    expect(c.prof).toBe(0);
+    expect(c.profiles[0]).toMatchObject({ name: '', url: 'https://stt.example.com/v1/audio/transcriptions', key: 'sk-file-1' });
+    expect(c.profiles[1]).toMatchObject({ name: 'Groq', key: 'gsk-1' });
   });
 });

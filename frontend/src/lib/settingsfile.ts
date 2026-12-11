@@ -6,12 +6,15 @@
 // length in bytes as the device counts them, and that it is one of the values the device has. A file that fails is
 // refused whole, with what failed. A choice this firmware does not have (a keyboard layout added later, say) is the
 // one exception: the rest is taken, and that setting stays as it is, with a note.
+//
+// Version 2 holds every transcription profile and which is in use; version 1, from before profiles, one service,
+// which is read as profile 1 (the others stay as they are).
 import type { Stored } from './device';
 import { host } from './endpoint';
 import { tidy, used, utf8 } from './phrases';
 
 export const FORMAT = 'vocakey-settings';
-export const VERSION = 1;
+export const VERSION = 2;
 
 /** The Send key's names, in send_key_t's order (main/config_store.h): the index is what the form sends. */
 export const SEND_KEYS = ['enter', 'cmd-enter', 'ctrl-enter', 'shift-enter'];
@@ -28,6 +31,16 @@ export interface Prefs {
   ble: number;
 }
 
+/** A transcription profile, as written. */
+export interface FileProfile {
+  name: string;
+  endpoint: string;
+  model: string;
+  language: string;
+  apiKey: string;
+  acceptAnyCertificate: boolean;
+}
+
 /** The file, as written. */
 export interface SettingsFile {
   format: string;
@@ -36,13 +49,24 @@ export interface SettingsFile {
   firmware: string;
   exported: string;
   wifi: { network: string; password: string };
-  transcription: { endpoint: string; model: string; language: string; apiKey: string; acceptAnyCertificate: boolean };
+  /** inUse counts from 1, as the screens number them; profiles has one entry per slot, null where none is set up */
+  transcription: { inUse: number; profiles: (FileProfile | null)[] };
   keyboard: { layout: string; sendKey: string };
   phrases: string[];
   display: { rotation: string; brightness: number; alwaysOn: boolean; dimAfterSeconds: number };
   sound: { volume: number };
   bluetooth: { on: boolean };
   updates: { withoutAsking: boolean };
+}
+
+/** A transcription profile, read and checked: what its fields take. */
+export interface ImportedProfile {
+  name: string;
+  url: string;
+  model: string;
+  lang: string;
+  key: string;
+  insecure: boolean;
 }
 
 /** A file, read and checked: what the form takes. A null choice is one this firmware does not have: keep the
@@ -53,11 +77,11 @@ export interface Imported {
   exported: string;
   ssid: string;
   pass: string;
-  url: string;
-  model: string;
-  lang: string;
-  key: string;
-  insecure: boolean;
+  /** the profiles the file speaks for, from profile 0: every slot (version 2), null where it has none, or profile 0
+   *  alone (version 1), the others staying as the form has them */
+  profiles: (ImportedProfile | null)[];
+  /** the profile in use, from 0 */
+  inUse: number;
   unasked: boolean;
   layout: string | null;
   sendkey: string | null;
@@ -68,7 +92,9 @@ export interface Imported {
 
 /** What the device allows, which a file is checked against (DEVICE and the layout list, in the page). */
 export interface Limits {
-  max: { ssid: number; pass: number; key: number; url: number; model: number; lang: number };
+  max: { ssid: number; pass: number; key: number; url: number; model: number; lang: number; name: number };
+  /** how many profile slots the device has */
+  profiles: number;
   phrasesMax: number;
   phrasesBytes: number;
   layouts: string[];
@@ -88,10 +114,13 @@ export function fileName(id: string | undefined): string {
 export function toFile(c: Stored, limits: Limits, now: Date): SettingsFile | string {
   const p = c.prefs;
   const n = (v: unknown) => typeof v == 'number' && Number.isInteger(v);
+  const list = c.profiles;
   if (
     typeof c.ssid != 'string' ||
     typeof c.pass != 'string' ||
-    typeof c.key != 'string' ||
+    !Array.isArray(list) ||
+    list.length != limits.profiles ||
+    !list.every((x) => isObject(x) && typeof x.url == 'string' && typeof x.key == 'string') ||
     !Array.isArray(c.phrases) ||
     !p ||
     ![p.bright, p.aon, p.dim, p.beep, p.ble].every(n)
@@ -100,6 +129,21 @@ export function toFile(c: Stored, limits: Limits, now: Date): SettingsFile | str
   // A device that was never set up: a file of it could not be imported (a network is needed).
   if (!c.ssid) return 'Nothing to export yet: save the settings first.';
   const rotation = Object.keys(ROTATIONS).find((k) => ROTATIONS[k] == (c.orient || 0)) || 'upright';
+  // Profile 0's empty endpoint or model is what a device that was never given one stores: it means the default, which
+  // the file spells out. Another profile without an endpoint is not set up.
+  const profiles = list.map((x, k): FileProfile | null =>
+    k > 0 && !x.url
+      ? null
+      : {
+          name: x.name || '',
+          endpoint: x.url || limits.url,
+          model: x.model || limits.model,
+          language: x.lang || '',
+          apiKey: x.key!,
+          acceptAnyCertificate: !!x.insecure,
+        },
+  );
+  const inUse = typeof c.prof == 'number' && profiles[c.prof] ? c.prof : 0;
   return {
     format: FORMAT,
     version: VERSION,
@@ -107,14 +151,7 @@ export function toFile(c: Stored, limits: Limits, now: Date): SettingsFile | str
     firmware: c.fw || '',
     exported: now.toISOString(),
     wifi: { network: c.ssid, password: c.pass },
-    transcription: {
-      // Empty is what a device that was never given one stores: it means the default, which the file spells out.
-      endpoint: c.url || limits.url,
-      model: c.model || limits.model,
-      language: c.lang || '',
-      apiKey: c.key,
-      acceptAnyCertificate: !!c.insecure,
-    },
+    transcription: { inUse: inUse + 1, profiles },
     keyboard: { layout: c.layout || 'us', sendKey: SEND_KEYS[c.sendkey || 0] || 'enter' },
     phrases: c.phrases.slice(),
     display: { rotation, brightness: p.bright, alwaysOn: !!p.aon, dimAfterSeconds: p.dim },
@@ -171,20 +208,22 @@ export function readFile(
     const up = section(j, 'updates');
     const m = limits.max;
 
-    const url = str(tr, 'transcription.endpoint', m.url);
-    if (!URL_RULE.test(url)) throw new Bad('transcription.endpoint must be an http:// or https:// address, with no spaces or @');
-    // And one the endpoint field takes (type=url, or Save could not go), with a server in it, for the note to name.
-    let parses = false;
-    try {
-      parses = !!new URL(url).hostname;
-    } catch {}
-    if (!parses || !host(url) || host(url).startsWith(':')) throw new Bad('transcription.endpoint must name a server, as in https://api.openai.com/v1/audio/transcriptions');
-    const model = str(tr, 'transcription.model', m.model);
-    if (!model || !ASCII.test(model)) throw new Bad('transcription.model must be a model name, with no spaces');
-    const lang = str(tr, 'transcription.language', m.lang);
-    if (!ASCII.test(lang)) throw new Bad('transcription.language must be a code such as en, with no spaces');
-    const key = str(tr, 'transcription.apiKey', m.key);
-    if (!ASCII.test(key)) throw new Bad('transcription.apiKey must have no spaces');
+    // Version 1: one service, profile 0's, put in use. Version 2: every slot, and which is in use.
+    let profiles: (ImportedProfile | null)[];
+    let inUse = 0;
+    if (j.version == 1) profiles = [profile(tr, 'transcription', m, false)];
+    else {
+      if (!Array.isArray(tr.profiles) || tr.profiles.length != limits.profiles)
+        throw new Bad(`transcription.profiles must be a list of ${limits.profiles}`);
+      profiles = tr.profiles.map((x: unknown, k: number) => {
+        const path = `transcription.profiles[${k}]`;
+        if (x === null && k > 0) return null;
+        if (!isObject(x)) throw new Bad(k ? `${path} must be a profile, or null` : `${path} must be a profile: the first is always set up`);
+        return profile(x, path, m, true);
+      });
+      inUse = int(tr, 'transcription.inUse', 1, limits.profiles) - 1;
+      if (!profiles[inUse]) throw new Bad('transcription.inUse must name a profile the file has');
+    }
     const ssid = str(wifi, 'wifi.network', m.ssid);
     if (!ssid) throw new Bad('wifi.network is empty');
 
@@ -218,12 +257,8 @@ export function readFile(
       exported: str(j, 'exported', 40),
       ssid,
       pass: str(wifi, 'wifi.password', m.pass),
-      url,
-      model,
-      lang,
-      key,
-      // Only an https:// endpoint has a certificate to accept.
-      insecure: bool(tr, 'transcription.acceptAnyCertificate') && url.slice(0, 8) == 'https://',
+      profiles,
+      inUse,
       unasked: bool(up, 'updates.withoutAsking'),
       layout: known(limits.layouts.includes(layout), 'keyboard layout', layout) ? layout : null,
       sendkey: known(SEND_KEYS.includes(sendKey), 'Send key', sendKey) ? String(SEND_KEYS.indexOf(sendKey)) : null,
@@ -242,6 +277,32 @@ export function readFile(
     if (e instanceof Bad) return { error: `This file cannot be imported: ${e.message}.` };
     throw e;
   }
+}
+
+/** One profile's values, checked as the device checks them; `path` names them in a refusal. A version 1 file's one
+ *  service has no name. */
+function profile(o: Record<string, any>, path: string, m: Limits['max'], named: boolean): ImportedProfile {
+  const url = str(o, `${path}.endpoint`, m.url);
+  if (!URL_RULE.test(url)) throw new Bad(`${path}.endpoint must be an http:// or https:// address, with no spaces or @`);
+  // And one the endpoint field takes (type=url, or Save could not go), with a server in it, for the notes to name.
+  let parses = false;
+  try {
+    parses = !!new URL(url).hostname;
+  } catch {}
+  if (!parses || !host(url) || host(url).startsWith(':'))
+    throw new Bad(`${path}.endpoint must name a server, as in https://api.openai.com/v1/audio/transcriptions`);
+  const model = str(o, `${path}.model`, m.model);
+  if (!model || !ASCII.test(model)) throw new Bad(`${path}.model must be a model name, with no spaces`);
+  const lang = str(o, `${path}.language`, m.lang);
+  if (!ASCII.test(lang)) throw new Bad(`${path}.language must be a code such as en, with no spaces`);
+  const key = str(o, `${path}.apiKey`, m.key);
+  if (!ASCII.test(key)) throw new Bad(`${path}.apiKey must have no spaces`);
+  const name = named ? str(o, `${path}.name`, m.name) : '';
+  // The device's screen shows it on one line, and refuses what is not text
+  if (/[\x00-\x1f\x7f]/.test(name)) throw new Bad(`${path}.name has a control character in it`);
+  // Only an https:// endpoint has a certificate to accept.
+  const insecure = bool(o, `${path}.acceptAnyCertificate`) && url.slice(0, 8) == 'https://';
+  return { name, url, model, lang, key, insecure };
 }
 
 function isObject(v: unknown): v is Record<string, any> {

@@ -511,11 +511,11 @@ static esp_err_t start_request(const app_config_t *config, const uint8_t *wav, s
     (void)xSemaphoreTake(s_body_ready, 0);
 
     s_abort   = false;
-    s_key     = config->api_key;
-    s_url     = config_stt_url(config);
-    s_model   = config_stt_model(config);
-    s_language = config->stt_language;
-    s_insecure = config->stt_insecure;
+    s_key     = config->stt.key;
+    s_url     = config_stt_url(&config->stt);
+    s_model   = config_stt_model(&config->stt);
+    s_language = config->stt.language;
+    s_insecure = config->stt.insecure;
     s_wav     = wav;
     s_wav_len = wav_len;
 #if PERF_HARNESS
