@@ -17,12 +17,12 @@
 #include "esp_timer.h"
 #include "esp_transport.h"
 #include "esp_transport_ssl.h"
-#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509.h"
+#include "net_wifi.h"
 
 static const char *TAG = "stt";
 
@@ -192,36 +192,16 @@ static bool tls_keep_session(void)
  * 70 to 110 ms on average, measured against a server that always takes the
  * same time. With Bluetooth on, the driver accepts WIFI_PS_NONE and keeps to
  * Wi-Fi's coexistence time slices ("Wi-Fi station would only keep waked when
- * available", it logs). The mode it had is put back when the request ends,
- * so the radio sleeps between dictations as before: -1 when there is none
- * to put back. */
-static int8_t s_ps_restore = -1;
-
-static void radio_stay_awake(void)
-{
-    wifi_ps_type_t ps;
-    if (esp_wifi_get_ps(&ps) != ESP_OK || ps == WIFI_PS_NONE) {
-        return;
-    }
-    const esp_err_t err = esp_wifi_set_ps(WIFI_PS_NONE);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "Wi-Fi power save stays on: %s", esp_err_to_name(err));
-        return;
-    }
-    s_ps_restore = (int8_t)ps;
-}
+ * available", it logs). When the request ends the radio sleeps between
+ * dictations as before. net_wifi.c owns the mode: the quiet changes it too,
+ * and an upload wins over that (net_wifi.h). */
+static void radio_stay_awake(void) { net_wifi_ps_upload(true); }
 
 /* The end of a request: everything it holds is let go, and the radio may
  * sleep again. */
 static void finish(void)
 {
-    if (s_ps_restore >= 0) {
-        const esp_err_t err = esp_wifi_set_ps((wifi_ps_type_t)s_ps_restore);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "Wi-Fi power save not restored: %s", esp_err_to_name(err));
-        }
-        s_ps_restore = -1;
-    }
+    net_wifi_ps_upload(false);
     s_busy = false;
     vTaskDelete(NULL);
 }

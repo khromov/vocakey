@@ -645,6 +645,9 @@ static void worker_task(void *) {
     // that the next one is normal again
     halo_loop_step();
     ulTaskNotifyTake(pdTRUE, quiet ? quietgrid_wait(xTaskGetTickCount(), pdMS_TO_TICKS(QUIET_WORKER_MS)) : pdMS_TO_TICKS(5));
+    // Wi-Fi's power saving as the quiet's start or end asked for it (net_wifi.h): from here, because the call waits
+    // for the Wi-Fi task and whoever starts or ends the quiet (the frame task, for one) must not
+    net_wifi_ps_sync();
 #if UI_DEBUG
     dbg_worker();
 #endif

@@ -48,6 +48,39 @@ void net_wifi_sta_stop(void);
 void net_wifi_leave(void);
 void net_wifi_stay(void);
 
+/* Wi-Fi's power saving has one owner, net_wifi.c, and two askers
+ * (core/sleepgate.h has the rule, sleepgate_wifi()):
+ *
+ *   - an upload (stt_client.c): no power saving while it runs. From the
+ *     upload's task; applied before this returns.
+ *   - the quiet (sleep_gate.c): the station listens to one beacon in
+ *     CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS instead of every one, which is what
+ *     it does the rest of the time. From any task, Halo's frame task
+ *     included: it only notes what was asked. net_wifi_ps_sync() applies it,
+ *     from a task that may wait for the Wi-Fi task (the UI worker, at every
+ *     pass of its loop; ui_quiet() wakes it).
+ *
+ * The upload wins. With neither, nothing is ever asked of the driver and its
+ * power saving is ESP-IDF's default, as before any of this. */
+void net_wifi_ps_upload(bool on);
+void net_wifi_ps_quiet(bool on);
+void net_wifi_ps_sync(void);
+
+#if !CONFIG_VOCAKEY_ENABLE_HID
+/* A bring-up build's `radio` (radio_probe.h): the power saving as the driver
+ * has it (wifi_ps_type_t, -1 if it did not say) and as this file last set
+ * it, the listen interval the access point was told at the association, and
+ * the one the quiet uses (0: the quiet changes nothing). And `radio ps 0|1`:
+ * the quiet's part switched off or on again, until the next restart. */
+typedef struct {
+    int ps;
+    bool upload, quiet, coex;
+    unsigned listen_assoc, listen_quiet;
+} net_wifi_probe_t;
+void net_wifi_probe(net_wifi_probe_t *out);
+void net_wifi_ps_listen(bool on);
+#endif
+
 /* The network we are on and our address on it, for the Wi-Fi screen. False
  * while not associated with an address. */
 bool net_wifi_sta_info(char *ssid, size_t ssid_cap, char *ip, size_t ip_cap);

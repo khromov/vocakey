@@ -4,12 +4,14 @@
 #include <string.h>
 
 #include "app_sm.h"
+#include "core/sleepgate.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "nvs_flash.h"
 #include "ui.h"
 
@@ -65,6 +67,117 @@ static bool s_leaving;
 static volatile bool s_rejoining;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
+/* Power saving (net_wifi.h). What was asked, by whom; what the driver was
+ * last told, under s_ps_lock, which also keeps two tasks' calls into the
+ * driver in the order of their looks at what was asked.
+ *
+ * While Bluetooth is up the driver wakes the station for every beacon
+ * whatever the power-save type and the listen interval say: its coexistence
+ * scheme has a period of its own, one beacon, and that decides (seen on the
+ * board: WIFI_PS_MAX_MODEM alone changed nothing). ESP-IDF's
+ * CONFIG_ESP_COEX_POWER_MANAGEMENT with esp_wifi_coex_pwr_configure(true)
+ * makes the listen interval count there too. It is switched on only together
+ * with WIFI_PS_MAX_MODEM, after it, and off again before the type goes back:
+ * with the default type it would change other things as well (how long the
+ * station stays up after a frame), and the rest of the time is to be exactly
+ * as it was. */
+static SemaphoreHandle_t s_ps_lock;
+static volatile bool s_ps_upload, s_ps_quiet;
+static volatile uint8_t s_ps_listen = CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS;
+static volatile sleepgate_wifi_t s_ps_now = SLEEPGATE_WIFI_DTIM;
+static bool s_ps_coex;          /* esp_wifi_coex_pwr_configure(true) is in effect */
+static volatile bool s_ps_used; /* the driver has been told something since the start */
+
+static sleepgate_wifi_t ps_want(void) { return sleepgate_wifi(s_ps_upload, s_ps_quiet, s_ps_listen); }
+
+static void ps_coex(bool on)
+{
+#if CONFIG_ESP_COEX_POWER_MANAGEMENT
+    if (on == s_ps_coex) {
+        return;
+    }
+    const esp_err_t err = esp_wifi_coex_pwr_configure(on);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "coexistence power management not switched %s: %s", on ? "on" : "off", esp_err_to_name(err));
+    }
+    s_ps_coex = on;
+#else
+    (void)on; /* without Bluetooth nothing stands between the listen interval and the beacons */
+#endif
+}
+
+/* Under s_ps_lock, from a task that may wait: the driver is told what is
+ * wanted now. `again`: also when that is what it was last told. */
+static void ps_apply(bool again)
+{
+    const sleepgate_wifi_t want = ps_want();
+    if (want == s_ps_now && !again) {
+        return;
+    }
+    static const wifi_ps_type_t type[] = {
+        [SLEEPGATE_WIFI_DTIM]   = WIFI_PS_MIN_MODEM,
+        [SLEEPGATE_WIFI_AWAKE]  = WIFI_PS_NONE,
+        [SLEEPGATE_WIFI_LISTEN] = WIFI_PS_MAX_MODEM,
+    };
+    if (want != SLEEPGATE_WIFI_LISTEN) {
+        ps_coex(false);
+    }
+    const esp_err_t err = esp_wifi_set_ps(type[want]);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Wi-Fi power save not set: %s", esp_err_to_name(err));
+    }
+    if (want == SLEEPGATE_WIFI_LISTEN) {
+        ps_coex(true);
+    }
+    /* Also after an error (the driver not initialised, which cannot be by
+     * the time the lock exists): asked again at every pass, it would only
+     * fail again. */
+    s_ps_now  = want;
+    s_ps_used = true;
+}
+
+void net_wifi_ps_sync(void)
+{
+    /* First without the lock, 200 times a second from the UI worker: nearly
+     * always there is nothing to do. */
+    if (s_ps_lock == NULL || ps_want() == s_ps_now) {
+        return;
+    }
+    xSemaphoreTake(s_ps_lock, portMAX_DELAY);
+    ps_apply(false);
+    xSemaphoreGive(s_ps_lock);
+}
+
+void net_wifi_ps_upload(bool on)
+{
+    s_ps_upload = on;
+    net_wifi_ps_sync();
+}
+
+void net_wifi_ps_quiet(bool on) { s_ps_quiet = on; }
+
+#if !CONFIG_VOCAKEY_ENABLE_HID
+void net_wifi_probe(net_wifi_probe_t *out)
+{
+    wifi_ps_type_t ps;
+    wifi_config_t wc;
+    *out = (net_wifi_probe_t){
+        .ps           = esp_wifi_get_ps(&ps) == ESP_OK ? (int)ps : -1,
+        .upload       = s_ps_upload,
+        .quiet        = s_ps_quiet,
+        .coex         = s_ps_coex,
+        .listen_assoc = esp_wifi_get_config(WIFI_IF_STA, &wc) == ESP_OK ? wc.sta.listen_interval : 0,
+        .listen_quiet = s_ps_listen >= 2 ? s_ps_listen : 0,
+    };
+}
+
+void net_wifi_ps_listen(bool on)
+{
+    s_ps_listen = on ? CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS : 0;
+    net_wifi_ps_sync();
+}
+#endif
+
 uint32_t net_wifi_retries(void) { return s_retries; }
 
 bool net_wifi_refused(void) { return s_last_reason == WIFI_REASON_ASSOC_FAIL && !s_quick_spent; }
@@ -106,6 +219,16 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
     s_quick_spent = false;
     ui_set_wifi(true);
     app_sm_post(EV_WIFI_UP);
+    /* The driver keeps the power saving it was told across a reconnect. But
+     * it drops, without a word, a change that reaches it while it is being
+     * stopped (to join another network, to raise the setup hotspot): told
+     * again here, if it was ever told anything. A device that is never quiet
+     * is never told, as before. */
+    if (s_ps_used && s_ps_lock != NULL) {
+        xSemaphoreTake(s_ps_lock, portMAX_DELAY);
+        ps_apply(true);
+        xSemaphoreGive(s_ps_lock);
+    }
 }
 
 esp_err_t net_init_common(void)
@@ -122,6 +245,12 @@ esp_err_t net_init_common(void)
     ESP_RETURN_ON_ERROR(
         esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_got_ip, NULL, NULL),
         TAG, "ip handler");
+    /* Last: until it exists nothing is asked of the driver's power saving,
+     * which is then ESP-IDF's own. Without it (no memory) it stays that. */
+    s_ps_lock = xSemaphoreCreateMutex();
+    if (s_ps_lock == NULL) {
+        ESP_LOGW(TAG, "no memory for the power saving's lock: Wi-Fi power save stays as it starts");
+    }
     return ESP_OK;
 }
 
@@ -300,6 +429,14 @@ esp_err_t net_wifi_sta_connect(const app_config_t *cfg)
     wifi_config_t wc = {0};
     memcpy(wc.sta.ssid, cfg->wifi_ssid, strnlen(cfg->wifi_ssid, sizeof(wc.sta.ssid)));
     memcpy(wc.sta.password, cfg->wifi_pass, strnlen(cfg->wifi_pass, sizeof(wc.sta.password)));
+    /* What the access point is told at the association: how many beacons
+     * apart this station may fetch what is held for it, so for how long to
+     * hold it. The quiet listens that far apart (net_wifi.h), and must not
+     * listen further apart than was said here. 3 is also what ESP-IDF says
+     * when the field is left at 0, as it was. */
+#if CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS >= 2
+    wc.sta.listen_interval = CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS;
+#endif
 
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), TAG, "sta mode");
     ESP_RETURN_ON_ERROR(esp_wifi_set_config(WIFI_IF_STA, &wc), TAG, "sta config");
