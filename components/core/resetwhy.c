@@ -52,6 +52,57 @@ size_t resetwhy_pmic_off(uint8_t reg, char *out, size_t cap)
     return bits(reg, name, out, cap);
 }
 
+resetwhy_chip_t resetwhy_classify(const resetwhy_evidence_t *e)
+{
+    switch (e->esp) {
+    case RESETWHY_ESP_POWERON:
+        /* In this order. What the AXP2101 did comes first: a board it
+         * switched on was switched on, whatever note is still lying there.
+         * Then the note, then the bring-up build's guess, and what is left
+         * is the chip's own doing. */
+        if (!e->pmic || e->switched_on) {
+            return RESETWHY_POWER_ON;
+        }
+        if (e->update) {
+            return RESETWHY_UPDATE;
+        }
+        if (e->guess_flash && e->usb && !e->rtc_kept) {
+            return RESETWHY_FLASH;
+        }
+        return RESETWHY_CHIP;
+    case RESETWHY_ESP_SOFTWARE:
+        return RESETWHY_SOFTWARE;
+    case RESETWHY_ESP_PANIC:
+        return RESETWHY_PANIC;
+    case RESETWHY_ESP_INT_WDT:
+        return RESETWHY_INT_WDT;
+    case RESETWHY_ESP_TASK_WDT:
+        return RESETWHY_TASK_WDT;
+    case RESETWHY_ESP_WDT:
+        /* soc_reset_reason_t, ESP32-S3: 0x09 the RTC watchdog resets the
+         * digital core, 0x0d one CPU, 0x10 the core and the RTC; 0x12 the
+         * super watchdog; 0x0b and 0x11 a timer group's watchdog resets one
+         * CPU. */
+        switch (e->rom) {
+        case 0x09:
+        case 0x0d:
+        case 0x10:
+            return RESETWHY_RTC_WDT;
+        case 0x12:
+            return RESETWHY_SUPER_WDT;
+        default:
+            return RESETWHY_WDT;
+        }
+    case RESETWHY_ESP_BROWNOUT:
+        return RESETWHY_BROWNOUT;
+    case RESETWHY_ESP_USB:
+        return RESETWHY_USB;
+    case RESETWHY_ESP_UNKNOWN:
+    default:
+        return RESETWHY_UNKNOWN;
+    }
+}
+
 size_t resetwhy_tag(const resetwhy_t *why, char *out, size_t cap)
 {
     static const char *const chip[] = {
@@ -61,6 +112,7 @@ size_t resetwhy_tag(const resetwhy_t *why, char *out, size_t cap)
         [RESETWHY_SOFTWARE] = "software",    [RESETWHY_PANIC] = "panic",
         [RESETWHY_INT_WDT] = "interrupt watchdog", [RESETWHY_TASK_WDT] = "task watchdog",
         [RESETWHY_RTC_WDT] = "rtc watchdog", [RESETWHY_BROWNOUT] = "brownout",
+        [RESETWHY_SUPER_WDT] = "super watchdog", [RESETWHY_WDT] = "watchdog",
         [RESETWHY_USB] = "usb",              [RESETWHY_UPDATE] = "firmware update",
     };
     if (cap == 0) {
@@ -68,8 +120,9 @@ size_t resetwhy_tag(const resetwhy_t *why, char *out, size_t cap)
     }
     const unsigned c = (unsigned)why->chip < sizeof(chip) / sizeof(chip[0]) ? (unsigned)why->chip : 0;
     size_t n = written(snprintf(out, cap, "%s", chip[c]), cap);
-    if (c == RESETWHY_RTC_WDT || c == RESETWHY_UNKNOWN) {
-        /* Which watchdog, or what else: only the ROM's code says. */
+    if (c == RESETWHY_RTC_WDT || c == RESETWHY_SUPER_WDT || c == RESETWHY_WDT || c == RESETWHY_UNKNOWN) {
+        /* Which watchdog and how far its reset went, or what else: only
+         * the ROM's code says. */
         return n + written(snprintf(out + n, cap - n, " (rom 0x%02x)", why->rom), cap - n);
     }
     if (c != RESETWHY_POWER_ON) {
@@ -111,6 +164,8 @@ const char *resetwhy_phrase(const resetwhy_t *why)
     case RESETWHY_INT_WDT:
     case RESETWHY_TASK_WDT:
     case RESETWHY_RTC_WDT:
+    case RESETWHY_SUPER_WDT:
+    case RESETWHY_WDT:
         return "Last restart: froze";
     case RESETWHY_BROWNOUT:
         return "Last restart: power dipped";

@@ -38,29 +38,48 @@ static EXT_RAM_BSS_ATTR char s_reset_tag[RESETWHY_TAG_CAP];
 static const char *volatile s_reset_phrase;
 
 /* esptool starts what it has just flashed with a reset that the chip reports
- * exactly as a power-on, RTC memory emptied and all (seen on the board). What
- * tells the two apart is outside the chip:
+ * exactly as a power-on, RTC memory emptied and all (seen on the board:
+ * reason 1, ROM code 0x01). And the chip's own resets of that kind, by its
+ * super watchdog or its brownout reset, report the same. What tells them
+ * apart is gathered here and judged in core/resetwhy.c
+ * (resetwhy_classify()), which has the rule and its tests:
  *
  * The power chip's mark (pmic_power_sources()): whether it has switched the
- * board on since the last start. If not, the rails stayed up, and the
- * "power-on" was a reset of the chip alone.
+ * board on since the last start.
  *
  * The power chip's spare byte (pmic_note()): that a computer had asked for
- * the bootloader (diag_note_update()). The start that finds it is a flash's.
+ * the bootloader (diag_note_update()). Taken at every start, so that it
+ * counts for the one start after it.
  *
- * Without that note, a reset of the chip alone is still taken for a flash if
- * USB power is there and RTC memory is empty, as esptool leaves it (a
- * bring-up build's flash, or one through a bootloader entered by the
- * buttons). RTC memory is neither loaded nor zeroed at a start; a word and
- * its complement written there at every start come through anything but a
- * power-off and that reset. On battery, or with the word whole, the chip
- * reset itself: its super watchdog, or its supply dipping without going
- * away. */
+ * Whether USB power is there, and whether RTC memory came through whole: it
+ * is neither loaded nor zeroed at a start, and a word and its complement
+ * written there at every start survive anything but a power-off and
+ * esptool's reset. Only a bring-up build goes by these two, to call its own
+ * flashes flashes (esptool resets it into the bootloader with no request to
+ * leave a note). A shipping build never guesses: a charger is USB power too,
+ * and a fault on one must not read as a flash. */
 #define NOTE_UPDATE 0x55u       /* 'U' */
 #define RTC_KEPT    0x4B455054u /* "KEPT" */
 static RTC_NOINIT_ATTR uint32_t s_rtc_mark, s_rtc_mark_inv;
 
 void diag_note_update(void) { pmic_note(NOTE_UPDATE); }
+
+/* esp_reset_reason() in core's words, one for one. */
+static resetwhy_esp_t esp_reason(esp_reset_reason_t esp)
+{
+    switch (esp) {
+    case ESP_RST_POWERON:  return RESETWHY_ESP_POWERON;
+    case ESP_RST_SW:       return RESETWHY_ESP_SOFTWARE;
+    case ESP_RST_PANIC:    return RESETWHY_ESP_PANIC;
+    case ESP_RST_INT_WDT:  return RESETWHY_ESP_INT_WDT;
+    case ESP_RST_TASK_WDT: return RESETWHY_ESP_TASK_WDT;
+    case ESP_RST_WDT:      return RESETWHY_ESP_WDT;
+    case ESP_RST_BROWNOUT: return RESETWHY_ESP_BROWNOUT;
+    case ESP_RST_USB:
+    case ESP_RST_JTAG:     return RESETWHY_ESP_USB;
+    default:               return RESETWHY_ESP_UNKNOWN;
+    }
+}
 
 void diag_reset_init(void)
 {
@@ -70,41 +89,35 @@ void diag_reset_init(void)
     s_rtc_mark     = RTC_KEPT;
     s_rtc_mark_inv = ~RTC_KEPT;
     const uint8_t note = pmic_note_take();
-    const bool update = note == NOTE_UPDATE;
-    const bool usb = pmic_vbus_present();
 
     resetwhy_t why = {.rom = (uint8_t)esp_rom_get_reset_reason(0)};
     bool switched_on = true;
     why.pmic = pmic_power_sources(&why.pmic_on, &why.pmic_off, &switched_on);
-
-    switch (esp) {
-    case ESP_RST_POWERON:
-        /* The power chip's account is only asked for a power-on that was one:
-         * it switched the board on. */
-        why.chip = update                  ? RESETWHY_UPDATE
-                   : switched_on           ? RESETWHY_POWER_ON
-                   : (usb && !rtc_kept)    ? RESETWHY_FLASH
-                                           : RESETWHY_CHIP;
-        break;
-    case ESP_RST_SW:       why.chip = RESETWHY_SOFTWARE; break;
-    case ESP_RST_PANIC:    why.chip = RESETWHY_PANIC; break;
-    case ESP_RST_INT_WDT:  why.chip = RESETWHY_INT_WDT; break;
-    case ESP_RST_TASK_WDT: why.chip = RESETWHY_TASK_WDT; break;
-    /* "Other watchdogs": on this chip the RTC one. */
-    case ESP_RST_WDT:      why.chip = update ? RESETWHY_UPDATE : RESETWHY_RTC_WDT; break;
-    case ESP_RST_BROWNOUT: why.chip = RESETWHY_BROWNOUT; break;
-    case ESP_RST_USB:
-    case ESP_RST_JTAG:     why.chip = RESETWHY_USB; break;
-    default:               why.chip = RESETWHY_UNKNOWN; break;
-    }
+    const resetwhy_evidence_t evidence = {
+        .esp         = esp_reason(esp),
+        .rom         = why.rom,
+        .pmic        = why.pmic,
+        .switched_on = switched_on,
+        .update      = note == NOTE_UPDATE,
+        .usb         = pmic_vbus_present(),
+        .rtc_kept    = rtc_kept,
+#if !CONFIG_VOCAKEY_ENABLE_HID
+        .guess_flash = true, /* a bring-up build */
+#endif
+    };
+    why.chip = resetwhy_classify(&evidence);
 
     resetwhy_tag(&why, s_reset_tag, sizeof(s_reset_tag));
     s_reset_phrase = resetwhy_phrase(&why);
     ESP_LOGI(TAG, "last reset: %s (esp_reset_reason %d, rom 0x%02x, rtc memory %s, usb power %s)", s_reset_tag,
-             (int)esp, why.rom, rtc_kept ? "kept" : "lost", usb ? "there" : "not there");
+             (int)esp, why.rom, rtc_kept ? "kept" : "lost", evidence.usb ? "there" : "not there");
     if (note != 0) {
-        ESP_LOGI(TAG, "the power chip's note was 0x%02X%s", note,
-                 update ? ": a computer had asked for the bootloader" : "");
+        /* Said whatever came of it: a note that did not make this start an
+         * update was left by a request whose flash never came, or whose
+         * first start did not get this far. */
+        ESP_LOGI(TAG, "the power chip's note was 0x%02X%s%s", note,
+                 evidence.update ? ": a computer had asked for the bootloader" : "",
+                 evidence.update && why.chip != RESETWHY_UPDATE ? ", before another start than this" : "");
     }
 
     /* The power chip's two registers in words, whatever the reset was: they
