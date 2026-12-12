@@ -19,3 +19,21 @@ void diag_beat_sm(void);
 
 /* Spawns the reporter. Call last, once everything else is up. */
 esp_err_t diag_start(void);
+
+/* Why the chip last started (core/resetwhy.h): found once, here, and never
+ * read again. Call it straight after pmic_init(), which has the power chip's
+ * part of the answer. To the log in full; the reporter's every line then
+ * ends with it ("| reset: panic"), for whoever missed the start. */
+void diag_reset_init(void);
+
+/* The same for the About screen, a whole line in plain words ("Last restart:
+ * power button"). A string that lasts; before diag_reset_init() it says
+ * unknown. */
+const char *diag_reset_phrase(void);
+
+/* The firmware is about to restart into the bootloader because a computer
+ * asked (hid_kbd_restart_to_bootloader()). Remembered across the restart, in
+ * the power chip's spare byte (pmic_note()): esptool starts what it has
+ * flashed with a reset that the chip reports as a power-on, and without this
+ * the new firmware could not tell its own flash from one. */
+void diag_note_update(void);

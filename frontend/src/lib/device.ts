@@ -22,6 +22,8 @@ export interface Stored {
   orient?: number;
   insecure?: number;
   unasked?: number;
+  /** Battery saver: the chip may sleep while the screen is dark (absent from firmware without it: off) */
+  saver?: number;
   has_pass?: number;
   has_key?: number;
   lan?: number;

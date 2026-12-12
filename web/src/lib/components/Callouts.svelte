@@ -1,11 +1,11 @@
 <!--
-	After the install steps: what else is good about it, in this order: ClearVoice, one dictation in two panels side by
+	After the install steps: a heading that says there is more, then what else is good about it, in this order: ClearVoice, one dictation in two panels side by
 	side, before and after the device cleans it up; the 60 fps screen, large, the real firmware recorded frame by frame
 	(tools/video/scenes/site-smooth.scene, rendered to static/media/smooth.mp4) playing in a flat drawing of the device;
 	the speech services it works with; the grip; more devices (coming soon); the sponsor ask; and two short points.
 
 	Each callout after the first brings its own space above it and its ink rule, so moving one cannot lose a gap. The
-	first (ClearVoice) has none: the install section's bottom padding is its space.
+	first (ClearVoice) has none: the heading's bottom margin is its space.
 
 	Like the install steps and the footer, it sits in a centred column at most --section-max wide.
 
@@ -18,7 +18,7 @@
 	import { onMount } from 'svelte';
 	import { asset } from '$app/paths';
 	import { REPO } from '#lib/site.ts';
-	import { copy, around, LINKED } from '#lib/copy.ts';
+	import { copy, around, lines, LINKED } from '#lib/copy.ts';
 	import SpeechServices from '#lib/components/SpeechServices.svelte';
 	import Accessorize from '#lib/components/Accessorize.svelte';
 	import NoiseCallout from '#lib/components/NoiseCallout.svelte';
@@ -76,7 +76,9 @@
 </svelte:head>
 
 <section id="more" class="callouts" aria-labelledby="callouts-title">
-	<h2 id="callouts-title" class="visually-hidden">More to like</h2>
+	<h2 id="callouts-title" class="title display">
+		{#each lines(t.more.title) as line, i (i)}{#if i > 0}<br />{' '}{/if}{line}{/each}
+	</h2>
 
 	<NoiseCallout />
 
@@ -165,6 +167,17 @@
 		background: var(--paper);
 		/* Content at most --section-max wide, centred; never closer to the edges than the gutter */
 		padding: 0 max(var(--gutter), calc((100% - var(--section-max)) / 2)) clamp(72px, 12vh, 140px);
+	}
+
+	/* As the install section's title, and as far from what it heads: the page's second chapter of words */
+	.title {
+		padding-top: clamp(56px, 10vh, 120px);
+		margin-bottom: clamp(56px, 9vh, 104px);
+		font-size: max(
+			calc(var(--display-scale-small) * 2.75rem),
+			min(calc(var(--display-scale) * 15.5vw), calc(min(var(--display-scale), 1.1) * 8.5rem))
+		);
+		text-wrap: balance;
 	}
 
 	/* The featured callout: words and the device, side by side on wide screens */

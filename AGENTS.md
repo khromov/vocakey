@@ -58,8 +58,8 @@ passed on macOS and failed CI).
 
 CI (`deploy.yml`) runs the host tests and a smoke test of the measurement harness (`perf_run.py` compiles; its
 `--help` and every subcommand's parse), and the settings page's job: `bun run build`, whose page both firmware builds
-take as an artifact, then `typecheck`, `test` and `e2e`. Then two firmware builds run in parallel, and both refuse to
-build if `main/secrets.h` exists:
+take as an artifact, then `typecheck`, `test` and `e2e`. Then two firmware builds run in parallel (on a pull request a
+third, main's, for the size report's comparison, below), and both refuse to build if `main/secrets.h` exists:
 
 - The bring-up build is the only one that compiles the harness's firmware side and the debug code. Nothing of it
   is published.
@@ -76,8 +76,12 @@ table that moves it fails, since an update from the site would lose the settings
 
 The size report is report-only and never fails CI. It compares the image and the static RAM (DIRAM
 .text/.data/.bss, `_heap_start`, IRAM, PSRAM .bss) with the ceilings in `tools/size_budget.json`. The table goes on
-the job summary, and on a pull request from this repository into one comment that each push edits. To raise a
-ceiling on purpose, change it in the commit that needs the room and say what the room buys.
+the job summary, and on a pull request from this repository into one comment that each push edits. On a pull request from this
+repository CI also builds main's shipping image (`base-page`, `firmware-base`): main as the PR's own build was merged
+with it, on the ESP-IDF image main's `tools/idf.sh` names (so a toolchain bump shows its cost), measured by the PR's own
+`tools/size_report.py`. The comment's table then has a "vs main" column (`size-diff`, a read-only job, so that the job
+that comments never runs the PR's code). None of the three can fail the workflow: without main's figures the column
+says so.
 
 ## Architecture
 
@@ -168,6 +172,44 @@ root. A patch that stops applying fails the build and names itself.
    grow by 4 KB. The Phrases screen (`ui_phrases.h`) posts
    `app_sm_phrase(k)`; `app_sm.c` reads phrase k from NVS, and `hid_kbd_phrase()` types it and then the Send chord,
    in `ST_SENDING`. It needs a host, not Wi-Fi, and leaves nothing for Undo.
+
+### Light sleep while the screen is dark
+
+- With Battery saver on, the screen dark and no computer on the USB cable the chip sleeps between the moments the
+  radios need it (ESP-IDF's automatic light sleep). `core/sleepgate.c` decides (pure, `test_sleepgate.c`);
+  `main/sleep_gate.c` gathers what it asks and holds the one power-management lock, `awake`, that keeps the chip up
+  the rest of the time: Battery saver off, the screen lit or dimmed, a computer on the cable (or, for 5 s, new power
+  on it or a sign of a computer on the bus), a button being dealt with. `docs/hardware.md` has the measurements.
+- **Battery saver** is the owner's setting for all of this (`app_config_t.battery_saver`; Settings → Battery saver
+  on the device, under Display on the settings page, `display.batterySaver` in a settings file), and it is **off by
+  default**, also on a device that updates. Off, the gate never lets go of the lock and it is never quiet: the
+  firmware must then run as it did before it could sleep (`docs/hardware.md` lists what still differs). So
+  anything new that belongs to the sleep goes behind the gate's "quiet", not beside it. The state machine tells the
+  gate (`sleep_gate_saver()`) at the start and whenever it applies the stored settings: no restart.
+- A computer on the cable is known two ways. TinyUSB tells the gate from its interrupt handler
+  (`tud_event_hook_cb()`, `sleep_gate_usb_seen()`): a request and a configuration always count, a reset of the bus
+  once. The state machine's tick reads the power chip twice a second; "a computer has the keyboard"
+  (`hid_kbd_usb_host()`) ends only at two readings in a row without power, never at one, and they are counted from
+  when the computer configured the keyboard (`sleepgate_host_t` in core; both tasks use it under one lock).
+- ESP-IDF's power management is on for the sleep alone. It is given one CPU frequency for every mode, so it never
+  switches the clock, which stays Halo's (`components/halo/shim/arduino_shim.cpp`). Never give `esp_pm_configure()`
+  a range of frequencies.
+- "Quiet" is the state in which a sleep can happen. A task that wakes by the clock more often than every 8 ms stops
+  the sleep altogether, and every other periodic wake-up costs one: periodic work waits for an event while quiet
+  (`ui_quiet()`, `hw_button_quiet()`, `orient_quiet()` are told when), or its comment says what it costs.
+- An enabled driver holds a lock of its own (I2S, the display's SPI bus, I2C during a transfer, the radios while
+  on). `sleep locks` on a bring-up console says who holds what. USB does not run in the sleep, and nothing on USB
+  can wake the chip: that is why a computer on the cable keeps it awake.
+- A pin that must end a sleep is armed with `gpio_wakeup_enable()`, by level, and its interrupt then goes by the
+  level too: taken once and re-armed by its task (`hw_button.c`; the touch pin in Halo patch 0015). Every wired pin
+  keeps in the sleep what it has awake (`board_sleep_pins()`): a new one goes on that list.
+- While the chip sleeps the tick count runs up to 3 % fast; `esp_timer` stays exact. Time that matters is counted
+  with `esp_timer`.
+- A bring-up build's console keeps the chip awake as any computer does. `sleep window S` on that console takes the
+  cable for a charger's for S seconds, to measure the sleep. The console's port is silent for that long (its USB pad
+  is off) and answers again by itself: wait it out. `sleep` says what the gate holds and how much the chip slept.
+  `sleep saver 1` switches Battery saver on for the gate alone, with nothing stored, to measure on a device whose
+  setting is off; `ui saver 0|1` stores it as the switch on the device does.
 
 ### Keyboard layouts are generated, never written from memory
 
@@ -281,3 +323,5 @@ shows must be in `IMAGES` in `server/docs.ts`. `docs/streaming-transcription.md`
   the owner expects.
 - `main/ui/ui_debug.h` lists the `ui` console overrides for showing screens in states the hardware is not in
   (bring-up builds only).
+- The shipping build's `diag` line (every 5 s on its console) ends with how much the chip has slept, in the last 5 s
+  and since the start: with a computer on the cable, never; the sum is what a night on a charger left behind.

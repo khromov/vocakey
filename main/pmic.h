@@ -70,6 +70,37 @@ void pmic_pwr_times(uint16_t *long_ms, uint16_t *off_ms);
 /* The chip's registers to the log, as pmic_init() prints them. */
 void pmic_log_registers(const char *when);
 
+/* What the chip says switched the board on last (register 0x20) and off
+ * (0x21), as pmic_init() read them; core/resetwhy.h has the bits. Both are
+ * read-only: the chip clears 0x20 itself at every power-on, and 0x21 only
+ * when it loses all power, so there is nothing to clear here, and 0x21 may
+ * describe an older power-off than the last.
+ *
+ * *switched_on: whether the chip has switched the board on since the firmware
+ * last started. The ESP32-S3 cannot tell: it reports a reset of the whole chip
+ * (esptool's, after a flash) exactly as a power-on, and 0x20 then still names
+ * the power-on before. So pmic_init() keeps a mark on the chip: bit 0 of
+ * register 0x40, the interrupt enable for a battery too cold in use, which
+ * the chip sets again whenever it switches the board on (a "system reset"
+ * register, datasheet 6.5.4.5) and pmic_init() clears. Found clear, the rails
+ * have stayed up since the last start. The interrupt itself is nobody's: Halo
+ * polls register 0x49 for the key and has switched the temperature pin's
+ * measuring off, so the bit does nothing either way.
+ *
+ * False (0, 0, and switched on) before pmic_init(), or if the chip did not
+ * answer. */
+bool pmic_power_sources(uint8_t *on, uint8_t *off, bool *switched_on);
+
+/* One byte the chip keeps for the firmware: its DATA_BUFFER 0 (register
+ * 0x04), which does nothing else. It outlasts every restart, and the board
+ * being switched off, for as long as the chip has a battery or USB power; 0
+ * once it has lost both. pmic_note() writes it. pmic_note_take() returns what
+ * is there and leaves 0 behind (0 too before pmic_init() has found the chip,
+ * or if it does not answer). diagnostics.c keeps "a computer asked for the
+ * bootloader" in it, across the flash. */
+void pmic_note(uint8_t note);
+uint8_t pmic_note_take(void);
+
 #ifdef __cplusplus
 }
 #endif

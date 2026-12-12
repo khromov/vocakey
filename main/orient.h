@@ -23,6 +23,11 @@ esp_err_t orient_start(orient_t mode);
  * A legacy landscape value is taken as its portrait counterpart. */
 void orient_set_mode(orient_t mode);
 
+/* The board is quiet (sleep_gate.h), or no longer: in Automatic the
+ * accelerometer is then read once a second instead of five times. From any
+ * task. */
+void orient_quiet(bool quiet);
+
 #ifdef __cplusplus
 }
 #endif

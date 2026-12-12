@@ -20,6 +20,7 @@ const STORED: Stored = {
   orient: 4,
   insecure: 1,
   unasked: 0,
+  saver: 1,
   has_pass: 1,
   has_key: 1,
   phrases: ['On my way!', 'Thanks'],
@@ -65,7 +66,7 @@ describe('the settings file, written', () => {
       },
       keyboard: { layout: 'se-mac', sendKey: 'cmd-enter' },
       phrases: ['On my way!', 'Thanks'],
-      display: { rotation: 'auto', brightness: 4, alwaysOn: false, dimAfterSeconds: 60 },
+      display: { rotation: 'auto', brightness: 4, alwaysOn: false, dimAfterSeconds: 60, batterySaver: true },
       sound: { volume: 40 },
       bluetooth: { on: true },
       updates: { withoutAsking: false },
@@ -79,6 +80,13 @@ describe('the settings file, written', () => {
       keyboard: { layout: 'us', sendKey: 'enter' },
       display: { rotation: 'upright' },
     });
+  });
+
+  test('Battery saver is written as on or off; a device whose firmware has none says nothing, and that is off', () => {
+    const { saver: _, ...before } = STORED;
+    expect(toFile(before, LIMITS, NOW)).toMatchObject({ display: { batterySaver: false } });
+    expect(toFile({ ...STORED, saver: 0 }, LIMITS, NOW)).toMatchObject({ display: { batterySaver: false } });
+    expect(toFile({ ...STORED, saver: 1 }, LIMITS, NOW)).toMatchObject({ display: { batterySaver: true } });
   });
 
   test('an answer without what a file must hold is not written as a file', () => {
@@ -115,6 +123,7 @@ describe('the settings file, read back', () => {
         key: 'sk-test-123',
         insecure: true,
         unasked: false,
+        saver: true,
         layout: 'se-mac',
         sendkey: '1',
         orient: '4',
@@ -174,6 +183,9 @@ describe('the settings file, read back', () => {
       [(f) => (f.display.brightness = 2.5), 'display.brightness must be a whole number from 0 to 8'],
       [(f) => (f.display.brightness = '4'), 'display.brightness must be a whole number from 0 to 8'],
       [(f) => (f.display.alwaysOn = 'yes'), 'display.alwaysOn must be true or false'],
+      [(f) => (f.display.batterySaver = 1), 'display.batterySaver must be true or false'],
+      [(f) => (f.display.batterySaver = 'on'), 'display.batterySaver must be true or false'],
+      [(f) => (f.display.batterySaver = null), 'display.batterySaver must be true or false'],
       [(f) => (f.display.dimAfterSeconds = 301), 'display.dimAfterSeconds must be a whole number from 0 to 300'],
       [(f) => (f.display.dimAfterSeconds = 10), 'display.dimAfterSeconds must be one of 0, 15, 30, 60, 300 (0 is never)'],
       [(f) => (f.display.dimAfterSeconds = 299), 'display.dimAfterSeconds must be one of 0, 15, 30, 60, 300 (0 is never)'],
@@ -235,6 +247,20 @@ describe('the settings file, read back', () => {
       expect(error((f) => (f.transcription.endpoint = url))).toContain('transcription.endpoint must name a server');
     const r = read((f) => (f.transcription.endpoint = 'http://10.0.0.2:8000/v1/audio/transcriptions'));
     expect('file' in r).toBe(true);
+  });
+
+  test('Battery saver: on or off as the file says; a file from before the setting has none, and says nothing', () => {
+    for (const on of [true, false]) {
+      const r = read((f) => (f.display.batterySaver = on));
+      expect('file' in r && r.file.saver).toBe(on);
+    }
+    // Written by a page that did not know the setting: everything else is taken, with no note, and the form (so
+    // the device) keeps the setting it has
+    const r = read((f) => delete f.display.batterySaver);
+    if (!('file' in r)) throw new Error(r.error);
+    expect(r.file.saver).toBe(null);
+    expect(r.file.prefs).toEqual({ bright: 4, aon: 0, dim: 60, beep: 40, ble: 1 });
+    expect(r.notes).toEqual([]);
   });
 
   test('the dimming times are the Display screen’s own', () => {

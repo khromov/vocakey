@@ -30,6 +30,8 @@ test/host/test_menukey
 test/host/test_devname
 test/host/test_cfgread
 test/host/test_audiopath
+test/host/test_sleepgate
+test/host/test_resetwhy
 test/host/test_cleanup_equiv
 test/host/test_cleanup_equiv_o2
 test/host/gen_fixtures

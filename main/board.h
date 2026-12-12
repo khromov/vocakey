@@ -46,6 +46,23 @@ esp_err_t board_i2c_bus(i2c_master_bus_handle_t *out);
  * screen. Calling it when the bus exists is harmless. */
 esp_err_t board_i2c_create(void);
 
+/* The pins in light sleep (sleep_gate.h). ESP-IDF gives every pin of the
+ * ESP32-S3 a second configuration for the sleep, and sets it to "not
+ * connected": no output, no input, no pull (its answer to a pin that floats
+ * resetting the chip on a static discharge, CONFIG_ESP_SLEEP_GPIO_RESET_WORKAROUND).
+ * Right for a pin with nothing on it. On a wired one it would let go of the
+ * line at every sleep, thirty times a second: the amplifier's enable (the
+ * amplifier would switch off, and take 160 ms to pass sound again), the
+ * panel's chip select and bus, the codec's clocks, the I2C lines' pull-ups,
+ * and the inputs that wake the chip. So each wired pin keeps in the sleep
+ * exactly what it has awake, and nothing on the board sees the chip sleep.
+ * The lines the IO expander drives (the panel's reset and power, the touch
+ * chip's reset) are its own outputs, and hold whatever the chip does.
+ * Once, at start, after ui_init() (app_main.c says why); pins configured
+ * later keep the setting, and whoever calls gpio_wakeup_disable() on one
+ * (it undoes this) sets it again. */
+void board_sleep_pins(void);
+
 /* I2S_NUM_1 as one duplex channel pair (16 kHz, 16-bit, mono, Philips) and the
  * codec data interface over it. Idempotent: later calls return ESP_OK without
  * touching the running channels. Called by the two getters below, so calling
