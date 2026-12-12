@@ -202,7 +202,7 @@ root. A patch that stops applying fails the build and names itself.
   variants; `sleep_gate_is_quiet()` says when). Its period is a multiple of the grid's. Every task's wait then ends
   on the same tick and the chip wakes once for all of them: five times a second, for PWR, and no more. Halo's own two
   waits are timed the same way (`halo_wait_fn()`, patch 0016). What only a lit screen shows is not read while quiet
-  and is read again as the quiet ends (`halo_battery_pause()`, the worker's `info_refresh()`).
+  and is read again as the quiet ends (`halo_battery_pause()` and, on the worker, `halo_battery_now()`; the worker's `info_refresh()`).
 - Wi-Fi's power saving has one owner, `net_wifi.c`: quiet, it listens to one beacon in
   `CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS` (`WIFI_PS_MAX_MODEM`, with `esp_wifi_coex_pwr_configure(true)`: with
   Bluetooth up the listen interval counts for nothing without it); a request to the settings page puts it back

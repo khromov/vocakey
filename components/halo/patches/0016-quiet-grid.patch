@@ -1,5 +1,5 @@
 diff --git a/libraries/Halo/src/Halo.h b/libraries/Halo/src/Halo.h
-index 4e730ca..2aa159c 100644
+index 4e730ca..d0bf22f 100644
 --- a/libraries/Halo/src/Halo.h
 +++ b/libraries/Halo/src/Halo.h
 @@ -115,6 +115,18 @@ void halo_pwr_notify(TaskHandle_t task);
@@ -21,17 +21,21 @@ index 4e730ca..2aa159c 100644
  // Battery — from the same power chip, every 2 s (from any task; the battery command — to the log)
  struct HaloBattery {
    bool ok;          // the power chip answered (ok = false — no data yet)
-@@ -125,6 +137,13 @@ struct HaloBattery {
+@@ -125,6 +137,17 @@ struct HaloBattery {
    uint16_t mv;      // battery voltage
  };
  HaloBattery halo_battery();
 +// The battery's readings stopped (true) while nothing shows them: its five registers every 2 s, and the update that
-+// a changed reading brings. halo_battery() keeps what it last had. false: read again, the first time before this
-+// returns, so whoever lights the screen next finds the state as it is: five short transfers on the caller's task,
-+// behind whatever the touch task has on the bus at that moment (a transfer or two; its long waits, the touch chip's
-+// reset among them, are without the bus). Not from an interrupt handler, and not for a sketch that uses halo_sleep,
-+// which goes by the battery's "on USB". From one task at a time
++// a changed reading brings. halo_battery() keeps what it last had. false: the touch task reads it again at its next
++// round, which can be as far off as its wait (halo_pwr_poll_ms) and, on a wake that resets the touch chip, 170 ms
++// more; a sketch that wants it sooner calls halo_battery_now(). Not for a sketch that uses halo_sleep, which goes
++// by the battery's "on USB". From any task, update's included: it only sets a flag
 +void halo_battery_pause(bool on);
++// The battery read now, on the caller's task, and an update if it changed: five short transfers under the bus's
++// lock. The wait for that lock is a transfer or two of the touch task's, but with a chip on the bus that has stopped
++// answering it can be a tenth of a second and more (each transfer then runs into its 20 ms timeout): from a task that
++// may wait, not from update or draw, and not from an interrupt handler
++void halo_battery_now();
  // The shared I2C bus (touch, IO expander, AXP2101, codec, PCF85063 clock, QMI8658 motion sensor — 0x6B), 400 kHz:
  // a device on it (nullptr — did not answer) and its registers. The bus driver interleaves tasks itself — call from any
  struct i2c_master_dev_t;
@@ -61,7 +65,7 @@ index f17d2f5..67aea8e 100644
  // ---------- Sleep (halo_power.cpp) ----------
  void hf_cpu(bool fast);  // CPU clock (halo_frame.cpp): 240 MHz (as at start) / 80 MHz — unless pinned
 diff --git a/libraries/Halo/src/halo_touch.cpp b/libraries/Halo/src/halo_touch.cpp
-index cfcecaf..a4af003 100644
+index cfcecaf..c02dc4d 100644
 --- a/libraries/Halo/src/halo_touch.cpp
 +++ b/libraries/Halo/src/halo_touch.cpp
 @@ -46,6 +46,8 @@ static volatile uint8_t pwr_ev;  // HALO_PWR_* since the last halo_pwr_event()
@@ -82,16 +86,18 @@ index cfcecaf..a4af003 100644
    // A read failed — the state stays as it was, and the next look is the task's next round (not 2 s later): 2 s of
    // "no battery, no USB" could put a watch on USB into a real sleep (halo_power.cpp), and its port would be gone
    uint8_t s1, s2, pct = 0, hi = 0, lo = 0;
-@@ -94,6 +96,17 @@ HaloBattery halo_battery() {
+@@ -94,6 +96,19 @@ HaloBattery halo_battery() {
    return b;
  }
  
-+// Paused, the touch task's rounds find nothing due (the first reading, at start, is taken all the same: batt.ok).
-+// Back on: read here, on the caller's task, under the bus lock as every reading is
++// Paused, the touch task's rounds find nothing due (the first reading, at start, is taken all the same: batt.ok)
 +void halo_battery_pause(bool on) {
-+  const bool was = batt_paused;
 +  batt_paused = on;
-+  if (on || !was || !pmu) return;
++}
++
++// On the caller's task, under the bus lock as every reading is
++void halo_battery_now() {
++  if (!pmu) return;
 +  ht_bus_lock();
 +  battery_poll(true);
 +  ht_bus_unlock();
@@ -100,7 +106,7 @@ index cfcecaf..a4af003 100644
  // The sleep (halo_power.cpp), between its short wake-ups: has USB power arrived? The touch task, which reads the power
  // chip, does not get to run then. Both status bytes in one read; USB is there — the whole battery state anew, so that
  // the frame task sees it at once
-@@ -184,8 +197,9 @@ void ht_pwr_drop() {
+@@ -184,8 +199,9 @@ void ht_pwr_drop() {
    ht_bus_unlock();
  }
  
@@ -112,7 +118,7 @@ index cfcecaf..a4af003 100644
    pmu_at = millis();
    uint8_t reg = 0x49, st = 0;
    if (i2c_master_transmit_receive(pmu, &reg, 1, &st, 1, 20) != ESP_OK) return;
-@@ -214,6 +228,15 @@ void halo_pwr_poll_ms(int ms) {
+@@ -214,6 +230,15 @@ void halo_pwr_poll_ms(int ms) {
    idle_ms = (uint16_t)constrain(ms, 60, 1000);
  }
  
@@ -128,7 +134,7 @@ index cfcecaf..a4af003 100644
  uint8_t ht_rev() {
    return rev;
  }
-@@ -286,18 +309,24 @@ static void tp_rearm() {
+@@ -286,18 +311,24 @@ static void tp_rearm() {
  
  static void touch_task(void *) {
    static uint32_t motion_at;

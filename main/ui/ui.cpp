@@ -213,6 +213,7 @@ static volatile uint32_t bt_show_until;  // ui_show_bluetooth: open its screen, 
 #define QUIET_WORKER_MS 1000             // the worker's look at what nobody tells it of (the store erased from the settings page)
 static_assert(QUIET_FRAME_MS % QUIET_GRID_MS == 0 && QUIET_WORKER_MS % QUIET_GRID_MS == 0, "on the quiet's grid");
 static volatile bool quiet;
+static volatile bool battery_stale;  // the quiet has ended: the worker reads the battery (ui_quiet)
 // Halo's two waits by the clock, timed here while it is quiet (halo_wait_fn): on its tasks, nothing but arithmetic
 static uint32_t quiet_wait(uint8_t which, uint32_t ms) {
   (void)which;
@@ -640,6 +641,8 @@ static void worker_task(void *) {
     // that the next one is normal again
     halo_loop_step();
     ulTaskNotifyTake(pdTRUE, quiet ? quietgrid_wait(xTaskGetTickCount(), pdMS_TO_TICKS(QUIET_WORKER_MS)) : pdMS_TO_TICKS(5));
+    // The battery, not read while it was quiet (ui_quiet): before anything else that may wait
+    if (__atomic_exchange_n(&battery_stale, false, __ATOMIC_RELAXED)) halo_battery_now();
     // Wi-Fi's power saving as the quiet's start or end asked for it (net_wifi.h): from here, because the call waits
     // for the Wi-Fi task and whoever starts or ends the quiet (the frame task, for one) must not
     net_wifi_ps_sync();
@@ -1069,13 +1072,14 @@ extern "C" void ui_quiet(bool on) {
   halo_frame_asleep_ms(on ? QUIET_FRAME_MS : 0);
   halo_pwr_poll_ms(on ? QUIET_PWR_POLL_MS : 0);
   halo_touch_wake(on);
-  // The battery is on the main screen and in About, nowhere in the dark. Out of the quiet it is read here and now:
-  // the frame that lights the screen is this task's, or comes after. Five short transfers on this task, which is
-  // often Halo's frame task, as Halo's own ht_pwr_drop() is at a wake. They wait behind the touch task only for
-  // the transfer or two it has on the bus: its long waits (the touch chip's reset on a button's wake, 20 and
-  // 150 ms) are without the bus's lock. With a chip that does not answer, 40 ms: one register, tried twice
+  // The battery is on the main screen and in About, nowhere in the dark, so it is not read there. Out of the quiet
+  // the worker reads it, first thing when it wakes: not here, which is often Halo's frame task on its way to light
+  // the screen, and behind a chip on the bus that has stopped answering the read can wait a tenth of a second and
+  // more. The frame that lights the screen may so show the last reading; the new one brings a frame of its own
+  // (halo_battery_now), a frame or two later
   halo_battery_pause(on);
-  worker_wake();  // out of the quiet: back to its 5 ms at once, and to its look at the network and the host
+  if (!on) battery_stale = true;
+  worker_wake();  // out of the quiet: back to its 5 ms at once, to the battery, to its look at the network and the host
 }
 
 // From the sleep's exit callback, interrupts off. Halo's own check of its touch task is all there is to ask: start_ok

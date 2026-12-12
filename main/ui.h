@@ -178,8 +178,9 @@ void ui_pwr_notify(TaskHandle_t task);
  * interrupt line wakes the chip from its sleep. What only a lit screen shows
  * is not read meanwhile: the battery (five registers every two seconds, and
  * a frame for each new reading), and the worker's look at the network and
- * the Bluetooth store. Both are read again as the quiet ends, the battery
- * before this returns. From any task, one at a time (sleep_gate.c). */
+ * the Bluetooth store. Both are read again as the quiet ends, by the worker,
+ * the battery first: the screen that lights may show the last reading for a
+ * frame or two. From any task, one at a time (sleep_gate.c). */
 void ui_quiet(bool quiet);
 
 /* A pin ended a light sleep, or the chip refused one, and BOOT is not down:
