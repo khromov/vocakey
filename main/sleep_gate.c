@@ -17,6 +17,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "hw_button.h"
+#include "net_wifi.h"
 #include "orient.h"
 #include "ui.h"
 
@@ -92,6 +93,7 @@ static void lock_sync(int64_t now)
 /* Quiet, or no longer: the loops that poll, and the pins that wake. */
 static void quiet_set(bool quiet)
 {
+    net_wifi_ps_quiet(quiet); /* Wi-Fi listens to fewer beacons; only noted here, the UI worker applies it (net_wifi.h) */
     ui_quiet(quiet);        /* Halo's frames and its looks at the power chip, the touch pin, the UI worker */
     hw_button_quiet(quiet); /* BOOT: by its interrupt instead of every 5 ms */
     orient_quiet(quiet);    /* Automatic rotation: the accelerometer once a second */
@@ -244,6 +246,8 @@ void sleep_gate_hold(bool held)
     lock_sync(esp_timer_get_time());
     portEXIT_CRITICAL(&s_mux);
 }
+
+bool sleep_gate_is_quiet(void) { return s.quiet; }
 
 void sleep_gate_stats(uint32_t *naps, uint64_t *asleep_us)
 {

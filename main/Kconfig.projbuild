@@ -74,6 +74,35 @@ menu "VocaKey"
             recording begins 292 ms after the press instead of 112. Under a
             lit or dimmed screen nothing changes either way.
 
+    config VOCAKEY_QUIET_LISTEN_BEACONS
+        int "Wi-Fi beacons from one that is listened to to the next, while the chip may sleep"
+        range 0 10
+        default 3
+        help
+            The access point sends a beacon about ten times a second, and the
+            station wakes for each to hear whether anything is held for it.
+            While the chip may sleep (Battery saver on, the screen dark, no
+            computer on USB) it listens to one beacon in this many instead
+            (WIFI_PS_MAX_MODEM, with ESP-IDF's coexistence power management,
+            without which the listen interval counts for nothing while
+            Bluetooth is up). The moment that state ends it listens to every
+            beacon again, and a dictation's upload has the radio awake
+            throughout either way.
+
+            What it costs, only in that state: the settings page on the
+            network answers its first packet up to this many beacons late
+            (3: 0.3 s at most, 0.15 s on average; a request to the page then
+            has every beacon listened to for half a minute), and a
+            computer that has never talked to the device before can take a
+            second or two longer to find it, because the broadcast question
+            "who has this address?" is heard at one beacon in this many.
+
+            The number is told to the access point when the device joins, so
+            that it holds traffic that long. 3 is what ESP-IDF tells it
+            anyway. More than 3 saves little more and risks more: 10 is a
+            full second, at which some access points give up on a key
+            exchange. 0 or 1: every beacon, as before.
+
     config VOCAKEY_AUDIO_LEVEL
         bool "Level each dictation before it is uploaded"
         default y

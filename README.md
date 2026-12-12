@@ -233,8 +233,10 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
   processor sleeps while the screen is off and no computer is on the USB
   cable (on the battery or a charger). Wi-Fi and Bluetooth stay connected,
   and BOOT, a touch or PWR wake the device as before (PWR within a fifth of a
-  second). If something doesn't work as expected, turn it off: the device
-  then works as it did before.
+  second). Wi-Fi then listens to the network less often, so the settings page
+  can take a moment longer to open while the screen is off. If something
+  doesn't work as expected, turn it off: the device then works as it did
+  before.
 - **Orientation:** upright by default, with both buttons under your right
   thumb. Display → Rotation also offers upside down, and Automatic, which uses
   the board's accelerometer to pick between the two.
@@ -517,6 +519,7 @@ components/core/   pure C, no esp_* headers, host-testable
   menukey.c        BOOT and PWR in a menu: which is on top, whose press it is, what it does
   sleepgate.c      when the chip may sleep: Battery saver on, the screen dark,
                    no computer on USB
+  quietgrid.c      one grid for every timer while the chip may sleep: they wake it together
   devname.c        the device's name, VocaKey-A1B2: the hotspot's and the Bluetooth keyboard's
   cfgread.c        stored settings too long to read (other firmware's): never a default in their place
   audiopath.c      whether the codec and I2S should be up: asleep under a dark screen
@@ -546,6 +549,8 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   sleep_gate.c     light sleep while the screen is dark (core/sleepgate.c says
                    when): the lock that keeps the chip awake otherwise, and
                    what goes quiet so that it can sleep
+  net_wifi.c       the station, its retries, and Wi-Fi's power saving: fewer
+                   beacons while the chip may sleep, awake for an upload
   orient.c         upright, upside down, or picked by the QMI8658 accelerometer
   config_store.c   settings and phrases in NVS, plaintext (see docs/security.md)
   provisioning.c   the settings page: SoftAP + captive portal, and on the LAN
@@ -563,6 +568,8 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   psram_task.h     a task with its stack in PSRAM, for tasks that never touch flash
   perf_bench.c     `stt bench` and `kbd type`, the measurement harness's
                    console commands (bring-up builds only)
+  radio_probe.c    `radio`: each radio's wake-ups, the Bluetooth link, Wi-Fi's power
+                   saving and lwIP's connections, counted (bring-up builds only)
 
 test/host/         Makefile + a C compiler; no cmake needed
 test/device/       the measurement harness: perf_run.py (boot, heap, uploads,

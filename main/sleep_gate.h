@@ -18,7 +18,15 @@
  * the firmware's own loops stop polling (each is told through a call below)
  * and the two pins that must end a sleep are armed, BOOT and the touch chip's
  * interrupt. PWR has no pin: the power chip is asked five times a second
- * (QUIET_PWR_POLL_MS, ui.cpp).
+ * (QUIET_GRID_MS).
+ *
+ * Every wait by the clock that is left while it is quiet ends on one grid
+ * (core/quietgrid.h), the tick count's multiples of QUIET_GRID_MS: the look
+ * at the power chip at every one of them, the state machine's tick at every
+ * other, the dark screen's frame, the UI worker and Automatic rotation at
+ * each whole second, the diagnostics line every fifth second. So the
+ * firmware's own timers wake the chip five times a second and no more,
+ * whichever tasks are due.
  *
  * The CPU's clock stays Halo's to switch (components/halo/shim): ESP-IDF's
  * power management is configured with one frequency for every mode, so it
@@ -46,6 +54,10 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* The quiet's grid: the longest a press of PWR waits to be noticed, and what
+ * every other period of a quiet wait is a multiple of. */
+#define QUIET_GRID_MS 200
 
 /* Once, early in app_main: power management configured, the lock made and
  * held. Nothing sleeps until Battery saver is said to be on, and the screen
@@ -81,6 +93,14 @@ void sleep_gate_usb_seen(bool talked);
  * second from the button task. */
 void sleep_gate_hold_from_isr(void);
 void sleep_gate_hold(bool held);
+
+/* It is quiet now: whoever waits by the clock waits for the grid. A look
+ * with no lock, for the two tasks that nobody tells of the quiet (the state
+ * machine, the diagnostics line): a wait of theirs begun just before it
+ * changes is of the old kind and runs out as it was, 0.5 s into the quiet at
+ * most for the one, and for the other 0.4 s out of it, sooner than the 0.5 s
+ * of any other time; the diagnostics line's five seconds matter to nobody. */
+bool sleep_gate_is_quiet(void);
 
 /* How much the chip has slept since the start: naps taken, and their sum. */
 void sleep_gate_stats(uint32_t *naps, uint64_t *asleep_us);

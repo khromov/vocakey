@@ -9,11 +9,13 @@
 #include "diagnostics.h"
 #include "hid_kbd.h"
 #include "core/hid_codes.h"
+#include "core/quietgrid.h"
 #include "core/undo.h"
 #include "stt_client.h"
 #include "config_store.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -28,12 +30,25 @@ static const char *TAG = "sm";
 
 #define EVENT_QUEUE_DEPTH 16
 #define TICK_MS 500
-#define ERROR_AUTO_CLEAR_TICKS (4000 / TICK_MS)
+/* While it is quiet (sleep_gate.h) the tick comes on the quiet's grid, at
+ * every other of its points: it then wakes the chip together with the look
+ * at the power chip, never by itself, and the cable's power is read every
+ * 0.4 s, sooner than the 0.5 s of the rest of the time, never later. */
+#define QUIET_TICK_MS (2 * QUIET_GRID_MS)
+_Static_assert(QUIET_TICK_MS <= TICK_MS, "the cable is looked at no later while quiet than otherwise");
+/* What this task times goes by the clock (esp_timer, which a sleeping chip
+ * keeps exactly), not by counting ticks: the two kinds of tick are not the
+ * same length, a tick count runs 2 % fast in the sleep, and ticks counted
+ * only when the queue stayed empty for one let a run of events put the
+ * error screen's end, or the next attempt to rejoin, off for as long as it
+ * lasted. Each is looked at on every pass of the loop, at the tick's
+ * fineness: up to one tick late, as it always was. */
+#define ERROR_AUTO_CLEAR_MS 4000
 /* Idle without Wi-Fi, the next attempt to rejoin comes this long after the
  * last, doubling each time up to the cap: a router that restarts is back in
  * seconds, and a network that has gone costs a scan a minute. */
-#define RECONNECT_FIRST_TICKS (2000 / TICK_MS)
-#define RECONNECT_MAX_TICKS (60000 / TICK_MS)
+#define RECONNECT_FIRST_MS 2000
+#define RECONNECT_MAX_MS 60000
 
 static QueueHandle_t s_queue;
 static app_state_t s_state = ST_BOOT; /* written only by the sm task */
@@ -462,13 +477,37 @@ static void sm_task(void *arg)
     /* Kick the machine out of ST_BOOT. */
     app_sm_post(EV_NONE);
 
-    int error_ticks = 0;
-    int reconnect_ticks = 0, reconnect_wait = RECONNECT_FIRST_TICKS;
+    /* When the error screen clears itself, and when the next attempt to
+     * rejoin is due: esp_timer's time, 0 while neither is running. */
+    int64_t error_at_us = 0, reconnect_at_us = 0;
+    int reconnect_wait = RECONNECT_FIRST_MS;
 
     for (;;) {
         app_event_t ev;
         diag_beat_sm();
-        if (xQueueReceive(s_queue, &ev, pdMS_TO_TICKS(TICK_MS)) != pdTRUE) {
+        /* The two waits, started here once what they wait for holds, and
+         * dropped when it no longer does. Nothing rejoins a network lost
+         * while idle: the driver does not reconnect by itself, and
+         * connecting's retries are over. */
+        const bool wifi_lost = !s_wifi_up && config_is_provisioned(&s_cfg) &&
+                               (s_state == ST_IDLE_READY || s_state == ST_NOT_READY);
+        const int64_t top_us = esp_timer_get_time();
+        if (s_state != ST_ERROR) {
+            error_at_us = 0;
+        } else if (error_at_us == 0) {
+            error_at_us = top_us + ERROR_AUTO_CLEAR_MS * 1000LL;
+        }
+        if (!wifi_lost) {
+            reconnect_at_us = 0;
+        } else if (reconnect_at_us == 0) {
+            reconnect_at_us = top_us + reconnect_wait * 1000LL;
+        }
+
+        const TickType_t tick = sleep_gate_is_quiet()
+                                    ? quietgrid_wait(xTaskGetTickCount(), pdMS_TO_TICKS(QUIET_TICK_MS))
+                                    : pdMS_TO_TICKS(TICK_MS);
+        const bool idle = xQueueReceive(s_queue, &ev, tick) != pdTRUE;
+        if (idle) {
             /* Idle tick.
              *
              * The record GUARD tracks tud_mounted(): an enumerated host is what
@@ -491,38 +530,42 @@ static void sm_task(void *arg)
                 app_sm_post(usb_now ? EV_USB_MOUNT : EV_USB_UNMOUNT);
             }
             forget_if_link_changed();
-
-            /* Nothing rejoins a network lost while idle: the driver does not
-             * reconnect by itself, and connecting's retries are over. */
-            const bool wifi_lost = !s_wifi_up && config_is_provisioned(&s_cfg) &&
-                                   (s_state == ST_IDLE_READY || s_state == ST_NOT_READY);
-            if (!wifi_lost) {
-                reconnect_ticks = 0;
-            }
-
-            /* An error state clears itself so the device does not strand the
-             * user on a dead screen — unless it is unprovisioned, in which
-             * case sm_step() keeps it there on purpose. */
-            if (s_state == ST_ERROR && ++error_ticks >= ERROR_AUTO_CLEAR_TICKS) {
-                error_ticks = 0;
-                ev = EV_TIMEOUT;
-            } else if (wifi_lost && net_wifi_refused()) {
-                /* The AP refused the last attempt because it still held an
-                 * old association, which it has just dropped: ask again now
-                 * rather than after the ladder's wait (once; net_wifi.c). */
-                reconnect_ticks = 0;
-                ev = EV_RETRY;
-            } else if (wifi_lost && ++reconnect_ticks >= reconnect_wait) {
-                reconnect_ticks = 0;
-                reconnect_wait = reconnect_wait * 2 < RECONNECT_MAX_TICKS ? reconnect_wait * 2
-                                                                          : RECONNECT_MAX_TICKS;
-                ev = EV_RETRY;
-            } else {
-                continue;
-            }
         }
-        if (s_state != ST_ERROR) {
-            error_ticks = 0;
+
+        /* An error state clears itself so the device does not strand the
+         * user on a dead screen — unless it is unprovisioned, in which case
+         * sm_step() keeps it there on purpose. And the next attempt to
+         * rejoin. Whether this pass's wait ran out or brought an event. */
+        const int64_t now_us = esp_timer_get_time();
+        enum { DUE_NONE, DUE_ERROR, DUE_REFUSED, DUE_RECONNECT } due = DUE_NONE;
+        if (error_at_us != 0 && now_us >= error_at_us) {
+            due = DUE_ERROR;
+        } else if (idle && wifi_lost && net_wifi_refused()) {
+            /* The AP refused the last attempt because it still held an
+             * old association, which it has just dropped: ask again now
+             * rather than after the ladder's wait (once; net_wifi.c). */
+            due = DUE_REFUSED;
+        } else if (reconnect_at_us != 0 && now_us >= reconnect_at_us) {
+            due = DUE_RECONNECT;
+        }
+        /* What is due goes first. An event this pass brought goes back to
+         * the front of the queue and is taken at the next, as if it had come
+         * a moment later. With no room to put it back it is handled now, and
+         * what is due is found due again at the next pass. */
+        if (due != DUE_NONE && !idle && xQueueSendToFront(s_queue, &ev, 0) != pdTRUE) {
+            due = DUE_NONE;
+        }
+        if (due == DUE_ERROR) {
+            error_at_us = 0;
+            ev          = EV_TIMEOUT;
+        } else if (due != DUE_NONE) {
+            reconnect_at_us = 0;
+            if (due == DUE_RECONNECT) {
+                reconnect_wait = reconnect_wait * 2 < RECONNECT_MAX_MS ? reconnect_wait * 2 : RECONNECT_MAX_MS;
+            }
+            ev = EV_RETRY;
+        } else if (idle) {
+            continue;
         }
 
         /* A save or an erase from the settings page never lands mid-dictation:
@@ -543,7 +586,7 @@ static void sm_task(void *arg)
         /* Latch the preconditions before consulting the guards. */
         if (ev == EV_WIFI_UP) {
             s_wifi_up = true;
-            reconnect_wait = RECONNECT_FIRST_TICKS; /* the next loss starts from soon again */
+            reconnect_wait = RECONNECT_FIRST_MS; /* the next loss starts from soon again */
             /* The settings page on the LAN. Idempotent; and setup's own server
              * replaces it while the hotspot is up. */
             provisioning_lan_start();

@@ -1,0 +1,164 @@
+diff --git a/libraries/Halo/src/Halo.h b/libraries/Halo/src/Halo.h
+index 4e730ca..d0bf22f 100644
+--- a/libraries/Halo/src/Halo.h
++++ b/libraries/Halo/src/Halo.h
+@@ -115,6 +115,18 @@ void halo_pwr_notify(TaskHandle_t task);
+ // the chip sleep between looks sets it to as long as a press of PWR may wait. The battery is read at every look that
+ // comes 2 s or more after its last. From any task; the wait under way runs out first
+ void halo_pwr_poll_ms(int ms);
++// The engine's two waits by the clock, as a sketch times them: the touch task's between its looks at the power chip
++// (HALO_WAIT_PWR, of halo_pwr_poll_ms) and the frame task's between the updates of a sleeping panel (HALO_WAIT_FRAME,
++// of halo_frame_asleep_ms). For a sketch that lets the chip sleep between them (ESP-IDF's automatic light sleep) and
++// wants every wait by the clock to end on the same ticks, its own tasks' included: one wake-up then serves them all.
++// fn gets which wait and its length in ms, and returns the ticks to wait this time, 1 at least. While fn is set, a
++// look that the end of such a wait brings is never left out as too soon after the last one (below 100 ms, otherwise),
++// so that a press of PWR waits no longer than what fn returns at most. nullptr, as at start: the length itself, from
++// now. fn runs on those two tasks: it must not block or start a flash operation. From any task. The frame task's
++// wait under way ends when halo_frame_asleep_ms is next called; the touch task's runs out first
++enum : uint8_t { HALO_WAIT_PWR, HALO_WAIT_FRAME };
++typedef uint32_t (*HaloWaitFn)(uint8_t which, uint32_t ms);
++void halo_wait_fn(HaloWaitFn fn);
+ // Battery — from the same power chip, every 2 s (from any task; the battery command — to the log)
+ struct HaloBattery {
+   bool ok;          // the power chip answered (ok = false — no data yet)
+@@ -125,6 +137,17 @@ struct HaloBattery {
+   uint16_t mv;      // battery voltage
+ };
+ HaloBattery halo_battery();
++// The battery's readings stopped (true) while nothing shows them: its five registers every 2 s, and the update that
++// a changed reading brings. halo_battery() keeps what it last had. false: the touch task reads it again at its next
++// round, which can be as far off as its wait (halo_pwr_poll_ms) and, on a wake that resets the touch chip, 170 ms
++// more; a sketch that wants it sooner calls halo_battery_now(). Not for a sketch that uses halo_sleep, which goes
++// by the battery's "on USB". From any task, update's included: it only sets a flag
++void halo_battery_pause(bool on);
++// The battery read now, on the caller's task, and an update if it changed: five short transfers under the bus's
++// lock. The wait for that lock is a transfer or two of the touch task's, but with a chip on the bus that has stopped
++// answering it can be a tenth of a second and more (each transfer then runs into its 20 ms timeout): from a task that
++// may wait, not from update or draw, and not from an interrupt handler
++void halo_battery_now();
+ // The shared I2C bus (touch, IO expander, AXP2101, codec, PCF85063 clock, QMI8658 motion sensor — 0x6B), 400 kHz:
+ // a device on it (nullptr — did not answer) and its registers. The bus driver interleaves tasks itself — call from any
+ struct i2c_master_dev_t;
+diff --git a/libraries/Halo/src/halo_frame.cpp b/libraries/Halo/src/halo_frame.cpp
+index 68b2dc6..240f2e1 100644
+--- a/libraries/Halo/src/halo_frame.cpp
++++ b/libraries/Halo/src/halo_frame.cpp
+@@ -701,7 +701,7 @@ static void frame_task(void *) {
+       __atomic_store_n(&frame_idle, true, __ATOMIC_SEQ_CST);
+       ulTaskNotifyTake(pdTRUE, 0);  // an old notification (a TE as its wait timed out) does not count: frame_wake does
+       if (!__atomic_load_n(&frame_wake, __ATOMIC_SEQ_CST))
+-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(apart ? apart : max(50, every * 50 / 3)));
++        ulTaskNotifyTake(pdTRUE, apart ? ht_wait(HALO_WAIT_FRAME, apart) : pdMS_TO_TICKS(max(50, every * 50 / 3)));
+       __atomic_store_n(&frame_idle, false, __ATOMIC_SEQ_CST);
+       te_from = hd_te_count();
+     } else if (every > 1 && still >= STILL_FRAMES && !bands && !vt_paused) {
+diff --git a/libraries/Halo/src/halo_internal.h b/libraries/Halo/src/halo_internal.h
+index f17d2f5..67aea8e 100644
+--- a/libraries/Halo/src/halo_internal.h
++++ b/libraries/Halo/src/halo_internal.h
+@@ -85,6 +85,7 @@ i2c_master_dev_t *ht_i2c_device(uint8_t addr);
+ void ht_bus_lock();
+ void ht_bus_unlock();
+ void ht_kick();  // read a touch report now (its interrupt may have been off — sleep)
++TickType_t ht_wait(uint8_t which, uint32_t ms);  // a wait by the clock, as the sketch times it (halo_wait_fn)
+ 
+ // ---------- Sleep (halo_power.cpp) ----------
+ void hf_cpu(bool fast);  // CPU clock (halo_frame.cpp): 240 MHz (as at start) / 80 MHz — unless pinned
+diff --git a/libraries/Halo/src/halo_touch.cpp b/libraries/Halo/src/halo_touch.cpp
+index cfcecaf..c02dc4d 100644
+--- a/libraries/Halo/src/halo_touch.cpp
++++ b/libraries/Halo/src/halo_touch.cpp
+@@ -46,6 +46,8 @@ static volatile uint8_t pwr_ev;  // HALO_PWR_* since the last halo_pwr_event()
+ static volatile TaskHandle_t pwr_task;  // told of them (halo_pwr_notify)
+ static volatile uint16_t idle_ms = 60;  // the touch task's wait with no finger down (halo_pwr_poll_ms)
+ static uint32_t pmu_at, batt_at;
++static volatile bool batt_paused;  // halo_battery_pause
++static volatile HaloWaitFn wait_fn;  // halo_wait_fn
+ static HaloBattery batt;
+ static portMUX_TYPE batt_mux = portMUX_INITIALIZER_UNLOCKED;
+ 
+@@ -68,7 +70,7 @@ static bool pmu_update(uint8_t r, uint8_t clear, uint8_t set) {  // these bits o
+ }
+ 
+ static void battery_poll(bool now = false) {
+-  if (!pmu || (!now && batt.ok && millis() - batt_at < 2000)) return;
++  if (!pmu || (!now && batt.ok && (batt_paused || millis() - batt_at < 2000))) return;
+   // A read failed — the state stays as it was, and the next look is the task's next round (not 2 s later): 2 s of
+   // "no battery, no USB" could put a watch on USB into a real sleep (halo_power.cpp), and its port would be gone
+   uint8_t s1, s2, pct = 0, hi = 0, lo = 0;
+@@ -94,6 +96,19 @@ HaloBattery halo_battery() {
+   return b;
+ }
+ 
++// Paused, the touch task's rounds find nothing due (the first reading, at start, is taken all the same: batt.ok)
++void halo_battery_pause(bool on) {
++  batt_paused = on;
++}
++
++// On the caller's task, under the bus lock as every reading is
++void halo_battery_now() {
++  if (!pmu) return;
++  ht_bus_lock();
++  battery_poll(true);
++  ht_bus_unlock();
++}
++
+ // The sleep (halo_power.cpp), between its short wake-ups: has USB power arrived? The touch task, which reads the power
+ // chip, does not get to run then. Both status bytes in one read; USB is there — the whole battery state anew, so that
+ // the frame task sees it at once
+@@ -184,8 +199,9 @@ void ht_pwr_drop() {
+   ht_bus_unlock();
+ }
+ 
+-static void pmu_poll() {
+-  if (!pmu || millis() - pmu_at < 100) return;
++// due — the sketch's own wait for this look has run out (halo_wait_fn): never left out as too soon after the last
++static void pmu_poll(bool due = false) {
++  if (!pmu || (!due && millis() - pmu_at < 100)) return;
+   pmu_at = millis();
+   uint8_t reg = 0x49, st = 0;
+   if (i2c_master_transmit_receive(pmu, &reg, 1, &st, 1, 20) != ESP_OK) return;
+@@ -214,6 +230,15 @@ void halo_pwr_poll_ms(int ms) {
+   idle_ms = (uint16_t)constrain(ms, 60, 1000);
+ }
+ 
++void halo_wait_fn(HaloWaitFn fn) {
++  wait_fn = fn;
++}
++
++TickType_t ht_wait(uint8_t which, uint32_t ms) {
++  const HaloWaitFn fn = wait_fn;
++  return fn ? max((uint32_t)1, fn(which, ms)) : pdMS_TO_TICKS(ms);
++}
++
+ uint8_t ht_rev() {
+   return rev;
+ }
+@@ -286,18 +311,24 @@ static void tp_rearm() {
+ 
+ static void touch_task(void *) {
+   static uint32_t motion_at;
++  bool due = false;  // a wait timed by the sketch (halo_wait_fn) has run out: its look at the power chip, now
+   for (;;) {
+     tp_rearm();
+     if (tp_reset) tp_reset = false, touch_wake_reset();
+     ht_bus_lock();
+-    pmu_poll();
++    pmu_poll(due);
+     battery_poll();
+     ht_bus_unlock();
++    due = false;
+     if (millis() - motion_at >= 100) motion_at = millis(), hp_motion_poll();
+     // 60 ms without reports — the finger is gone. With none on the screen the wait is only for the next look at the
+-    // power chip, which a sketch can space out (halo_pwr_poll_ms): a report still ends it at once
+-    if (!ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(hist_n ? 60 : idle_ms))) {
++    // power chip, which a sketch can space out (halo_pwr_poll_ms) and time itself (halo_wait_fn): a report still ends
++    // it at once
++    const bool idle = !hist_n;
++    const bool timed = idle && wait_fn;
++    if (!ulTaskNotifyTake(pdTRUE, idle ? ht_wait(HALO_WAIT_PWR, idle_ms) : pdMS_TO_TICKS(60))) {
+       if (hist_n) release("timeout");
++      due = timed;
+       continue;
+     }
+     if (tp_reset) continue;  // the reset first: until it, the chip would not answer

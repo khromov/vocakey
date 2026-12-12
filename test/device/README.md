@@ -160,6 +160,51 @@ takes any cable with power for its console's computer, so by itself a board on t
 
 Every build's `diag` line ends with `asleep P% in N naps, S s in all`: the last 5 s, and the sum since the start.
 
+### `radio`, `radio ps 0|1` (bring-up builds)
+
+What the radios and the network stack do to the chip's sleep, counted since the last `radio` (`main/radio_probe.h`).
+It stands in front of seven calls (`esp_phy_enable()` and `esp_phy_disable()`, `esp_vhci_host_send_packet()`,
+NimBLE's `ble_transport_to_hs_evt_impl()` and `ble_transport_to_hs_acl_impl()`, the two I²C transfers: `-Wl,--wrap`,
+bring-up builds only) and passes each on as it came. Print it once before a
+`sleep window`, to start the count, and once after:
+
+- **Each radio's wake-ups:** how often Wi-Fi and Bluetooth each switched the radio's front end on, per second, and the
+  share of the time each held it. Under both, two rows of bands: how long after the wake-up before it each one came,
+  and how long the radio then stayed on.
+  - Wi-Fi, a beacon every 102 ms: every beacon is the `<150 ms` band, one in three the `<400 ms` band.
+  - Bluetooth at 15 ms with latency 22: a wake-up at every 23rd event is the `<400 ms` band (345 ms). One in the
+    `<20 ms` band came one connection interval after the last. A radio left on across two events shows in the "on
+    for" row instead (`<25 ms` or longer, where one event is `<6 ms` or `<12 ms`).
+- **Bluetooth's wake-ups at the very next connection event, in runs.** Each of them is one the peripheral latency
+  did not save, and together they are the whole excess over "every skip taken" (below). How many came in a row says
+  why:
+  - runs of 1 or 2: an event that failed (interference, Wi-Fi's turn at the radio, a late wake-up) and was tried
+    again at the next one, or a packet from the computer and its answer;
+  - runs of 2–3 about every 30 s: the computer's LE Ping;
+  - a run of a hundred or more: the controller listens to every event from the moment the computer announces a
+    change until it takes effect. For a new channel map that is 6 × (latency + 1) events by the specification's
+    advice: 138 on a Mac's link, two seconds of every event. The channel map line under it says whether the map
+    changed between two `radio`s.
+- **The Bluetooth link:** interval, peripheral latency and supervision timeout as the stack has them now, and what
+  they come to in events a second with every skip taken and with none.
+- **The Bluetooth controller:** `HELD AWAKE for keys` if `ble_kbd_keying(true)` was the last word (it must not be,
+  between typings), how often it was held and let go, whether it is asleep at this moment, and how many commands and
+  data packets the host handed it. Each of those wakes it: at rest there should be none but the one command `radio`
+  itself sends for the channel map. And what the controller handed the host: data packets are the computer's own
+  traffic (a read of an attribute, the Caps Lock LED).
+- **Wi-Fi's power saving:** as the driver has it, whether coexistence power management is on, who asked (upload,
+  quiet, somebody at the settings page), the listen interval the access point was told and the one the quiet uses. Printed after a window it is the
+  awake state again: `MIN_MODEM`, off. The driver logs each change itself (`wifi:Set ps type: 2, coexist: 1`), and
+  the access point's beacon interval and DTIM period at each connect.
+- **TCP connections:** active, in TIME_WAIT, listening. An active one or one in TIME_WAIT keeps lwIP's 250 ms timer
+  running, four wake-ups a second: a dictation's connection is in TIME_WAIT for two minutes after it if the device
+  closed first [from the code].
+- **I²C transfers a second:** 7.5 while quiet: 5 for PWR, at every point of the quiet's grid, and 2.5 for the
+  cable's power, at every other.
+
+`radio ps 0` leaves Wi-Fi at every beacon while quiet, as when not quiet, and `radio ps 1` goes back to one in
+`CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS`: an A/B in one boot, with no reflash between the legs. Until the next restart.
+
 ### USB typing (T1): shipping builds, in the acceptance session
 
 A dictation typed over USB, timed by the device's clock in its console log. It needs the owner: the board's buttons

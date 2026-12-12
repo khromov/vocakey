@@ -232,6 +232,15 @@ CONFIG_BT_CTRL_LPCLK_SEL_MAIN_XTAL=y
 # awake instead (a lock of its own, "btLS").
 CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP=y
 
+# Wi-Fi's power saving next to Bluetooth. With Bluetooth up the station
+# wakes for every beacon, whatever its power-save type and listen interval
+# say: the coexistence scheme has a period of its own, one beacon, and that
+# decides. With this the firmware can ask for the listen interval to count
+# there too (esp_wifi_coex_pwr_configure(), which only main/net_wifi.c calls,
+# and only while the chip may sleep: CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS).
+# Not asked for, it changes nothing.
+CONFIG_ESP_COEX_POWER_MANAGEMENT=y
+
 # The GP-SPI master driver runs only at start-up, with polling transfers, for
 # the display; after that Halo owns SPI2 and its own DMA interrupt
 # (components/halo), and nothing else uses GP-SPI (the flash is on SPI0/1).

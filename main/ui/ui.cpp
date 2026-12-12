@@ -31,6 +31,7 @@ extern "C" {
 #include "ble_kbd.h"
 #include "config_store.h"
 #include "core/menukey.h"
+#include "core/quietgrid.h"
 #include "core/resetwhy.h"
 #include "diagnostics.h"
 #include "esp_app_desc.h"
@@ -44,6 +45,7 @@ extern "C" {
 #include "pmic.h"
 #include "provisioning.h"
 #include "qrcode.h"
+#include "radio_probe.h"
 #include "sleep_gate.h"
 }
 #if !CONFIG_VOCAKEY_ENABLE_HID
@@ -204,10 +206,19 @@ static volatile uint32_t bt_show_until;  // ui_show_bluetooth: open its screen, 
 // Quiet (ui_quiet, ui.h): the chip may sleep, so nothing here wakes by the clock more often than it must. The worker
 // then waits for a job instead of waking every 5 ms, which is why whoever leaves it one wakes it (worker_wake): the
 // frame task, ui.h's setters
-#define QUIET_FRAME_MS 1000    // the dark screen's frames
-#define QUIET_PWR_POLL_MS 200  // the looks at the power chip: the longest a press of PWR waits to be noticed
-#define QUIET_WORKER_MS 1000   // the worker's look at what nobody tells it of (the store erased from the settings page)
+// Each wait ends on the quiet's grid (sleep_gate.h, core/quietgrid.h): the tick count's multiples of its length, so
+// that these three and the other tasks' waits wake the chip together
+#define QUIET_FRAME_MS 1000              // the dark screen's frames
+#define QUIET_PWR_POLL_MS QUIET_GRID_MS  // the looks at the power chip: the longest a press of PWR waits to be noticed
+#define QUIET_WORKER_MS 1000             // the worker's look at what nobody tells it of (the store erased from the settings page)
+static_assert(QUIET_FRAME_MS % QUIET_GRID_MS == 0 && QUIET_WORKER_MS % QUIET_GRID_MS == 0, "on the quiet's grid");
 static volatile bool quiet;
+static volatile bool battery_stale;  // the quiet has ended: the worker reads the battery (ui_quiet)
+// Halo's two waits by the clock, timed here while it is quiet (halo_wait_fn): on its tasks, nothing but arithmetic
+static uint32_t quiet_wait(uint8_t which, uint32_t ms) {
+  (void)which;
+  return quietgrid_wait(xTaskGetTickCount(), pdMS_TO_TICKS(ms));
+}
 static TaskHandle_t worker_handle;  // written once, by the worker as it starts
 static void worker_wake() {
   const TaskHandle_t t = worker_handle;
@@ -598,6 +609,7 @@ static void worker_task(void *) {
   halo_command("stt", perf_stt_command);
   halo_command("kbd", perf_kbd_command);
   halo_command("sleep", sleep_gate_command);  // the chip's sleep while the screen is dark (sleep_gate.h)
+  halo_command("radio", radio_probe_command);  // what the radios and the network do to it (radio_probe.h)
 #endif
 
   HaloConfig cfg;
@@ -628,7 +640,12 @@ static void worker_task(void *) {
     // Also when Halo refused to start: this loop is what tells it, five seconds in, that the start was a good one, so
     // that the next one is normal again
     halo_loop_step();
-    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(quiet ? QUIET_WORKER_MS : 5));
+    ulTaskNotifyTake(pdTRUE, quiet ? quietgrid_wait(xTaskGetTickCount(), pdMS_TO_TICKS(QUIET_WORKER_MS)) : pdMS_TO_TICKS(5));
+    // The battery, not read while it was quiet (ui_quiet): before anything else that may wait
+    if (__atomic_exchange_n(&battery_stale, false, __ATOMIC_RELAXED)) halo_battery_now();
+    // Wi-Fi's power saving as the quiet's start or end asked for it (net_wifi.h): from here, because the call waits
+    // for the Wi-Fi task and whoever starts or ends the quiet (the frame task, for one) must not
+    net_wifi_ps_sync();
 #if UI_DEBUG
     dbg_worker();
 #endif
@@ -770,12 +787,13 @@ static void worker_task(void *) {
       if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) ESP_LOGE(TAG, "could not store the preferences");
     }
 
-    // Twice a second: the network, the host. The stored settings, which the settings page in a browser changes
-    // behind our back, only when a screen that shows them opens, and shortly after a change made here, once the
-    // state machine has reloaded them
+    // Twice a second: the network, the host. Not while it is quiet: only a lit screen shows them, and the end of the
+    // quiet wakes this loop (ui_quiet), which then looks at once, the last look being old. The stored settings, which
+    // the settings page in a browser changes behind our back, only when a screen that shows them opens, and shortly
+    // after a change made here, once the state machine has reloaded them
     if (stored) config_at = (now + 400) | 1;
     const bool due = config_at && (int32_t)(now - config_at) >= 0;
-    if (todo || due || !config_seen || now - info_at >= 500) {
+    if (todo || due || !config_seen || (!quiet && now - info_at >= 500)) {
       const bool with_config = (todo & JOB_INFO) || due || !config_seen;
       info_refresh(with_config);
       info_at = now;
@@ -1047,10 +1065,21 @@ extern "C" void ui_pwr_notify(TaskHandle_t task) {
 extern "C" void ui_quiet(bool on) {
   if (!start_ok) return;
   quiet = on;
+  // Before the two lengths. The frame task is woken by the first of them, into a wait of the new kind. The touch task
+  // is not woken: its wait under way runs out first (60 ms at most going into the quiet, 200 ms coming out of it,
+  // which ends with one look at the power chip that is not left out)
+  halo_wait_fn(on ? quiet_wait : nullptr);
   halo_frame_asleep_ms(on ? QUIET_FRAME_MS : 0);
   halo_pwr_poll_ms(on ? QUIET_PWR_POLL_MS : 0);
   halo_touch_wake(on);
-  worker_wake();  // out of the quiet: back to its 5 ms at once
+  // The battery is on the main screen and in About, nowhere in the dark, so it is not read there. Out of the quiet
+  // the worker reads it, first thing when it wakes: not here, which is often Halo's frame task on its way to light
+  // the screen, and behind a chip on the bus that has stopped answering the read can wait a tenth of a second and
+  // more. The frame that lights the screen may so show the last reading; the new one brings a frame of its own
+  // (halo_battery_now), a frame or two later
+  halo_battery_pause(on);
+  if (!on) battery_stale = true;
+  worker_wake();  // out of the quiet: back to its 5 ms at once, to the battery, to its look at the network and the host
 }
 
 // From the sleep's exit callback, interrupts off. Halo's own check of its touch task is all there is to ask: start_ok

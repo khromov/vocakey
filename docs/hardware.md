@@ -340,7 +340,8 @@ goes by its level. What is still not as it was before the sleep existed:
   after that the cable is taken for a charger's: power alone does not keep
   the chip awake. The power chip has no interrupt line to the ESP32, so the
   state machine asks it twice a second, and new power is noticed up to half
-  a second late.
+  a second late (0.4 s while quiet, when it asks every 0.4 s: "One grid",
+  below).
 - **No computer has just shown on the bus.** A request (SETUP), the keyboard
   configured or let go of, a reset of the bus: each keeps the chip up for the
   same 5 s, and the next renews them. TinyUSB says so from its interrupt
@@ -364,8 +365,8 @@ been without power since. A cable pulled out leaves the USB stack saying
 finds no power is not believed either: a host configures a keyboard once, so
 a flag cleared by a reading that was wrong (a dip, a read that failed, a
 reading from the moment before the plug) would stay cleared, and the chip
-would sleep under a computer that is polling it. Two readings in a row, half
-a second apart, are an unplug, and they are counted from the moment the
+would sleep under a computer that is polling it. Two readings in a row,
+about half a second apart, are an unplug, and they are counted from the moment the
 computer configured the keyboard: a reading from before that is of a cable
 this computer was not yet on, and counted, one more stale reading after it
 would let go of a computer that had only just arrived (`sleepgate_host_t` in
@@ -406,19 +407,136 @@ no task is due for 8 ms and nobody holds a power-management lock:
   clock, the main crystal, stays powered through the chip's sleep
   (`CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP`), or the controller would
   hold the chip awake itself.
+  - **It wakes more often than the link's latency says, and why is not
+    known.** A Mac's link (15 ms, latency 22) needs 2.9 events a second at
+    rest; the dark legs measured 3.4 to 8.5 wake-ups a second, as much with
+    modem sleep alone as with the chip asleep, and as much with Wi-Fi off.
+    Each is one short connection event (5.5–5.9 ms of radio). Read from
+    ESP-IDF and the controller's library: the latency is honoured and nothing
+    caps it; nothing in the firmware or the NimBLE host hands the controller
+    anything at rest; the keying hold is always let go
+    (`ble_kbd_keying()`, paired in the typing task's one loop pass); the
+    coexistence scheme does not wake it. What the controller does do is
+    listen to every event from the moment the computer announces a change
+    with an instant (a new channel map, which a Mac next to Wi-Fi sends as
+    it pleases) until the instant, about two seconds at this latency; and an
+    event that fails is tried again at the next. Neither can be changed from
+    here: the link layer is a library, and the interval and latency are the
+    Mac's choice. `radio` on a bring-up console tells the two apart by how
+    many such wake-ups come in a row (`test/device/README.md`).
+  - **Before each of its wake-ups the chip is held awake for 7 % of the
+    sleep that led to it** [from ESP-IDF's source, not measured]: 24 ms
+    before an event 345 ms after the last. ESP-IDF's glue
+    (`btdm_sleep_enter_phase1_wrapper()` in `bt/controller/esp32c3/bt.c`)
+    sets the timer that takes the controller's power-management lock that
+    much early whenever the main crystal runs through light sleep and the
+    slow clock is the internal RC, as here (no 32 kHz crystal), to cover that
+    clock's drift. It is a constant in ESP-IDF, with no option. `sleep locks`
+    shows it as the `bt` lock's share over Bluetooth's share of the radio.
+- **Wi-Fi listens to one beacon in three** while it is quiet, and to every
+  one the rest of the time, as it always did. The access point sends a
+  beacon every 102 ms, and a station in ESP-IDF's default power saving
+  (`WIFI_PS_MIN_MODEM`) wakes for each that delivers held traffic: every one,
+  on an access point with a DTIM period of 1. That was most of what still
+  woke the chip, 10.8 times a second.
+  - `WIFI_PS_MAX_MODEM` listens once per listen interval instead, three
+    beacons by ESP-IDF's default, which the access point is told when the
+    device joins. Alone it changed nothing on this board: with Bluetooth up
+    the driver takes its beacon schedule from the coexistence scheme, whose
+    period for "Wi-Fi connected, Bluetooth on" is one beacon, and consults
+    neither the type nor the interval (read from the driver's library; an
+    earlier try logged `Set ps type: 2, coexist: 1` and kept waking 11.7
+    times a second). `CONFIG_ESP_COEX_POWER_MANAGEMENT` with
+    `esp_wifi_coex_pwr_configure(true)` is ESP-IDF's switch for that: the
+    scheme's period then follows the listen interval.
+  - `net_wifi.c` owns the power saving (`net_wifi_ps_quiet()`,
+    `net_wifi_ps_upload()`; the rule is `sleepgate_wifi()` in core). Quiet:
+    `WIFI_PS_MAX_MODEM`, then the coexistence switch on. Not quiet: the
+    switch off, then `WIFI_PS_MIN_MODEM`, which is the state the firmware
+    always ran in; a device that is never quiet never calls either. An upload
+    has the radio awake throughout (`WIFI_PS_NONE`), whichever of the two
+    asked first. Nothing re-associates. The calls wait for the Wi-Fi task, so
+    the UI worker makes them, not whoever starts or ends the quiet (Halo's
+    frame task, for one); the driver takes the new schedule at its next
+    beacon, 0.3 s at most.
+  - **What it costs, only while quiet.** What the access point holds for the
+    device reaches it up to three beacons late: the settings page's first
+    packet waits 0.3 s at most, 0.15 s on average, where it waited 0.1 s at
+    most. Only the first: a request to the settings server puts the
+    station back to every beacon for half a minute from the last one
+    (`net_wifi_ps_page()`, from every handler), or every pause of 50 ms in
+    the page's loading would wait for a listened beacon again. Every
+    request that reaches a handler counts, the PIN's page too: something on
+    the network that asks the server every half minute keeps the station at
+    every beacon, as it was before. A connection that sends nothing (a port
+    scan) does not, nor a request the server turns away before any handler. Broadcast is heard at one
+    beacon in three, so a computer that has never talked to the device (no
+    ARP entry) can take a second or two longer to find it, until one of its
+    repeated questions is heard. The device's own traffic is not held up: a
+    dictation ends the quiet before it uploads.
+  - **Not measured: there was no board.** Expected: about 3.3 beacon wake-ups
+    a second instead of 9.8, and something else that already wakes the Wi-Fi
+    radio once or twice a second today. Unknown: what Bluetooth's share of
+    the radio looks like with a coexistence period of three beacons. The
+    option is ESP-IDF's (v5.4 on), off by default there and undocumented.
+    `radio` on a bring-up console counts each radio's wake-ups, and
+    `radio ps 0` switches this off for an A/B in one boot
+    (`test/device/README.md`).
+  - More than three beacons (`CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS`, up to
+    10) has to be told to the access point, so it applies from the next time
+    the device joins. Ten beacons are a full second: the station's own
+    beacon timeout (6 s) then has six chances, and an access point's key
+    exchange may give up first.
 - **The loops that polled.** While it is quiet (dark, no computer on USB):
 
   | What | Lit, dimmed, or a computer on USB | Quiet |
   |---|---|---|
   | BOOT (`hw_button.c`) | polled every 5 ms | its interrupt, which also wakes the chip; polled again from there until the press is over |
   | The UI worker (`ui.cpp`) | every 5 ms | waits for a job; looks round once a second |
+  | Its look at the network, the host and the Bluetooth store | twice a second | not at all: again as the quiet ends |
   | The dark screen's frames (Halo) | 15 a second | 1 a second, and at once for whatever lights the screen |
-  | The power chip, for PWR and the battery (Halo) | every 120 ms | every 200 ms |
+  | The power chip, for PWR (Halo) | every 120 ms | every 200 ms |
+  | The power chip, for the battery (Halo) | 5 registers every 2 s, and a frame for each new reading | not at all: read again as the quiet ends, by the UI worker; the screen that lights may show the last reading for a frame or two |
   | Automatic rotation (`orient.c`) | 5 reads a second | 1 a second |
-  | The state machine's tick | twice a second | the same: it is what watches the cable |
+  | The state machine's tick | every 0.5 s | every 0.4 s: it is what watches the cable |
+  | The `diag` line | every 5 s | every 5 s |
 
-  The capture task already waits while the path sleeps, and the `diag` line
-  comes every 5 s as ever. Nothing else in the firmware wakes by the clock.
+  The capture task already waits while the path sleeps.
+
+- **One grid.** A timer that runs out while the chip sleeps is a wake-up of
+  its own: the chip comes up, runs one task for a fraction of a millisecond
+  and goes down again. Waits that each ran "a period from now" ended wherever
+  their task had started them, ten or so a second in all. Every wait in the
+  Quiet column now ends on the tick count's multiples of 200 ms instead
+  (`core/quietgrid.c`, in `test_quietgrid.c`; `QUIET_GRID_MS`,
+  `sleep_gate.h`), which is the same tick for every task: PWR at each, the
+  state machine's tick at every other (0.4 s, sooner than its 0.5 s of the
+  rest of the time: the cable is never looked at later; what that task
+  times, the error screen's four seconds and the waits between Wi-Fi
+  attempts, goes by `esp_timer`'s clock, not by counting ticks), the frame,
+  the worker
+  and Automatic rotation at each whole second, the `diag` line at every
+  fifth. The firmware's own timers then wake the chip five times a second,
+  whichever tasks are due. Halo's two waits are timed by the
+  firmware for that (`halo_wait_fn()`, patch `0016`), and a look at the power
+  chip that the grid brings is never left out as too soon after the last, so
+  a press of PWR still waits 200 ms at most.
+
+  Not done: taking the look at the power chip early, whenever the chip has
+  woken for a radio. It was built and dropped in review. A look taken off
+  the grid has its next one due 200 ms later, off the grid too, and nothing
+  brings it back: counted with the other tasks' grid points it made more
+  wake-ups than the grid alone unless the radios woke the chip three times a
+  second or more, and with every wait still ending on the grid it saved
+  none, since a look must be 100 ms old before the next and so can never
+  stand in for a grid point.
+
+  What else wakes the chip by the clock is not the firmware's own: the
+  radios (below), and lwIP's timers, once a second each for ARP, DHCP and
+  IPv6's neighbours, and every 250 ms for TCP while a connection is open or
+  in TIME_WAIT, which the one a dictation closes is for two minutes
+  afterwards [from the code, not measured: `radio` on a bring-up console
+  counts them, `test/device/README.md`].
 
 **What wakes it.**
 
@@ -451,8 +569,9 @@ no task is due for 8 ms and nobody holds a power-management lock:
   cannot take the core.
   Not tried with a finger: nobody was at the board.
 - **PWR** has no line to the chip (the power chip's interrupt ends at the IO
-  expander). It is asked every 200 ms while quiet: a press is noticed up to
-  200 ms after the power chip latches it, where it was 150.
+  expander). It is asked every 200 ms while quiet, at every point of the
+  grid above: a press is noticed up to 200 ms after the power chip latches
+  it, where it was 150.
 - **Wi-Fi and Bluetooth**, each for its own beacons and connection events,
   and **every timer**: a sleep ends when the next one is due.
 
@@ -494,10 +613,10 @@ seven minutes asleep 71 % of the time: each sleep steps it forward by its own
 length, and a little of that is counted twice.
 `esp_timer` stays exact. What is counted in ticks while the chip sleeps is
 only the firmware's own waits in the dark (a frame a second, the power chip
-every 200 ms, the state machine's tick and what it counts with it: the
-error screen's four seconds, the wait before the next Wi-Fi attempt): each
-comes that much early. The dim timer, the tone gate and the microphone's
-clock are `esp_timer`'s. Typing is paced in ticks, but always under a lit
+every 200 ms, the state machine's tick): each comes that much early. The
+dim timer, the tone gate and the microphone's clock are `esp_timer`'s, and
+so are the error screen's four seconds and the wait before the next Wi-Fi
+attempt, which were counted in the state machine's ticks before. Typing is paced in ticks, but always under a lit
 screen.
 
 **What it costs.**
@@ -626,7 +745,8 @@ slept 76 % on this board. Whoever goes there by putting that code in RAM
 (`CONFIG_PM_SLP_IRAM_OPT`): the sleep's callback and what it calls are in
 flash (`on_wake()` in `sleep_gate.c`, `ui_touch_woke()`), which is right only
 while that option is off, and would have to move too. They read nothing in
-PSRAM. Not changed here: Wi-Fi's own power saving, which is what the 14 % is.
+PSRAM. Wi-Fi's own power saving, which is most of that 14 %, was not changed
+then; while quiet it is now (above: one beacon in three).
 
 ## Internal RAM
 
@@ -773,8 +893,9 @@ sensors are off (CTRL7 = 0: about 15 µA instead of 133 µA at 62.5 Hz, the
 configuration kept) and nothing reads it. Switched on, its first good sample
 takes 3 ms plus three samples (51 ms); the first read comes a 200 ms poll later.
 While the board is quiet (the screen dark, the chip free to sleep) it is read
-once a second instead of five times: a turn is then followed after three
-seconds, and from the moment the screen lights as fast as ever (0.6 s).
+once a second instead of five times, at the whole seconds of the quiet's
+grid: a turn is then followed after three seconds, and from the moment the
+screen lights as fast as ever (0.6 s).
 
 ## USB, the console, and reflashing
 
