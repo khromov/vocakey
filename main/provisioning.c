@@ -237,8 +237,9 @@ static void send_json(httpd_req_t *req, const char *status, const char *json)
  * rest of the page comes as fast as ever (net_wifi.h). Every handler says so
  * first, the ones that then refuse for want of the PIN too: the page that
  * asks for the PIN is a page like the rest. A connection that sends no
- * request (a port scan) does not count. On the server's task, which may wait
- * for the Wi-Fi task as its handlers wait for the store. */
+ * request (a port scan) does not count, nor a request that the server turns
+ * away before any handler. On the server's task, which may wait for the
+ * Wi-Fi task as its handlers wait for the store. */
 static void request_seen(void) { net_wifi_ps_page(); }
 
 static esp_err_t get_any(httpd_req_t *req)

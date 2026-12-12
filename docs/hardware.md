@@ -465,10 +465,11 @@ no task is due for 8 ms and nobody holds a power-management lock:
     most. Only the first: a request to the settings server puts the
     station back to every beacon for half a minute from the last one
     (`net_wifi_ps_page()`, from every handler), or every pause of 50 ms in
-    the page's loading would wait for a listened beacon again. Any HTTP
-    request counts, the PIN's page too: something on the network that asks
-    the server every half minute keeps the station at every beacon, as it
-    was before. A connection that sends nothing (a port scan) does not. Broadcast is heard at one
+    the page's loading would wait for a listened beacon again. Every
+    request that reaches a handler counts, the PIN's page too: something on
+    the network that asks the server every half minute keeps the station at
+    every beacon, as it was before. A connection that sends nothing (a port
+    scan) does not, nor a request the server turns away before any handler. Broadcast is heard at one
     beacon in three, so a computer that has never talked to the device (no
     ARP entry) can take a second or two longer to find it, until one of its
     repeated questions is heard. The device's own traffic is not held up: a
@@ -495,7 +496,7 @@ no task is due for 8 ms and nobody holds a power-management lock:
   | Its look at the network, the host and the Bluetooth store | twice a second | not at all: again as the quiet ends |
   | The dark screen's frames (Halo) | 15 a second | 1 a second, and at once for whatever lights the screen |
   | The power chip, for PWR (Halo) | every 120 ms | every 200 ms |
-  | The power chip, for the battery (Halo) | 5 registers every 2 s, and a frame for each new reading | not at all: read again as the quiet ends, before the screen lights |
+  | The power chip, for the battery (Halo) | 5 registers every 2 s, and a frame for each new reading | not at all: read again as the quiet ends, by the UI worker; the screen that lights may show the last reading for a frame or two |
   | Automatic rotation (`orient.c`) | 5 reads a second | 1 a second |
   | The state machine's tick | every 0.5 s | every 0.4 s: it is what watches the cable |
   | The `diag` line | every 5 s | every 5 s |
@@ -510,9 +511,10 @@ no task is due for 8 ms and nobody holds a power-management lock:
   (`core/quietgrid.c`, in `test_quietgrid.c`; `QUIET_GRID_MS`,
   `sleep_gate.h`), which is the same tick for every task: PWR at each, the
   state machine's tick at every other (0.4 s, sooner than its 0.5 s of the
-  rest of the time: the cable is never looked at later; what the tick times,
-  the error screen's four seconds and the waits between Wi-Fi attempts, is
-  counted in the time each tick waited, not in ticks), the frame, the worker
+  rest of the time: the cable is never looked at later; what that task
+  times, the error screen's four seconds and the waits between Wi-Fi
+  attempts, goes by `esp_timer`'s clock, not by counting ticks), the frame,
+  the worker
   and Automatic rotation at each whole second, the `diag` line at every
   fifth. The firmware's own timers then wake the chip five times a second,
   whichever tasks are due. Halo's two waits are timed by the
@@ -611,10 +613,10 @@ seven minutes asleep 71 % of the time: each sleep steps it forward by its own
 length, and a little of that is counted twice.
 `esp_timer` stays exact. What is counted in ticks while the chip sleeps is
 only the firmware's own waits in the dark (a frame a second, the power chip
-every 200 ms, the state machine's tick and what it counts with it: the
-error screen's four seconds, the wait before the next Wi-Fi attempt): each
-comes that much early. The dim timer, the tone gate and the microphone's
-clock are `esp_timer`'s. Typing is paced in ticks, but always under a lit
+every 200 ms, the state machine's tick): each comes that much early. The
+dim timer, the tone gate and the microphone's clock are `esp_timer`'s, and
+so are the error screen's four seconds and the wait before the next Wi-Fi
+attempt, which were counted in the state machine's ticks before. Typing is paced in ticks, but always under a lit
 screen.
 
 **What it costs.**

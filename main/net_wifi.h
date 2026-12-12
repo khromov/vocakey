@@ -63,11 +63,13 @@ void net_wifi_stay(void);
  *     NET_WIFI_PAGE_S from the last one the station listens to every beacon,
  *     quiet or not: the access point held that first packet for up to the
  *     quiet's listen interval, and should not hold each of the page's next
- *     ones as long. Any HTTP request counts, before the PIN too, so whoever
- *     on the network asks the server something every half minute keeps the
- *     station at every beacon, which is where it was before any of this; a
- *     connection that sends no request does not. From the server's task;
- *     applied before this returns. The worker's passes see it run out.
+ *     ones as long. Every request that reaches one of the server's
+ *     handlers counts, before the PIN too, so whoever on the network asks
+ *     the server something every half minute keeps the station at every
+ *     beacon, which is where it was before any of this. A connection that
+ *     sends no request does not count, nor one the server turns away before
+ *     any handler (malformed, or too long). From the server's task; applied
+ *     before this returns. The worker's passes see it run out.
  *
  * The upload wins. With no upload and no quiet, nothing is ever asked of the
  * driver and its power saving is ESP-IDF's default, as before any of this. */
