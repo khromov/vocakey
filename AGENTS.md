@@ -58,8 +58,8 @@ passed on macOS and failed CI).
 
 CI (`deploy.yml`) runs the host tests and a smoke test of the measurement harness (`perf_run.py` compiles; its
 `--help` and every subcommand's parse), and the settings page's job: `bun run build`, whose page both firmware builds
-take as an artifact, then `typecheck`, `test` and `e2e`. Then two firmware builds run in parallel, and both refuse to
-build if `main/secrets.h` exists:
+take as an artifact, then `typecheck`, `test` and `e2e`. Then two firmware builds run in parallel (on a pull request a
+third, main's, for the size report's comparison, below), and both refuse to build if `main/secrets.h` exists:
 
 - The bring-up build is the only one that compiles the harness's firmware side and the debug code. Nothing of it
   is published.
@@ -76,8 +76,12 @@ table that moves it fails, since an update from the site would lose the settings
 
 The size report is report-only and never fails CI. It compares the image and the static RAM (DIRAM
 .text/.data/.bss, `_heap_start`, IRAM, PSRAM .bss) with the ceilings in `tools/size_budget.json`. The table goes on
-the job summary, and on a pull request from this repository into one comment that each push edits. To raise a
-ceiling on purpose, change it in the commit that needs the room and say what the room buys.
+the job summary, and on a pull request from this repository into one comment that each push edits. On a pull request from this
+repository CI also builds main's shipping image (`base-page`, `firmware-base`): main as the PR's own build was merged
+with it, on the ESP-IDF image main's `tools/idf.sh` names (so a toolchain bump shows its cost), measured by the PR's own
+`tools/size_report.py`. The comment's table then has a "vs main" column (`size-diff`, a read-only job, so that the job
+that comments never runs the PR's code). None of the three can fail the workflow: without main's figures the column
+says so.
 
 ## Architecture
 
