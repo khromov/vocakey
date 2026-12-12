@@ -1070,7 +1070,10 @@ extern "C" void ui_quiet(bool on) {
   halo_pwr_poll_ms(on ? QUIET_PWR_POLL_MS : 0);
   halo_touch_wake(on);
   // The battery is on the main screen and in About, nowhere in the dark. Out of the quiet it is read here and now:
-  // the frame that lights the screen is this task's, or comes after
+  // the frame that lights the screen is this task's, or comes after. Five short transfers on this task, which is
+  // often Halo's frame task, as Halo's own ht_pwr_drop() is at a wake. They wait behind the touch task only for
+  // the transfer or two it has on the bus: its long waits (the touch chip's reset on a button's wake, 20 and
+  // 150 ms) are without the bus's lock. With a chip that does not answer, 40 ms: one register, tried twice
   halo_battery_pause(on);
   worker_wake();  // out of the quiet: back to its 5 ms at once, and to its look at the network and the host
 }

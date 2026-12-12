@@ -23,6 +23,7 @@
 static const char *TAG = "diag";
 
 #define REPORT_MS 5000
+_Static_assert(REPORT_MS % QUIET_GRID_MS == 0, "on the quiet's grid (sleep_gate.h)");
 
 static volatile uint32_t s_ui, s_audio, s_sm;
 

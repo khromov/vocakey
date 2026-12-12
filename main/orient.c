@@ -12,6 +12,7 @@
 /* qmi8658.h defines its own M_PI, which <math.h> already has. */
 #undef M_PI
 #include "qmi8658.h"
+#include "sleep_gate.h"
 #include "psram_task.h"
 #include "ui.h"
 
@@ -60,6 +61,7 @@ static const char *TAG = "orient";
 #define ACCEL_TURN_ON_MS (3 + 3 * 16)
 _Static_assert(POLL_MS >= ACCEL_TURN_ON_MS && QUIET_POLL_MS / 2 >= ACCEL_TURN_ON_MS,
                "the first read must wait out the turn-on time");
+_Static_assert(QUIET_POLL_MS % QUIET_GRID_MS == 0, "on the quiet's grid");
 
 /* Written by the orient task only, which finds the sensor as it starts. */
 static qmi8658_dev_t s_imu;
