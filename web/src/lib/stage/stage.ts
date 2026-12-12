@@ -155,7 +155,12 @@ const LAPTOP_FROM = { x: 16, y: -12, z: -40, ry: -12 } as const;
 /** Tipped towards the camera, so the deck shows. Radians. */
 const LAPTOP_TILT = 9 * DEG;
 
-export function createStage(host: HTMLElement, opts: StageOptions): StageHandle | null {
+/**
+ * Builds the stage in two steps, the browser free between them to handle input and paint: the renderer and the
+ * reflections (the longer part), then everything else. On a phone the whole was one task of several hundred ms, as the
+ * page, which the placeholder makes look ready, was taking its first taps. Resolves null without WebGL 2.
+ */
+export async function createStage(host: HTMLElement, opts: StageOptions): Promise<StageHandle | null> {
 	// Ask for the context ourselves: without WebGL 2 this returns null quietly (three.js would log errors), and the
 	// component falls back to the flat device.
 	const canvas = document.createElement('canvas');
@@ -177,10 +182,18 @@ export function createStage(host: HTMLElement, opts: StageOptions): StageHandle 
 	// three.js can still throw while it sets up: a context lost on the way, a driver it cannot read (a null shader
 	// precision format). Give the context back and rethrow; the component then shows the flat device.
 	let renderer: WebGLRenderer | undefined;
+	let envMap: Texture | undefined;
 	try {
 		renderer = new WebGLRenderer({ canvas, context, ...attributes });
-		return startStage(host, canvas, renderer, opts);
+		renderer.setClearColor(0x000000, 0);
+		renderer.toneMapping = NeutralToneMapping;
+		renderer.toneMappingExposure = 1;
+		renderer.outputColorSpace = SRGBColorSpace;
+		envMap = studioEnvironment(renderer);
+		await nextTask();
+		return startStage(host, canvas, renderer, envMap, opts);
 	} catch (err) {
+		envMap?.dispose();
 		renderer?.dispose();
 		context.getExtension('WEBGL_lose_context')?.loseContext();
 		canvas.remove();
@@ -188,11 +201,20 @@ export function createStage(host: HTMLElement, opts: StageOptions): StageHandle 
 	}
 }
 
-/** Everything after the renderer. Its own function so createStage can undo a start that fails part way. */
+/** Resolves in a later task, so that the browser can handle input and paint first. */
+function nextTask(): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * Everything after the renderer and its reflections. Its own function so createStage can undo a start that fails part
+ * way.
+ */
 function startStage(
 	host: HTMLElement,
 	canvas: HTMLCanvasElement,
 	renderer: WebGLRenderer,
+	initialEnvMap: Texture,
 	opts: StageOptions
 ): StageHandle {
 	const { player, getChapter, sway } = opts;
@@ -200,15 +222,11 @@ function startStage(
 
 	canvas.setAttribute('aria-hidden', 'true');
 	canvas.className = 'stage-canvas';
-	renderer.setClearColor(0x000000, 0);
-	renderer.toneMapping = NeutralToneMapping;
-	renderer.toneMappingExposure = 1;
-	renderer.outputColorSpace = SRGBColorSpace;
 	host.appendChild(canvas);
 
 	// ---- Scene
 	const scene = new Scene();
-	let envMap = studioEnvironment(renderer);
+	let envMap = initialEnvMap;
 	scene.environment = envMap;
 
 	const key = new DirectionalLight(0xffffff, 0.8);
