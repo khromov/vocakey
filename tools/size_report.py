@@ -2,6 +2,8 @@
 """CI's firmware size report: the shipping image and its static RAM against the ceilings in tools/size_budget.json.
 
   python tools/size_report.py BUILD_DIR [--budget FILE] [--size-json FILE] [--summary FILE] [--comment FILE] [--sha S]
+                               [--figures-out FILE] [--base FILE --base-sha S --base-name B]
+  python tools/size_report.py --from-figures FILE [--base FILE --base-sha S --base-name B] [...]
 
 Report-only. A figure over its ceiling is reported (OK / over budget, with the delta), never an error: the exit status
 is 0 either way. It is 1 only when the report itself could not be made, and then --summary and --comment carry a
@@ -21,6 +23,12 @@ CI runs this with IDF's Python, after export.sh. On the host, hand it that tool'
 
 The table goes to stdout as Markdown. --summary appends it to a file ($GITHUB_STEP_SUMMARY); --comment writes the
 pull request comment's body, which starts with the marker CI finds the comment by, so each push edits that one comment.
+
+Against main: --figures-out writes what was measured (the figures and their Max) as JSON, and --from-figures reads
+such a file in place of a build directory. --base names such a file measured on main's build (CI: the commit the pull
+request's own build was merged with, built and measured the same way), and the table gains a "vs main" column, each
+figure minus main's (--base-name: the branch, when it is not main). A --base that cannot be read (main's build
+failed) leaves the column there, saying so, rather than dropping it unseen.
 """
 import argparse
 import json
@@ -122,32 +130,45 @@ def fmt(key, v):
     return f"`{v:#010x}`" if key in ADDRESSES else f"{v:,}"
 
 
-def report(figures, ceilings, sha, diram_total, maxima):
+def signed(v):
+    return f"{v:+,}" if v else "0"
+
+
+def report(figures, ceilings, sha, diram_total, maxima, base=None, base_name="main"):
+    """base: main's figures (a dict; empty when they could not be had), or None for no "vs main" column at all."""
     rows, over = [], []
     for key, label in FIGURES:
         now, top, most = figures[key], ceilings.get(key), maxima.get(key)
         cap = f"{most:,} | {now * 100 / most:.1f}%" if most else "- | -"
+        # Main's figure: the difference in bytes, an address's too (how far the internal heap's start moved)
+        vs = "" if base is None else f" {signed(now - base[key]) if base and key in base else '?'} |"
         if top is None:
-            rows.append(f"| {label} | {fmt(key, now)} | {cap} | - | - | no ceiling |")
+            rows.append(f"| {label} | {fmt(key, now)} |{vs} {cap} | - | - | no ceiling |")
             continue
         top = ceiling(top)
         delta = now - top
         status = "OK" if delta <= 0 else "**over budget**"
         if delta > 0:
             over.append(label)
-        rows.append(f"| {label} | {fmt(key, now)} | {cap} | {fmt(key, top)} | {f'{delta:+,}' if delta else '0'} "
-                    f"| {status} |")
+        rows.append(f"| {label} | {fmt(key, now)} |{vs} {cap} | {fmt(key, top)} | {signed(delta)} | {status} |")
     head = ("all within budget" if not over else
             f"{len(over)} over budget ({', '.join(over)})")
+    base_sha = (base or {}).get("_sha", "") if base is not None else ""
+    vs_main = ("" if base is None else
+               f"vs {base_name} is the figure minus {base_name}'s{f' at {base_sha}' if base_sha else ''}, built the "
+               "same way (positive: this change adds that much). " if base else
+               f"vs {base_name}: **{base_name}'s build could not be measured** (see the base-page and firmware-base "
+               "jobs), so there is nothing to compare with. ")
     lines = [
         f"### Firmware size: {head}",
         "",
         f"Shipping build{f' of {sha}' if sha else ''}, in bytes. Report-only: size never fails CI. "
+        f"{vs_main}"
         f"Max is what the figure can at most be (the app partition, the RAM there is), Used the share of it taken; "
         f"vs ceiling is the figure minus its ceiling (negative: room left).",
         "",
-        "| Figure | Now | Max | Used | Ceiling | vs ceiling | |",
-        "|---|--:|--:|--:|--:|--:|---|",
+        "| Figure | Now |" + (f" vs {base_name} |" if base is not None else "") + " Max | Used | Ceiling | vs ceiling | |",
+        "|---|--:|" + ("--:|" if base is not None else "") + "--:|--:|--:|--:|---|",
         *rows,
         "",
         f"DIRAM used {figures['diram']:,} of {diram_total:,}, its .text, .data and .bss together; the internal heap "
@@ -162,39 +183,66 @@ def report(figures, ceilings, sha, diram_total, maxima):
     return "\n".join(lines) + "\n", over
 
 
-def failure(sha, err):
+def failure(sha, err, where="the build job's \"Size report\" step"):
     return (f"### Firmware size: the report failed\n\n"
             f"**The size report could not be produced{f' for {sha}' if sha else ''}**: `{err}`. "
-            "See the build job's \"Size report\" step. Report-only: this does not fail CI.\n")
+            f"See {where}. Report-only: this does not fail CI.\n")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("build", type=Path, help="the build directory")
+    ap.add_argument("build", type=Path, nargs="?", help="the build directory (not with --from-figures)")
     ap.add_argument("--budget", type=Path, default=ROOT / "tools/size_budget.json")
     ap.add_argument("--size-json", type=Path, help="esp_idf_size --format json2 output (default: run it on the map)")
     ap.add_argument("--summary", type=Path, help="append the table to this file ($GITHUB_STEP_SUMMARY)")
     ap.add_argument("--comment", type=Path, help="write the pull request comment's body here")
     ap.add_argument("--sha", default="", help="the commit, for the heading")
+    ap.add_argument("--figures-out", type=Path, help="write what was measured here, as JSON (for --from-figures, --base)")
+    ap.add_argument("--from-figures", type=Path, help="report what --figures-out wrote, in place of a build directory")
+    ap.add_argument("--base", type=Path, help="main's figures (--figures-out of main's build): adds a vs main column")
+    ap.add_argument("--base-sha", default="", help="main's commit, for the note under the heading")
+    ap.add_argument("--base-name", default="main", help="the branch --base was built from (default: main)")
     a = ap.parse_args()
+    if (a.build is None) == (a.from_figures is None):
+        ap.error("give either a build directory or --from-figures")
 
     try:
-        if a.size_json:
-            size = json.loads(a.size_json.read_text())
+        if a.from_figures:
+            measured = json.loads(a.from_figures.read_text())
+            figures, maxima, diram_total = measured["figures"], measured["maxima"], measured["diram_total"]
         else:
-            desc = json.loads((a.build / "project_description.json").read_text())
-            size = size_json(a.build / f"{desc['project_name']}.map")
-        figures, maxima, diram_total = gather(a.build, size)
+            if a.size_json:
+                size = json.loads(a.size_json.read_text())
+            else:
+                desc = json.loads((a.build / "project_description.json").read_text())
+                size = size_json(a.build / f"{desc['project_name']}.map")
+            figures, maxima, diram_total = gather(a.build, size)
+        if a.figures_out:
+            a.figures_out.write_text(json.dumps({"sha": a.sha, "figures": figures, "maxima": maxima,
+                                                 "diram_total": diram_total}, indent=1) + "\n")
+        base = None
+        if a.base:
+            # Only figures this report has, as whole numbers: anything else in the file is a "?" in its row, and a
+            # file with none (main's build failed, or its file is not there) a note in place of the comparison
+            try:
+                read = json.loads(a.base.read_text())["figures"]
+                base = {k: read[k] for k, _ in FIGURES if isinstance(read.get(k), int)}
+            except Exception as e:
+                print(f"::warning title=Size report::{a.base_name}'s figures could not be read ({type(e).__name__}: {e})")
+                base = {}
+            if base:
+                base["_sha"] = a.base_sha
         budget = json.loads(a.budget.read_text())
         maxima.update(budget.get("capacities", {}))
-        text, over = report(figures, budget["ceilings"], a.sha, diram_total, maxima)
+        text, over = report(figures, budget["ceilings"], a.sha, diram_total, maxima, base, a.base_name)
         status = 0
     except Exception as e:  # report-only: say so loudly, but in the summary and the comment, not by failing CI
         traceback.print_exc()
         err = f"{type(e).__name__}: {e}"
         if isinstance(e, subprocess.CalledProcessError):
             err += f" {e.stderr.strip()[-300:]}"
-        text, over, status = failure(a.sha, err), [], 1
+        where = "the size-diff job" if a.from_figures else "the build job's \"Size report\" step"
+        text, over, status = failure(a.sha, err, where), [], 1
         print(f"::warning title=Size report::the size report could not be produced: {err}")
 
     print(text)
