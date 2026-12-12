@@ -30,16 +30,6 @@ uint32_t quietgrid_wait(uint32_t now, uint32_t period);
  * one grid point to the next. */
 uint32_t quietgrid_wait_long(uint32_t now, uint32_t period);
 
-/* For a tick that is to come every `every` ticks on average while only the
- * grid points of `grid` are to be had (the state machine's half second on
- * the 200 ms grid): ticks to wait at `now` for the next of the grid points
- * that are nearest the multiples of `every`, halfway taken as the later one.
- * With 500 on 200 those are 600, 1000, 1600, 2000 and so on: waits of 600
- * and 400 in turn, 500 on average, so what is counted in such ticks keeps its
- * length. At least 1 and less than `every` + `grid`. A `grid` of 0 is taken
- * as 1, and an `every` below `grid` as `grid`. */
-uint32_t quietgrid_wait_near(uint32_t now, uint32_t every, uint32_t grid);
-
 /* For the one wait whose work may be done early, whenever the chip is awake
  * for something else (a radio's wake-up), as long as it is never done later
  * than `period` after the last time: the look at the power chip for PWR.

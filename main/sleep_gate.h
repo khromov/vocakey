@@ -22,11 +22,11 @@
  *
  * Every wait by the clock that is left while it is quiet ends on one grid
  * (core/quietgrid.h), the tick count's multiples of QUIET_GRID_MS: the look
- * at the power chip at every one of them, the dark screen's frame, the UI
- * worker and Automatic rotation at each whole second, the state machine's
- * half second at the nearest of them, the diagnostics line every fifth
- * second. So the firmware's own timers wake the chip five times a second and
- * no more, whichever tasks are due.
+ * at the power chip at every one of them, the state machine's tick at every
+ * other, the dark screen's frame, the UI worker and Automatic rotation at
+ * each whole second, the diagnostics line every fifth second. So the
+ * firmware's own timers wake the chip five times a second and no more,
+ * whichever tasks are due.
  *
  * The CPU's clock stays Halo's to switch (components/halo/shim): ESP-IDF's
  * power management is configured with one frequency for every mode, so it
@@ -95,8 +95,11 @@ void sleep_gate_hold_from_isr(void);
 void sleep_gate_hold(bool held);
 
 /* It is quiet now: whoever waits by the clock waits for the grid. A look
- * with no lock: a wait begun just before it changes is of the old kind, and
- * whoever tells a task of the quiet wakes it. */
+ * with no lock, for the two tasks that nobody tells of the quiet (the state
+ * machine, the diagnostics line): a wait of theirs begun just before it
+ * changes is of the old kind and runs out as it was, 0.5 s into the quiet at
+ * most for the one, and for the other 0.4 s out of it, sooner than the 0.5 s
+ * of any other time; the diagnostics line's five seconds matter to nobody. */
 bool sleep_gate_is_quiet(void);
 
 /* How much the chip has slept since the start: naps taken, and their sum. */

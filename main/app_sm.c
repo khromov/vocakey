@@ -29,18 +29,21 @@ static const char *TAG = "sm";
 
 #define EVENT_QUEUE_DEPTH 16
 #define TICK_MS 500
-/* While it is quiet (sleep_gate.h) the tick comes on the quiet's grid, so
- * that it wakes the chip together with the look at the power chip instead of
- * by itself: at the grid points nearest each half second, which are 600 and
- * 400 ms apart in turn. What is counted in ticks below keeps its length; the
- * cable's power is read 0.4 to 0.6 s apart instead of every 0.5. */
-_Static_assert(TICK_MS >= QUIET_GRID_MS, "the tick is not shorter than the grid");
-#define ERROR_AUTO_CLEAR_TICKS (4000 / TICK_MS)
+/* While it is quiet (sleep_gate.h) the tick comes on the quiet's grid, at
+ * every other of its points: it then wakes the chip together with the look
+ * at the power chip, never by itself, and the cable's power is read every
+ * 0.4 s, sooner than the 0.5 s of the rest of the time, never later. */
+#define QUIET_TICK_MS (2 * QUIET_GRID_MS)
+_Static_assert(QUIET_TICK_MS <= TICK_MS, "the cable is looked at no later while quiet than otherwise");
+/* What the tick times is counted in the time each idle tick waited, not in
+ * ticks: the two kinds of tick are not the same length, and the first one of
+ * a quiet, or after an event in it, is as short as the way to the grid. */
+#define ERROR_AUTO_CLEAR_MS 4000
 /* Idle without Wi-Fi, the next attempt to rejoin comes this long after the
  * last, doubling each time up to the cap: a router that restarts is back in
  * seconds, and a network that has gone costs a scan a minute. */
-#define RECONNECT_FIRST_TICKS (2000 / TICK_MS)
-#define RECONNECT_MAX_TICKS (60000 / TICK_MS)
+#define RECONNECT_FIRST_MS 2000
+#define RECONNECT_MAX_MS 60000
 
 static QueueHandle_t s_queue;
 static app_state_t s_state = ST_BOOT; /* written only by the sm task */
@@ -469,17 +472,17 @@ static void sm_task(void *arg)
     /* Kick the machine out of ST_BOOT. */
     app_sm_post(EV_NONE);
 
-    int error_ticks = 0;
-    int reconnect_ticks = 0, reconnect_wait = RECONNECT_FIRST_TICKS;
+    int error_ms = 0;
+    int reconnect_ms = 0, reconnect_wait = RECONNECT_FIRST_MS;
 
     for (;;) {
         app_event_t ev;
         diag_beat_sm();
-        const TickType_t tick =
-            sleep_gate_is_quiet()
-                ? quietgrid_wait_near(xTaskGetTickCount(), pdMS_TO_TICKS(TICK_MS), pdMS_TO_TICKS(QUIET_GRID_MS))
-                : pdMS_TO_TICKS(TICK_MS);
+        const TickType_t tick = sleep_gate_is_quiet()
+                                    ? quietgrid_wait(xTaskGetTickCount(), pdMS_TO_TICKS(QUIET_TICK_MS))
+                                    : pdMS_TO_TICKS(TICK_MS);
         if (xQueueReceive(s_queue, &ev, tick) != pdTRUE) {
+            const int waited_ms = (int)(tick * portTICK_PERIOD_MS);
             /* Idle tick.
              *
              * The record GUARD tracks tud_mounted(): an enumerated host is what
@@ -508,32 +511,31 @@ static void sm_task(void *arg)
             const bool wifi_lost = !s_wifi_up && config_is_provisioned(&s_cfg) &&
                                    (s_state == ST_IDLE_READY || s_state == ST_NOT_READY);
             if (!wifi_lost) {
-                reconnect_ticks = 0;
+                reconnect_ms = 0;
             }
 
             /* An error state clears itself so the device does not strand the
              * user on a dead screen — unless it is unprovisioned, in which
              * case sm_step() keeps it there on purpose. */
-            if (s_state == ST_ERROR && ++error_ticks >= ERROR_AUTO_CLEAR_TICKS) {
-                error_ticks = 0;
+            if (s_state == ST_ERROR && (error_ms += waited_ms) >= ERROR_AUTO_CLEAR_MS) {
+                error_ms = 0;
                 ev = EV_TIMEOUT;
             } else if (wifi_lost && net_wifi_refused()) {
                 /* The AP refused the last attempt because it still held an
                  * old association, which it has just dropped: ask again now
                  * rather than after the ladder's wait (once; net_wifi.c). */
-                reconnect_ticks = 0;
+                reconnect_ms = 0;
                 ev = EV_RETRY;
-            } else if (wifi_lost && ++reconnect_ticks >= reconnect_wait) {
-                reconnect_ticks = 0;
-                reconnect_wait = reconnect_wait * 2 < RECONNECT_MAX_TICKS ? reconnect_wait * 2
-                                                                          : RECONNECT_MAX_TICKS;
+            } else if (wifi_lost && (reconnect_ms += waited_ms) >= reconnect_wait) {
+                reconnect_ms = 0;
+                reconnect_wait = reconnect_wait * 2 < RECONNECT_MAX_MS ? reconnect_wait * 2 : RECONNECT_MAX_MS;
                 ev = EV_RETRY;
             } else {
                 continue;
             }
         }
         if (s_state != ST_ERROR) {
-            error_ticks = 0;
+            error_ms = 0;
         }
 
         /* A save or an erase from the settings page never lands mid-dictation:
@@ -554,7 +556,7 @@ static void sm_task(void *arg)
         /* Latch the preconditions before consulting the guards. */
         if (ev == EV_WIFI_UP) {
             s_wifi_up = true;
-            reconnect_wait = RECONNECT_FIRST_TICKS; /* the next loss starts from soon again */
+            reconnect_wait = RECONNECT_FIRST_MS; /* the next loss starts from soon again */
             /* The settings page on the LAN. Idempotent; and setup's own server
              * replaces it while the hotspot is up. */
             provisioning_lan_start();

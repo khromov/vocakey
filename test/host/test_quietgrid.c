@@ -6,11 +6,13 @@
 /* The firmware's periods while it is quiet, in ticks of 1 ms
  * (main/sleep_gate.h): the look at the power chip, the dark screen's frame,
  * the UI worker, Automatic rotation, the diagnostics line, and the state
- * machine's half second. */
-#define GRID   200u
-#define SECOND 1000u
-#define DIAG   5000u
-#define SM     500u
+ * machine's tick: every other grid point, where it was a half second of its
+ * own. */
+#define GRID    200u
+#define SECOND  1000u
+#define DIAG    5000u
+#define SM      400u
+#define SM_FREE 500u
 
 static void test_wait(void)
 {
@@ -28,6 +30,8 @@ static void test_wait(void)
         const uint32_t g = now + quietgrid_wait(now, GRID);
         const uint32_t s = now + quietgrid_wait(now, SECOND);
         const uint32_t d = now + quietgrid_wait(now, DIAG);
+        const uint32_t m = now + quietgrid_wait(now, SM);
+        CHECK(m % SM == 0 && m % GRID == 0 && m > now && m - now <= SM);
         CHECK(g % GRID == 0 && g > now && g - now <= GRID);
         CHECK(s % SECOND == 0 && s % GRID == 0 && s > now && s - now <= SECOND);
         CHECK(d % DIAG == 0 && d % GRID == 0 && d > now && d - now <= DIAG);
@@ -53,45 +57,6 @@ static void test_wait(void)
     }
 }
 
-static void test_near(void)
-{
-    /* 500 on 200: 600, 1000, 1600, 2000... */
-    CHECK_EQ_INT(quietgrid_wait_near(0, SM, GRID), 600);
-    CHECK_EQ_INT(quietgrid_wait_near(1, SM, GRID), 599);
-    CHECK_EQ_INT(quietgrid_wait_near(599, SM, GRID), 1);
-    CHECK_EQ_INT(quietgrid_wait_near(600, SM, GRID), 400);
-    CHECK_EQ_INT(quietgrid_wait_near(603, SM, GRID), 397); /* the tick's own work took 3 ms */
-    CHECK_EQ_INT(quietgrid_wait_near(1000, SM, GRID), 600);
-    CHECK_EQ_INT(quietgrid_wait_near(1600, SM, GRID), 400);
-    /* A period that is on the grid already is the plain wait. */
-    for (uint32_t now = 0; now < 5000; now += 3) {
-        CHECK_EQ_INT(quietgrid_wait_near(now, SECOND, GRID), quietgrid_wait(now, SECOND));
-        CHECK_EQ_INT(quietgrid_wait_near(now, GRID, GRID), quietgrid_wait(now, GRID));
-    }
-    CHECK_EQ_INT(quietgrid_wait_near(5, 0, 0), 1);
-    CHECK_EQ_INT(quietgrid_wait_near(150, 100, GRID), 50); /* below the grid: the grid */
-
-    /* An hour of ticks, the task's own work taking 0 to 3 ms each time: every
-     * one on the grid, 400 or 600 apart, 7200 of them. */
-    uint32_t now = 0, n = 0, last = 0;
-    while (now < 3600u * 1000u) {
-        now += quietgrid_wait_near(now + n % 4, SM, GRID) + n % 4;
-        CHECK(now % GRID == 0);
-        CHECK(now - last == 400 || now - last == 600);
-        last = now;
-        n++;
-    }
-    CHECK_EQ_INT(n, 7200);
-
-    /* Anywhere, the wrap included: at least 1, less than every + grid. */
-    for (uint32_t back = 0; back < 20000; back += 7) {
-        const uint32_t a = quietgrid_wait_near(back, SM, GRID);
-        const uint32_t b = quietgrid_wait_near(UINT32_MAX - back, SM, GRID);
-        CHECK(a >= 1 && a < SM + GRID);
-        CHECK(b >= 1 && b < SM + GRID);
-    }
-}
-
 /* The chip's wake-ups by the clock in a minute: the distinct ticks at which
  * any of the quiet waits ends, each task having started at its own odd tick. */
 static int wakeups(int on_grid)
@@ -105,9 +70,7 @@ static int wakeups(int on_grid)
         uint32_t now = start[i];
         for (;;) {
             if (!on_grid) {
-                now += period[i];
-            } else if (period[i] == SM) {
-                now += quietgrid_wait_near(now, SM, GRID);
+                now += period[i] == SM ? SM_FREE : period[i];
             } else {
                 now += quietgrid_wait(now, period[i]);
             }
@@ -209,7 +172,6 @@ static void test_ride(void)
 
 TEST_MAIN("quietgrid", {
     test_wait();
-    test_near();
     test_one_grid();
     test_ride();
 })

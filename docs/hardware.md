@@ -340,8 +340,8 @@ goes by its level. What is still not as it was before the sleep existed:
   after that the cable is taken for a charger's: power alone does not keep
   the chip awake. The power chip has no interrupt line to the ESP32, so the
   state machine asks it twice a second, and new power is noticed up to half
-  a second late (0.6 s while quiet, when its looks are 0.4 and 0.6 s apart
-  in turn: "One grid", below).
+  a second late (0.4 s while quiet, when it asks every 0.4 s: "One grid",
+  below).
 - **No computer has just shown on the bus.** A request (SETUP), the keyboard
   configured or let go of, a reset of the bus: each keeps the chip up for the
   same 5 s, and the next renews them. TinyUSB says so from its interrupt
@@ -494,7 +494,7 @@ no task is due for 8 ms and nobody holds a power-management lock:
   | The power chip, for PWR (Halo) | every 120 ms | every 200 ms |
   | The power chip, for the battery (Halo) | 5 registers every 2 s, and a frame for each new reading | not at all: read again as the quiet ends, before the screen lights |
   | Automatic rotation (`orient.c`) | 5 reads a second | 1 a second |
-  | The state machine's tick | twice a second | twice a second, 0.4 and 0.6 s apart in turn: it is what watches the cable |
+  | The state machine's tick | every 0.5 s | every 0.4 s: it is what watches the cable |
   | The `diag` line | every 5 s | every 5 s |
 
   The capture task already waits while the path sleeps.
@@ -506,11 +506,13 @@ no task is due for 8 ms and nobody holds a power-management lock:
   Quiet column now ends on the tick count's multiples of 200 ms instead
   (`core/quietgrid.c`, in `test_quietgrid.c`; `QUIET_GRID_MS`,
   `sleep_gate.h`), which is the same tick for every task: PWR at each, the
-  frame, the worker and Automatic rotation at each whole second, the `diag`
-  line at every fifth, and the state machine's tick at the grid point nearest
-  each half second (600 and 400 ms apart in turn, so what it counts in ticks
-  keeps its length). The firmware's own timers then wake the chip five times
-  a second, whichever tasks are due. Halo's two waits are timed by the
+  state machine's tick at every other (0.4 s, sooner than its 0.5 s of the
+  rest of the time: the cable is never looked at later; what the tick times,
+  the error screen's four seconds and the waits between Wi-Fi attempts, is
+  counted in the time each tick waited, not in ticks), the frame, the worker
+  and Automatic rotation at each whole second, the `diag` line at every
+  fifth. The firmware's own timers then wake the chip five times a second,
+  whichever tasks are due. Halo's two waits are timed by the
   firmware for that (`halo_wait_fn()`, patch `0016`), and a look at the power
   chip that the grid brings is never left out as too soon after the last, so
   a press of PWR still waits 200 ms at most.
