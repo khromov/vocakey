@@ -163,8 +163,9 @@ Every build's `diag` line ends with `asleep P% in N naps, S s in all`: the last 
 ### `radio`, `radio ps 0|1` (bring-up builds)
 
 What the radios and the network stack do to the chip's sleep, counted since the last `radio` (`main/radio_probe.h`).
-It stands in front of five ESP-IDF calls (`esp_phy_enable()` and `esp_phy_disable()`, `esp_vhci_host_send_packet()`,
-the two I²C transfers: `-Wl,--wrap`, bring-up builds only) and passes each on as it came. Print it once before a
+It stands in front of seven calls (`esp_phy_enable()` and `esp_phy_disable()`, `esp_vhci_host_send_packet()`,
+NimBLE's `ble_transport_to_hs_evt_impl()` and `ble_transport_to_hs_acl_impl()`, the two I²C transfers: `-Wl,--wrap`,
+bring-up builds only) and passes each on as it came. Print it once before a
 `sleep window`, to start the count, and once after:
 
 - **Each radio's wake-ups:** how often Wi-Fi and Bluetooth each switched the radio's front end on, per second, and the
@@ -198,8 +199,8 @@ the two I²C transfers: `-Wl,--wrap`, bring-up builds only) and passes each on a
 - **TCP connections:** active, in TIME_WAIT, listening. An active one or one in TIME_WAIT keeps lwIP's 250 ms timer
   running, four wake-ups a second: a dictation's connection is in TIME_WAIT for two minutes after it if the device
   closed first [from the code].
-- **I²C transfers a second:** about 7 while quiet, 5 for PWR on the quiet's grid and 2 for the cable's power; up to
-  12 with `CONFIG_VOCAKEY_QUIET_RIDE`.
+- **I²C transfers a second:** 7.5 while quiet: 5 for PWR, at every point of the quiet's grid, and 2.5 for the
+  cable's power, at every other.
 
 `radio ps 0` leaves Wi-Fi at every beacon while quiet, as when not quiet, and `radio ps 1` goes back to one in
 `CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS`: an A/B in one boot, with no reflash between the legs. Until the next restart.

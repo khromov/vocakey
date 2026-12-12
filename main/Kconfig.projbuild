@@ -103,27 +103,6 @@ menu "VocaKey"
             full second, at which some access points give up on a key
             exchange. 0 or 1: every beacon, as before.
 
-    config VOCAKEY_QUIET_RIDE
-        bool "Ask the power chip about PWR at wake-ups the chip makes anyway (experimental)"
-        default n
-        help
-            While the chip may sleep (Battery saver on, the screen dark, no
-            computer on USB) PWR has no pin to wake it: the power chip is
-            asked every 200 ms, on the grid that every other timer of that
-            state shares (main/sleep_gate.h), and those five looks a second
-            are five wake-ups.
-
-            With this on, a look is also taken whenever the chip has woken for
-            something else (a Wi-Fi beacon, a Bluetooth event, a touch), if
-            the last look is 100 ms old or more, and the next one is due
-            200 ms after it: a look that would have ended a sleep by itself
-            rides on another's wake-up. A press of PWR still waits 200 ms at
-            most. The power chip is read up to ten times a second instead of
-            five.
-
-            Off by default: what it saves depends on how often the radios
-            wake the chip, and has not been measured on the board.
-
     config VOCAKEY_AUDIO_LEVEL
         bool "Level each dictation before it is uploaded"
         default y

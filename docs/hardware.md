@@ -517,12 +517,14 @@ no task is due for 8 ms and nobody holds a power-management lock:
   chip that the grid brings is never left out as too soon after the last, so
   a press of PWR still waits 200 ms at most.
 
-  With `CONFIG_VOCAKEY_QUIET_RIDE` (off by default, not measured) the look at
-  the power chip is also taken whenever the chip has woken for something else
-  and the last look is 100 ms old, and the next is due 200 ms after it or at
-  the grid point that falls in the second half of those: a look that would
-  have ended a sleep of its own rides on a radio's wake-up. The other waits
-  stay on the grid.
+  Not done: taking the look at the power chip early, whenever the chip has
+  woken for a radio. It was built and dropped in review. A look taken off
+  the grid has its next one due 200 ms later, off the grid too, and nothing
+  brings it back: counted with the other tasks' grid points it made more
+  wake-ups than the grid alone unless the radios woke the chip three times a
+  second or more, and with every wait still ending on the grid it saved
+  none, since a look must be 100 ms old before the next and so can never
+  stand in for a grid point.
 
   What else wakes the chip by the clock is not the firmware's own: the
   radios (below), and lwIP's timers, once a second each for ARP, DHCP and

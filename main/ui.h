@@ -188,11 +188,6 @@ void ui_quiet(bool quiet);
  * it asks Halo only, and reads none of the screens' own statics. */
 void ui_touch_woke(void);
 
-/* A light sleep is over, whatever ended it: the power chip is asked about PWR
- * now, if it was last asked 100 ms ago or more, instead of at a wake-up of
- * its own (CONFIG_VOCAKEY_QUIET_RIDE). As ui_touch_woke(). */
-void ui_pwr_woke(void);
-
 #ifdef __cplusplus
 }
 #endif

@@ -29,17 +29,3 @@ uint32_t quietgrid_wait(uint32_t now, uint32_t period);
  * one after it. Half a period to one and a half, and exactly `period` from
  * one grid point to the next. */
 uint32_t quietgrid_wait_long(uint32_t now, uint32_t period);
-
-/* For the one wait whose work may be done early, whenever the chip is awake
- * for something else (a radio's wake-up), as long as it is never done later
- * than `period` after the last time: the look at the power chip for PWR.
- * `since` is how long ago that last time was, in ticks.
- *
- * The wait ends at the next grid point when that comes half a period to one
- * period after the last time; a grid point sooner than that is left out (the
- * work was only just done), and the wait ends a full period after the last
- * time instead. So work that is only ever done at the grid points stays on
- * them, work done early finds its way back to them, and two times are never
- * more than `period` apart. 1 to `period`; 1 when the last time is a period
- * ago or more. */
-uint32_t quietgrid_wait_ride(uint32_t now, uint32_t since, uint32_t period);
