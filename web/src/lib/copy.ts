@@ -51,7 +51,11 @@ export interface SiteCopy {
 	};
 	install: {
 		title: string;
-		board: Words;
+		/**
+		 * The board's sentence sets its name and price apart (LINKED.board, LINKED.price); then the button, an affiliate
+		 * link, which `affiliate` says in words; then `plain`, the shop's page without the code (LINKED.plain).
+		 */
+		board: Words & { button: string; affiliate: string; plain: string };
 		flash: {
 			title: string;
 			button: string;
@@ -93,6 +97,8 @@ export interface SiteCopy {
 		/** Under the setup step: where every step is spelled out. Links the guide (LINKED.guide). */
 		setup: Words & { guide: string };
 	};
+	/** Over the callouts, after the install steps: there is more below. */
+	more: { title: string };
 	clearVoice: {
 		body: string;
 		/** The two panels' labels, each before "ClearVoice". */
@@ -125,10 +131,14 @@ export interface SiteCopy {
 	footer: { github: string; credit: string };
 }
 
-/** Parts of a string that a component turns into a link or a price: they must stay in the string word for word. */
+/**
+ * Parts of a string that a component turns into a link, or sets apart (the board's name, its price): they must stay in
+ * the string word for word.
+ */
 export const LINKED = {
 	board: 'ESP32-S3-Touch-AMOLED-1.8',
 	price: '$30',
+	plain: 'non-affiliate link',
 	github: 'on GitHub',
 	taptalk: 'TapTalk Keyboard',
 	guide: 'Getting started'
@@ -152,7 +162,11 @@ const FIXED = {
 	hero: 'The open\nvoice keyboard.',
 	header: { github: 'GitHub', docs: 'Docs', install: 'Install' },
 	installButton: 'Install VocaKey',
+	buyButton: 'Buy the board',
+	/** The affiliate link said in words, next to the button that is one. */
+	affiliate: 'The button is an affiliate link: buying through it supports VocaKey at no extra cost to you.',
 	smoothTitle: 'Butter smooth UI.',
+	moreTitle: '& that’s\nnot all…',
 	suggest: 'Suggest a device',
 	sponsorButton: 'Sponsor on GitHub',
 	footerGithub: 'GitHub',
@@ -207,7 +221,10 @@ const text: SiteCopy = {
 		title: 'Set it up\nin a minute.',
 		board: {
 			title: 'Get the board',
-			body: 'VocaKey runs on Waveshare’s ESP32-S3-Touch-AMOLED-1.8, V2 board (about $30).'
+			body: 'VocaKey runs on Waveshare’s ESP32-S3-Touch-AMOLED-1.8, V2 board (about $30).',
+			button: FIXED.buyButton,
+			affiliate: FIXED.affiliate,
+			plain: 'Or use a non-affiliate link.'
 		},
 		flash: {
 			title: 'Install it',
@@ -244,6 +261,7 @@ const text: SiteCopy = {
 			guide: 'Every step, in more detail: Getting started.'
 		}
 	},
+	more: { title: FIXED.moreTitle },
 	clearVoice: {
 		body: 'Your dictation is cleaned up on the device before it’s sent to your speech service.',
 		before: 'Before',
@@ -318,6 +336,7 @@ const text: SiteCopy = {
 for (const [line, part] of [
 	[text.install.board.body, LINKED.board],
 	[text.install.board.body, LINKED.price],
+	[text.install.board.plain, LINKED.plain],
 	[text.points.openSource.body, LINKED.github],
 	[text.install.setup.guide, LINKED.guide],
 	[text.footer.credit, LINKED.taptalk]
