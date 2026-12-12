@@ -68,9 +68,9 @@ static bool s_leaving;
 static volatile bool s_rejoining;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
-/* Power saving (net_wifi.h). What was asked, by whom; what the driver was
- * last told, under s_ps_lock, which also keeps two tasks' calls into the
- * driver in the order of their looks at what was asked.
+/* Power saving (net_wifi.h). What was asked, by whom; what the driver has
+ * of it, as far as that can be known; and s_ps_lock, which keeps two tasks'
+ * calls into the driver in the order of their looks at what was asked.
  *
  * While Bluetooth is up the driver wakes the station for every beacon
  * whatever the power-save type and the listen interval say: its coexistence
@@ -86,37 +86,27 @@ static SemaphoreHandle_t s_ps_lock;
 static volatile bool s_ps_upload, s_ps_quiet;
 static int64_t s_ps_page_until_us; /* somebody is at the settings page until then; under s_mux */
 static volatile uint8_t s_ps_listen = CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS;
-/* What the driver last took, and only that: a call that failed, or that the
- * driver dropped, leaves these as they were, so that what is wanted still
- * differs from them and is asked for again. Under s_ps_lock; s_ps_now is
- * also looked at without it. */
-static volatile sleepgate_wifi_t s_ps_now = SLEEPGATE_WIFI_DTIM;
-static bool s_ps_coex;          /* esp_wifi_coex_pwr_configure(true) is in effect */
+/* What the driver has, as far as it can be known (core/sleepgate.h has the
+ * record's rule, with its tests): the type it last took, which is read back
+ * after every change because the driver answers ESP_OK to a change it
+ * dropped (it drops them while it is being stopped); and whether a telling
+ * has failed since, after which everything is said again until one is taken
+ * whole. Written under s_ps_lock and s_mux, read under either.
+ *
+ * The coexistence switch cannot be read back, and its call answers ESP_OK
+ * whatever became of it: s_ps_coex is what was last sent, no more. So it is
+ * sent again with every telling that says everything: after a type was found
+ * dropped, and at every new address. (Inside the driver the switch is only a
+ * flag that every change of the type looks at, so the order of the two does
+ * not matter there; it is kept as described above for what the station does
+ * between the two calls.) */
+static sleepgate_wifi_rec_t s_ps_rec;
+static bool s_ps_coex;          /* under s_ps_lock */
 static volatile bool s_ps_used; /* the driver has been asked for something since the start */
-/* After a failure the UI worker's passes (200 a second) do not ask again
- * before this: a second after the first, twice as long after each next, half
- * a minute at most. An upload and the settings page ask at once all the
- * same. The time under s_mux, the count under s_ps_lock. */
-#define PS_RETRY_FIRST_US (1000 * 1000)
-#define PS_RETRY_DOUBLINGS 5
+/* After a failure the UI worker's passes (200 a second) do not try again
+ * before this (the record says how long). Under s_mux. */
 static int64_t s_ps_retry_us;
-static uint8_t s_ps_fails;
 
-static bool ps_page(void)
-{
-    portENTER_CRITICAL(&s_mux);
-    const bool page = esp_timer_get_time() < s_ps_page_until_us;
-    portEXIT_CRITICAL(&s_mux);
-    return page;
-}
-
-static sleepgate_wifi_t ps_want(void)
-{
-    return sleepgate_wifi(s_ps_upload, s_ps_quiet, ps_page(), s_ps_listen);
-}
-
-/* The coexistence switch as wanted; `again`: said even if it is that already.
- * False if the driver refused. */
 static bool ps_coex(bool on, bool again)
 {
 #if CONFIG_ESP_COEX_POWER_MANAGEMENT
@@ -136,82 +126,71 @@ static bool ps_coex(bool on, bool again)
     return true;
 }
 
-/* Under s_ps_lock, from a task that may wait: the driver is told what is
- * wanted now. `again`: also when that is what it last took, the type and the
- * coexistence switch both.
- *
- * esp_wifi_set_ps() answers ESP_OK even when the driver dropped the change
- * (it does while it is being stopped), so the type is read back. Every step
- * is tried whatever the one before it did, except the switch on, which never
- * goes with another type than the one it belongs to: an upload gets its
- * awake radio even if the switch would not go off. */
-static void ps_apply(bool again)
+/* What is wanted now, and what the record says to do about it. `patient`:
+ * not before the wait that a failure left (the worker's passes; an upload
+ * and the settings page do not wait). Takes s_mux. */
+static sleepgate_wifi_act_t ps_look(bool again, bool patient, sleepgate_wifi_t *want)
 {
-    const sleepgate_wifi_t want = ps_want();
-    if (want == s_ps_now && !again) {
-        return;
-    }
-    static const wifi_ps_type_t type[] = {
-        [SLEEPGATE_WIFI_DTIM]   = WIFI_PS_MIN_MODEM,
-        [SLEEPGATE_WIFI_AWAKE]  = WIFI_PS_NONE,
-        [SLEEPGATE_WIFI_LISTEN] = WIFI_PS_MAX_MODEM,
-    };
-    s_ps_used = true;
-    bool ok = want == SLEEPGATE_WIFI_LISTEN || ps_coex(false, again);
-    wifi_ps_type_t has;
-    esp_err_t err = esp_wifi_set_ps(type[want]);
-    if (err == ESP_OK && (esp_wifi_get_ps(&has) != ESP_OK || has != type[want])) {
-        err = ESP_ERR_INVALID_STATE; /* dropped without a word */
-    }
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "Wi-Fi power save not set: %s", esp_err_to_name(err));
-        ok = false;
-    } else if (want == SLEEPGATE_WIFI_LISTEN) {
-        ok = ps_coex(true, again);
-    }
-
-    int64_t retry = 0;
-    if (ok) {
-        s_ps_now   = want;
-        s_ps_fails = 0;
-    } else {
-        retry = esp_timer_get_time() + ((int64_t)PS_RETRY_FIRST_US << s_ps_fails);
-        if (s_ps_fails < PS_RETRY_DOUBLINGS) {
-            s_ps_fails++;
-        }
-    }
     portENTER_CRITICAL(&s_mux);
-    s_ps_retry_us = retry;
+    const int64_t now = esp_timer_get_time();
+    *want = sleepgate_wifi(s_ps_upload, s_ps_quiet, now < s_ps_page_until_us, s_ps_listen);
+    const sleepgate_wifi_act_t act = sleepgate_wifi_act(&s_ps_rec, *want, again, !patient || now >= s_ps_retry_us);
     portEXIT_CRITICAL(&s_mux);
+    return act;
 }
 
-/* `patient`: not before the wait that a failure left. */
-static void ps_sync(bool patient)
+/* From a task that may wait: the driver is told what is wanted now, if the
+ * record says so. `again`: also when it is what the record has.
+ *
+ * Every step is tried whatever the one before it did, except the switch on,
+ * which only follows a WIFI_PS_MAX_MODEM that was taken: an upload gets its
+ * awake radio even if the switch would not go off. */
+static void ps_apply(bool again, bool patient)
 {
     if (s_ps_lock == NULL) {
         return;
     }
+    sleepgate_wifi_t want;
     /* First without the lock, 200 times a second from the UI worker: nearly
      * always there is nothing to do. */
-    portENTER_CRITICAL(&s_mux);
-    const int64_t now = esp_timer_get_time();
-    const bool page   = now < s_ps_page_until_us;
-    const bool wait   = patient && now < s_ps_retry_us;
-    portEXIT_CRITICAL(&s_mux);
-    if (wait || sleepgate_wifi(s_ps_upload, s_ps_quiet, page, s_ps_listen) == s_ps_now) {
+    if (ps_look(again, patient, &want) == SLEEPGATE_WIFI_KEEP) {
         return;
     }
     xSemaphoreTake(s_ps_lock, portMAX_DELAY);
-    ps_apply(false);
+    const sleepgate_wifi_act_t act = ps_look(again, patient, &want);
+    if (act != SLEEPGATE_WIFI_KEEP) {
+        static const wifi_ps_type_t type[] = {
+            [SLEEPGATE_WIFI_DTIM]   = WIFI_PS_MIN_MODEM,
+            [SLEEPGATE_WIFI_AWAKE]  = WIFI_PS_NONE,
+            [SLEEPGATE_WIFI_LISTEN] = WIFI_PS_MAX_MODEM,
+        };
+        const bool all = act == SLEEPGATE_WIFI_RETELL;
+        s_ps_used      = true;
+        bool ok        = want == SLEEPGATE_WIFI_LISTEN || ps_coex(false, all);
+        wifi_ps_type_t has;
+        esp_err_t err = esp_wifi_set_ps(type[want]);
+        if (err == ESP_OK && (esp_wifi_get_ps(&has) != ESP_OK || has != type[want])) {
+            err = ESP_ERR_INVALID_STATE; /* dropped without a word */
+        }
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Wi-Fi power save not set: %s", esp_err_to_name(err));
+            ok = false;
+        } else if (want == SLEEPGATE_WIFI_LISTEN) {
+            ok = ps_coex(true, all);
+        }
+        portENTER_CRITICAL(&s_mux);
+        s_ps_retry_us = esp_timer_get_time() + (int64_t)sleepgate_wifi_told(&s_ps_rec, want, ok) * 1000;
+        portEXIT_CRITICAL(&s_mux);
+    }
     xSemaphoreGive(s_ps_lock);
 }
 
-void net_wifi_ps_sync(void) { ps_sync(true); }
+void net_wifi_ps_sync(void) { ps_apply(false, true); }
 
 void net_wifi_ps_upload(bool on)
 {
     s_ps_upload = on;
-    ps_sync(false);
+    ps_apply(false, false);
 }
 
 void net_wifi_ps_quiet(bool on) { s_ps_quiet = on; }
@@ -221,7 +200,7 @@ void net_wifi_ps_page(void)
     portENTER_CRITICAL(&s_mux);
     s_ps_page_until_us = esp_timer_get_time() + (int64_t)NET_WIFI_PAGE_S * 1000000;
     portEXIT_CRITICAL(&s_mux);
-    ps_sync(false);
+    ps_apply(false, false);
 }
 
 #if !CONFIG_VOCAKEY_ENABLE_HID
@@ -233,7 +212,7 @@ void net_wifi_probe(net_wifi_probe_t *out)
         .ps           = esp_wifi_get_ps(&ps) == ESP_OK ? (int)ps : -1,
         .upload       = s_ps_upload,
         .quiet        = s_ps_quiet,
-        .page         = ps_page(),
+        .page         = esp_timer_get_time() < s_ps_page_until_us,
         .coex         = s_ps_coex,
         .listen_assoc = esp_wifi_get_config(WIFI_IF_STA, &wc) == ESP_OK ? wc.sta.listen_interval : 0,
         .listen_quiet = s_ps_listen >= 2 ? s_ps_listen : 0,
@@ -243,7 +222,7 @@ void net_wifi_probe(net_wifi_probe_t *out)
 void net_wifi_ps_listen(bool on)
 {
     s_ps_listen = on ? CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS : 0;
-    ps_sync(false);
+    ps_apply(false, false);
 }
 #endif
 
@@ -294,10 +273,8 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
      * again here, the type and the coexistence switch both, if it was ever
      * asked for anything. Until its first upload or its first quiet a device
      * has asked for nothing, and is not told here either. */
-    if (s_ps_used && s_ps_lock != NULL) {
-        xSemaphoreTake(s_ps_lock, portMAX_DELAY);
-        ps_apply(true);
-        xSemaphoreGive(s_ps_lock);
+    if (s_ps_used) {
+        ps_apply(true, false);
     }
 }
 

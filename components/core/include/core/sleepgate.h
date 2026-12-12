@@ -130,7 +130,7 @@ void sleepgate_host_power(sleepgate_host_t *h, bool present);
  * instead of every one. The upload wins, whichever asked first. With neither
  * it is what it always was: every beacon that the access point delivers held
  * traffic at (DTIM). A `listen` of 0 or 1 leaves the quiet at that too, and
- * so does `page`: somebody has just connected to the settings page, whose
+ * so does `page`: a request has just come in to the settings page, whose
  * first packet waited for a listened beacon and whose next ones are not to. */
 typedef enum {
     SLEEPGATE_WIFI_DTIM,   /* every DTIM beacon: ESP-IDF's default, WIFI_PS_MIN_MODEM */
@@ -138,6 +138,47 @@ typedef enum {
     SLEEPGATE_WIFI_LISTEN, /* one beacon in `listen`: WIFI_PS_MAX_MODEM */
 } sleepgate_wifi_t;
 sleepgate_wifi_t sleepgate_wifi(bool upload, bool quiet, bool page, unsigned listen);
+
+/* What the driver was told of it, and whether to tell it now.
+ *
+ * The driver can fail to take a change, in part or whole, and can drop one
+ * without saying so (main/net_wifi.c reads the type back to find out). After
+ * that what it has is not known, whatever is wanted next: so a failure is
+ * remembered (`pending`) until a telling has been taken whole, and that
+ * telling says everything again, not only what differs from the record. A
+ * failure that was forgotten when the wish went back to what the record
+ * held would leave the driver in a state nobody asked for.
+ *
+ * Zeroed: told SLEEPGATE_WIFI_DTIM, the driver's own default, and nothing
+ * pending. */
+typedef struct {
+    sleepgate_wifi_t told;  /* what it last took, whole */
+    sleepgate_wifi_t tried; /* while pending: what the last telling that failed asked for */
+    bool pending;           /* a telling failed since it last took one whole */
+    uint8_t fails;          /* failed tellings in a row of what `tried` asks for */
+} sleepgate_wifi_rec_t;
+
+typedef enum {
+    SLEEPGATE_WIFI_KEEP,   /* nothing to tell */
+    SLEEPGATE_WIFI_TELL,   /* tell it what is wanted; what the record already has need not be said */
+    SLEEPGATE_WIFI_RETELL, /* tell it everything, whatever the record has */
+} sleepgate_wifi_act_t;
+
+/* At a look: `want` is wanted. `again`: the caller wants it said even if it
+ * is what the record has (a new address, after which the driver may have
+ * dropped something unseen). `waited`: the wait after the last failure is
+ * over, or the caller is not one that waits (an upload, a request to the
+ * settings page). While a failure is pending everything is told again:
+ * at once if what is wanted is no longer what failed, otherwise once
+ * `waited`. */
+sleepgate_wifi_act_t sleepgate_wifi_act(const sleepgate_wifi_rec_t *r, sleepgate_wifi_t want, bool again,
+                                        bool waited);
+
+/* The driver was told `want`. `ok`: it took all of it. Returns how long
+ * whoever waits should wait before the next try, in ms: 0 after a telling
+ * that was taken; 1 s after a first failure, twice as long after each next
+ * failure of the same wish, 32 s at most. Another wish starts at 1 s again. */
+uint32_t sleepgate_wifi_told(sleepgate_wifi_rec_t *r, sleepgate_wifi_t want, bool ok);
 
 /* For the log */
 const char *sleepgate_name(sleepgate_t why);

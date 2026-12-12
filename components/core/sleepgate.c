@@ -64,6 +64,38 @@ sleepgate_wifi_t sleepgate_wifi(bool upload, bool quiet, bool page, unsigned lis
     return quiet && !page && listen >= 2 ? SLEEPGATE_WIFI_LISTEN : SLEEPGATE_WIFI_DTIM;
 }
 
+sleepgate_wifi_act_t sleepgate_wifi_act(const sleepgate_wifi_rec_t *r, sleepgate_wifi_t want, bool again,
+                                        bool waited)
+{
+    if (r->pending) {
+        return waited || want != r->tried ? SLEEPGATE_WIFI_RETELL : SLEEPGATE_WIFI_KEEP;
+    }
+    if (again) {
+        return SLEEPGATE_WIFI_RETELL;
+    }
+    return want != r->told ? SLEEPGATE_WIFI_TELL : SLEEPGATE_WIFI_KEEP;
+}
+
+uint32_t sleepgate_wifi_told(sleepgate_wifi_rec_t *r, sleepgate_wifi_t want, bool ok)
+{
+    if (ok) {
+        r->told    = want;
+        r->pending = false;
+        r->fails   = 0;
+        return 0;
+    }
+    if (!r->pending || r->tried != want) {
+        r->fails = 0;
+    }
+    r->pending = true;
+    r->tried   = want;
+    const uint32_t wait = 1000u << r->fails;
+    if (r->fails < 5) {
+        r->fails++;
+    }
+    return wait;
+}
+
 const char *sleepgate_name(sleepgate_t why)
 {
     switch (why) {

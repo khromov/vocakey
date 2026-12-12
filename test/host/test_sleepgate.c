@@ -18,7 +18,132 @@ static sleepgate_in_t cable(uint32_t ms)
     return in;
 }
 
+/* main/net_wifi.c's ps_apply(), step for step, against a driver like ESP-IDF's:
+ * it answers "done" to everything; while it is being stopped (`drop`) it
+ * drops a change of the type without a word, which shows only when the type
+ * is read back; and the coexistence switch cannot be read back at all. */
+typedef struct {
+    sleepgate_wifi_t type;
+    bool coex, drop;
+} wifi_drv_t;
+static sleepgate_wifi_rec_t s_rec;
+static bool s_coex_sent;
+static uint32_t s_retry_at;
+
+static void wifi_apply(wifi_drv_t *d, sleepgate_wifi_t want, bool again, bool patient, uint32_t now)
+{
+    const sleepgate_wifi_act_t act = sleepgate_wifi_act(&s_rec, want, again, !patient || now >= s_retry_at);
+    if (act == SLEEPGATE_WIFI_KEEP) {
+        return;
+    }
+    const bool all = act == SLEEPGATE_WIFI_RETELL;
+    if (want != SLEEPGATE_WIFI_LISTEN && (all || s_coex_sent)) {
+        d->coex = s_coex_sent = false;
+    }
+    if (!d->drop) {
+        d->type = want;
+    }
+    const bool ok = d->type == want; /* read back */
+    if (ok && want == SLEEPGATE_WIFI_LISTEN && (all || !s_coex_sent)) {
+        d->coex = s_coex_sent = true;
+    }
+    s_retry_at = now + sleepgate_wifi_told(&s_rec, want, ok);
+}
+
+static bool wifi_right(const wifi_drv_t *d, sleepgate_wifi_t want)
+{
+    return d->type == want && d->coex == (want == SLEEPGATE_WIFI_LISTEN);
+}
+
+static void wifi_start(wifi_drv_t *d)
+{
+    *d          = (wifi_drv_t){.type = SLEEPGATE_WIFI_DTIM};
+    s_rec       = (sleepgate_wifi_rec_t){0};
+    s_coex_sent = false;
+    s_retry_at  = 0;
+}
+
+static void test_wifi_record(void)
+{
+    const sleepgate_wifi_t DTIM = SLEEPGATE_WIFI_DTIM, AWAKE = SLEEPGATE_WIFI_AWAKE, LISTEN = SLEEPGATE_WIFI_LISTEN;
+    wifi_drv_t d;
+
+    /* Nothing asked, nothing told; a change is told once, and not again */
+    wifi_start(&d);
+    CHECK_EQ_INT(sleepgate_wifi_act(&s_rec, DTIM, false, true), SLEEPGATE_WIFI_KEEP);
+    CHECK_EQ_INT(sleepgate_wifi_act(&s_rec, LISTEN, false, false), SLEEPGATE_WIFI_TELL);
+    wifi_apply(&d, LISTEN, false, true, 0);
+    CHECK(wifi_right(&d, LISTEN) && !s_rec.pending);
+    CHECK_EQ_INT(sleepgate_wifi_act(&s_rec, LISTEN, false, true), SLEEPGATE_WIFI_KEEP);
+    CHECK_EQ_INT(sleepgate_wifi_act(&s_rec, LISTEN, true, true), SLEEPGATE_WIFI_RETELL);
+
+    /* A reconnect while quiet: the driver is back at its default, and the telling after the new address is
+     * dropped. What is wanted is what the record has, and still it is told again once the wait is over */
+    d.type = DTIM, d.drop = true;
+    wifi_apply(&d, LISTEN, true, false, 1000);
+    CHECK(s_rec.pending && !wifi_right(&d, LISTEN));
+    d.drop = false;
+    wifi_apply(&d, LISTEN, false, true, 1500); /* the worker's pass, too soon */
+    CHECK(!wifi_right(&d, LISTEN));
+    wifi_apply(&d, LISTEN, false, true, 2000);
+    CHECK(wifi_right(&d, LISTEN) && !s_rec.pending);
+
+    /* A request to the settings page in the quiet: the switch goes off, the type's change is dropped. When the
+     * page's half minute is over the wish is the record's again, and the switch must still come back on */
+    d.drop = true;
+    wifi_apply(&d, DTIM, false, false, 5000);
+    CHECK(d.type == LISTEN && !d.coex && s_rec.pending);
+    d.drop = false;
+    wifi_apply(&d, LISTEN, false, true, 5001); /* another wish than the one that failed: at once */
+    CHECK(wifi_right(&d, LISTEN) && !s_rec.pending);
+
+    /* An upload does not wait out a failure's wait */
+    d.drop = true;
+    wifi_apply(&d, DTIM, false, true, 9000);
+    d.drop = false;
+    wifi_apply(&d, AWAKE, false, false, 9001);
+    CHECK(wifi_right(&d, AWAKE));
+
+    /* The waits: 1 s doubling to 32 s for one wish; another wish starts at 1 s; a success forgets them */
+    wifi_start(&d);
+    static const uint32_t waits[] = {1000, 2000, 4000, 8000, 16000, 32000, 32000, 32000};
+    for (unsigned i = 0; i < sizeof(waits) / sizeof(waits[0]); i++) {
+        CHECK_EQ_INT(sleepgate_wifi_told(&s_rec, LISTEN, false), waits[i]);
+    }
+    CHECK_EQ_INT(sleepgate_wifi_told(&s_rec, DTIM, false), 1000);
+    CHECK_EQ_INT(sleepgate_wifi_told(&s_rec, DTIM, false), 2000);
+    CHECK_EQ_INT(sleepgate_wifi_told(&s_rec, DTIM, true), 0);
+    CHECK(!s_rec.pending && s_rec.told == DTIM);
+    CHECK_EQ_INT(sleepgate_wifi_told(&s_rec, LISTEN, false), 1000); /* the seventh quiet does not wait 32 s */
+
+    /* Anything at all, with a driver that drops one change in three: whenever nothing is pending the driver has
+     * what the record says; and once it stops dropping, one pass after the longest wait puts it right */
+    uint32_t seed = 12345, now = 0;
+    wifi_start(&d);
+    for (int i = 0; i < 20000; i++) {
+        seed = seed * 1103515245u + 12345u;
+        const uint32_t r = seed >> 8;
+        const sleepgate_wifi_t want = (sleepgate_wifi_t)(r % 3);
+        d.drop = (r >> 2) % 3 == 0;
+        if ((r >> 4) % 50 == 0) {
+            d.type = DTIM; /* stopped and started: back at its default behind our back... */
+            wifi_apply(&d, want, true, false, now); /* ...and told again at the new address */
+        } else {
+            wifi_apply(&d, want, false, (r >> 10) % 2, now);
+        }
+        CHECK(s_rec.pending || wifi_right(&d, s_rec.told));
+        now += (r >> 12) % 3000;
+        if (i % 500 == 499) {
+            d.drop = false;
+            now += 32000;
+            wifi_apply(&d, want, false, true, now);
+            CHECK(wifi_right(&d, want) && !s_rec.pending);
+        }
+    }
+}
+
 TEST_MAIN("sleepgate", {
+    test_wifi_record();
     /* --- on the battery --- */
     {
         sleepgate_in_t in = dark();
