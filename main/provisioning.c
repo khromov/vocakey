@@ -231,8 +231,19 @@ static void send_json(httpd_req_t *req, const char *status, const char *json)
  * /generate_204, Apple probes /hotspot-detect.html, Windows /connecttest.txt;
  * answering all of them with HTML rather than a 204 is what makes the phone
  * pop the "sign in to network" sheet. */
+/* A request has come in. While the chip may sleep Wi-Fi listens to one beacon
+ * in three, and the access point held this request's first packet until one
+ * of them; for the next half minute it listens to every beacon, so that the
+ * rest of the page comes as fast as ever (net_wifi.h). Every handler says so
+ * first, the ones that then refuse for want of the PIN too: the page that
+ * asks for the PIN is a page like the rest. A connection that sends no
+ * request (a port scan) does not count. On the server's task, which may wait
+ * for the Wi-Fi task as its handlers wait for the store. */
+static void request_seen(void) { net_wifi_ps_page(); }
+
 static esp_err_t get_any(httpd_req_t *req)
 {
+    request_seen();
     /* A phone decides it is behind a captive portal by fetching a known URL and
      * checking it got the expected answer. Apple wants a page titled "Success",
      * Android wants a bare 204, Windows wants "Microsoft Connect Test".
@@ -265,6 +276,7 @@ static esp_err_t get_any(httpd_req_t *req)
  * Each SSID goes through json_escape(): those 32 bytes came off the air. */
 static esp_err_t get_scan(httpd_req_t *req)
 {
+    request_seen();
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
 
@@ -479,6 +491,7 @@ static esp_err_t send_config(httpd_req_t *req)
  * read them through DNS rebinding. The PIN gets them, from POST /unlock. */
 static esp_err_t get_config(httpd_req_t *req)
 {
+    request_seen();
     if (s_lan) {
         send_json(req, "403 Forbidden", "{\"error\":\"pin\",\"lan\":1}");
         return ESP_OK;
@@ -721,6 +734,7 @@ static bool pin_check(httpd_req_t *req, const char *body, size_t len)
  * setup hotspot there is no PIN, so this is simply /config. */
 static esp_err_t post_unlock(httpd_req_t *req)
 {
+    request_seen();
     if (!s_lan) {
         return send_config(req);
     }
@@ -765,6 +779,7 @@ static esp_err_t post_unlock(httpd_req_t *req)
  * lock like any other, so the page stops asking the moment one is refused. */
 static esp_err_t post_bt(httpd_req_t *req)
 {
+    request_seen();
 #if CONFIG_VOCAKEY_ENABLE_BLE
     static char body[64]; /* "do=forget&pin=123456"; httpd runs one handler at a time */
     size_t len = 0;
@@ -819,6 +834,7 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc);
 
 static esp_err_t post_save(httpd_req_t *req)
 {
+    request_seen();
     /* Not on the stack: 26 KB of body (2.3 KB was already too much, with the
      * config below: it overflowed the httpd task stack and reset the board on
      * Save). Nor resident, as 2.3 KB once was: saves are rare, so the room
@@ -1100,6 +1116,7 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
 
 static esp_err_t post_erase(httpd_req_t *req)
 {
+    request_seen();
     if (s_lan) {
         static char body[64];
         size_t len = 0;
@@ -1141,20 +1158,6 @@ static esp_err_t post_erase(httpd_req_t *req)
     return ESP_OK;
 }
 
-/* A browser has connected. While the chip may sleep Wi-Fi listens to one
- * beacon in three, and the access point held this connection's first packet
- * until one of them; for the next half minute it listens to every beacon, so
- * that the rest of the page comes as fast as ever (net_wifi.h). On the
- * server's task, which may wait for the Wi-Fi task as its handlers wait for
- * the store. */
-static esp_err_t on_connection(httpd_handle_t hd, int sockfd)
-{
-    (void)hd;
-    (void)sockfd;
-    net_wifi_ps_page();
-    return ESP_OK;
-}
-
 /* Not named httpd_start(): that is esp_http_server's own symbol, and shadowing
  * it here turns the call below into unbounded recursion. */
 static esp_err_t start_http_server(void)
@@ -1173,7 +1176,6 @@ static esp_err_t start_http_server(void)
      * keep a stalled client from holding the single worker. */
     cfg.recv_wait_timeout = 5;
     cfg.send_wait_timeout = 5;
-    cfg.open_fn           = on_connection;
 
     ESP_RETURN_ON_ERROR(httpd_start(&s_httpd, &cfg), TAG, "httpd");
 

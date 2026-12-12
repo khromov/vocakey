@@ -462,10 +462,13 @@ no task is due for 8 ms and nobody holds a power-management lock:
   - **What it costs, only while quiet.** What the access point holds for the
     device reaches it up to three beacons late: the settings page's first
     packet waits 0.3 s at most, 0.15 s on average, where it waited 0.1 s at
-    most. Only the first: a connection to the settings server puts the
-    station back to every beacon for half a minute (`net_wifi_ps_page()`,
-    from the server's `open_fn`), or every pause of 50 ms in the page's
-    loading would wait for a listened beacon again. Broadcast is heard at one
+    most. Only the first: a request to the settings server puts the
+    station back to every beacon for half a minute from the last one
+    (`net_wifi_ps_page()`, from every handler), or every pause of 50 ms in
+    the page's loading would wait for a listened beacon again. Any HTTP
+    request counts, the PIN's page too: something on the network that asks
+    the server every half minute keeps the station at every beacon, as it
+    was before. A connection that sends nothing (a port scan) does not. Broadcast is heard at one
     beacon in three, so a computer that has never talked to the device (no
     ARP entry) can take a second or two longer to find it, until one of its
     repeated questions is heard. The device's own traffic is not held up: a

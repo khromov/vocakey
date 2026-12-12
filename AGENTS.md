@@ -201,7 +201,7 @@ root. A patch that stops applying fails the build and names itself.
   and is read again as the quiet ends (`halo_battery_pause()`, the worker's `info_refresh()`).
 - Wi-Fi's power saving has one owner, `net_wifi.c`: quiet, it listens to one beacon in
   `CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS` (`WIFI_PS_MAX_MODEM`, with `esp_wifi_coex_pwr_configure(true)`: with
-  Bluetooth up the listen interval counts for nothing without it); a connection to the settings page puts it back
+  Bluetooth up the listen interval counts for nothing without it); a request to the settings page puts it back
   to every beacon for half a minute; an upload has the radio awake and wins (`sleepgate_wifi()` in core). Never
   call `esp_wifi_set_ps()` anywhere else. The calls wait for the Wi-Fi task, so
   the UI worker makes them (`net_wifi_ps_sync()`), never the task that starts or ends the quiet.

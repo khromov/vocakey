@@ -91,8 +91,8 @@ menu "VocaKey"
 
             What it costs, only in that state: the settings page on the
             network answers its first packet up to this many beacons late
-            (3: 0.3 s at most, 0.15 s on average; a connection to the page
-            then has every beacon listened to for half a minute), and a
+            (3: 0.3 s at most, 0.15 s on average; a request to the page then
+            has every beacon listened to for half a minute), and a
             computer that has never talked to the device before can take a
             second or two longer to find it, because the broadcast question
             "who has this address?" is heard at one beacon in this many.
