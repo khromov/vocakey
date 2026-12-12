@@ -1,7 +1,7 @@
 #include "core/cfgread.h"
 #include "test_util.h"
 
-#define ALL (CFGREAD_SSID | CFGREAD_PASS | CFGREAD_KEY | CFGREAD_URL | CFGREAD_MODEL | CFGREAD_LANG | CFGREAD_LAYOUT)
+#define ALL (CFGREAD_SSID | CFGREAD_PASS | CFGREAD_KEY | CFGREAD_URL | CFGREAD_MODEL | CFGREAD_LANG | CFGREAD_LAYOUT | CFGREAD_NAME)
 
 TEST_MAIN("cfgread", {
     /* --- a load: the key goes with an unreadable endpoint, and only then --- */
@@ -21,7 +21,8 @@ TEST_MAIN("cfgread", {
     CHECK_EQ_STR(cfgread_upload_refusal(CFGREAD_URL | CFGREAD_KEY), "Endpoint unreadable - set it again");
     CHECK_EQ_STR(cfgread_upload_refusal(CFGREAD_KEY), "API key unreadable - set it again");
     /* The rest have harmless defaults: auto language, the US layout, the default model at the stored endpoint */
-    CHECK(cfgread_upload_refusal(CFGREAD_SSID | CFGREAD_PASS | CFGREAD_MODEL | CFGREAD_LANG | CFGREAD_LAYOUT) == NULL);
+    CHECK(cfgread_upload_refusal(CFGREAD_SSID | CFGREAD_PASS | CFGREAD_MODEL | CFGREAD_LANG | CFGREAD_LAYOUT |
+                                 CFGREAD_NAME) == NULL);
     for (unsigned m = 0; m <= ALL; m++) {
         CHECK((cfgread_upload_refusal(m) != NULL) == ((m & (CFGREAD_URL | CFGREAD_KEY)) != 0));
         /* Whatever a load marks, an unreadable endpoint is never uploaded to */

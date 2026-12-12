@@ -1,6 +1,6 @@
 // What the page must agree on with the firmware, read from the firmware's own headers when the page is built, so
 // the two cannot drift: the service defaults the reset buttons put back, each field's limit, the phrases' count and
-// shared space, and the keyboard layouts the firmware has. The page is built before every firmware build, so a
+// shared space, the transcription profiles' count and colours, and the keyboard layouts the firmware has. The page is built before every firmware build, so a
 // header that changes reaches it at the next one.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -27,8 +27,29 @@ export interface Device {
   model: string;
   phrasesMax: number;
   phrasesBytes: number;
+  /** how many transcription profiles the device keeps (CONFIG_PROFILES) */
+  profiles: number;
+  /** each profile's colour, '#RRGGBB', as the device draws its disc (PROFILE_COLOR in main/ui/ui_settings.h) */
+  profileColors: string[];
   /** maxlength of each field: its buffer in app_config_t, less the terminator */
-  max: { ssid: number; pass: number; key: number; url: number; model: number; lang: number };
+  max: { ssid: number; pass: number; key: number; url: number; model: number; lang: number; name: number };
+}
+
+/** PROFILE_COLOR[] in the screens' source: one 0xRRGGBB per profile, in their order. */
+function profileColors(count: number): string[] {
+  const file = 'main/ui/ui_settings.h';
+  const m = read(file).match(/PROFILE_COLOR\s*\[\s*CONFIG_PROFILES\s*\]\s*=\s*\{([^}]*)\}/);
+  if (!m) throw new Error(`${file}: no PROFILE_COLOR[CONFIG_PROFILES] = {...}`);
+  const colors = m[1]
+    .split(',')
+    .map((v) => v.trim())
+    .filter(Boolean)
+    .map((v) => {
+      if (!/^0x[0-9A-Fa-f]{6}$/.test(v)) throw new Error(`${file}: PROFILE_COLOR holds ${v}, not 0xRRGGBB`);
+      return '#' + v.slice(2).toUpperCase();
+    });
+  if (colors.length != count) throw new Error(`${file}: PROFILE_COLOR has ${colors.length} colours, CONFIG_PROFILES is ${count}`);
+  return colors;
 }
 
 export function device(): Device {
@@ -37,11 +58,14 @@ export function device(): Device {
   const cfg = read(cfgFile);
   const ph = read(phFile);
   const cap = (name: string) => Number(define(cfg, name, cfgFile)) - 1;
+  const profiles = Number(define(cfg, 'CONFIG_PROFILES', cfgFile));
   return {
     url: define(cfg, 'CONFIG_DEFAULT_STT_URL', cfgFile),
     model: define(cfg, 'CONFIG_DEFAULT_STT_MODEL', cfgFile),
     phrasesMax: Number(define(ph, 'PHRASES_MAX', phFile)),
     phrasesBytes: Number(define(ph, 'PHRASES_BYTES_MAX', phFile)),
+    profiles,
+    profileColors: profileColors(profiles),
     max: {
       ssid: cap('CONFIG_SSID_CAP'),
       pass: cap('CONFIG_PASS_CAP'),
@@ -49,6 +73,7 @@ export function device(): Device {
       url: cap('CONFIG_STT_URL_CAP'),
       model: cap('CONFIG_STT_MODEL_CAP'),
       lang: cap('CONFIG_STT_LANGUAGE_CAP'),
+      name: cap('CONFIG_PROFILE_NAME_CAP'),
     },
   };
 }

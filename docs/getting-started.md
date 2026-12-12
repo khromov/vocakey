@@ -118,8 +118,9 @@ Bluetooth off in Settings → Bluetooth.
 ## 5. Change settings
 
 **On the device:** the gear button, at the left under the big button, opens
-Settings: Wi-Fi, Bluetooth, the keyboard layout, the Send key, Display, Sound,
-Updates and About.
+Settings: Wi-Fi, Bluetooth, Transcription (which of your transcription
+profiles is in use), the keyboard layout, the Send key, Display, Sound, Updates
+and About.
 
 **From a browser:** the setup page is on your network too, behind a PIN. On
 the device, open Settings → Wi-Fi to see the page's address and its six-digit

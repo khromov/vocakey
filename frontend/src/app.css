@@ -493,3 +493,80 @@ textarea:focus {
     padding-top: 72px;
   }
 }
+/* The transcription profiles: a tab for each, in four equal columns that fit a small phone. Each has the disc the
+ * device gives it, in its colour and with its number (an outline while the slot is empty), its name under it, and a
+ * quiet "In use" under that on the one the device uses. The chosen tab is a grey card. */
+.pt {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-gap: 6px;
+  margin: 12px 0 4px;
+}
+.pt button {
+  min-width: 0;
+  padding: 10px 4px 6px;
+  border: 0;
+  border-radius: 20px;
+  background: none;
+  color: #9e9e9e;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+}
+.pt .on {
+  background: #2e3034;
+  color: #fff8ee;
+}
+.pd {
+  display: block;
+  width: 28px;
+  height: 28px;
+  margin: 0 auto 4px;
+  border-radius: 50%;
+  background: var(--c);
+  color: #1b1b1f;
+  font-size: 15px;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 28px;
+}
+.pd.e {
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--c);
+  color: var(--c);
+}
+.pl {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pu {
+  display: block;
+  min-height: 15px;
+  color: #34d399;
+  font-size: 11px;
+}
+/* Words for a screen reader only. */
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+/* Use this profile and Remove profile, side by side. */
+.pb {
+  display: flex;
+}
+.pb .b {
+  flex: 1;
+  min-width: 0;
+  margin-top: 12px;
+  font-size: 16px;
+}
+.pb .b + .b {
+  margin-left: 8px;
+}

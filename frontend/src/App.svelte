@@ -8,12 +8,14 @@
   import Phrases from './components/Phrases.svelte';
   import PinGate from './components/PinGate.svelte';
   import SettingsFile from './components/SettingsFile.svelte';
+  import Transcription from './components/Transcription.svelte';
   import { DEVICE, type Stored } from './lib/device';
   import { host, tlsHost } from './lib/endpoint';
   import { ANY_COMPUTER, LAYOUT_GROUPS, layoutValues } from './lib/layouts';
   import { used } from './lib/phrases';
   import { json, lan, NET, rq } from './lib/net';
   import { keepPin, savedPin } from './lib/pin';
+  import { added, fromStored, inUse, suffix, title, unused, type Profile } from './lib/profiles';
   import type { Imported, Prefs } from './lib/settingsfile';
 
   const LOCK = 'Too many wrong PINs. Open Settings, then Wi-Fi, on the device, then enter the PIN again.';
@@ -30,22 +32,28 @@
   // svelte-ignore non_reactive_update
   let gate: PinGate;
   let bt: Bluetooth;
+  let tr: Transcription;
 
   // What the device has stored, once it has said; null until then.
   let stored: Stored | null = null;
 
-  // The form. The endpoint and model start as the firmware's defaults: a fresh device sends empty strings, and
-  // these stand. Each one's reset button puts its default back.
+  // The form. Profile 0's endpoint and model start as the firmware's defaults: a fresh device sends empty strings,
+  // and these stand. Each one's reset button puts its default back. The other profiles are not set up until the
+  // device says they are, or one is added.
   let ssid = $state('');
   let pass = $state('');
-  let url = $state(DEVICE.url);
-  let model = $state(DEVICE.model);
-  let lang = $state('');
-  let key = $state('');
+  let profiles = $state<Profile[]>(Array.from({ length: DEVICE.profiles }, (_, k) => (k ? unused() : added(DEVICE))));
+  // The profile shown, and the one in use, which is sent only once it was changed here (Transcription.svelte)
+  let tab = $state(0);
+  let prof = $state(0);
+  let profChanged = $state(false);
+  let profilesLoaded = $state(false);
+  // Which stored profiles have a key, and which profiles a settings file set: emptied, their keys are deleted
+  let hasKey = $state<boolean[]>(Array(DEVICE.profiles).fill(false));
+  let fromFile: boolean[] = Array(DEVICE.profiles).fill(false);
   let layout = $state(ANY_COMPUTER[0]);
   let sendkey = $state('0');
   let orient = $state('0');
-  let insecure = $state(false);
   let unasked = $state(false);
   // Changed on this page: only then is it sent ("1" or "0"), and the device keeps what it has otherwise. The device
   // changes it too (Settings, Updates), and a page opened before it was switched off there must not switch it on
@@ -59,8 +67,6 @@
   let phraseCount = $state(0);
   let phrasesLoaded = $state(false);
   let showPass = $state(false);
-  let showKey = $state(false);
-  let hasKey = $state(false);
   let firmware = $state('');
   // The device's own preferences from an imported settings file: sent with the next save (hidden fields), which the
   // device then applies as if they had been set on it. None otherwise: a save leaves them as they are.
@@ -78,16 +84,8 @@
   let eraseError = $state('');
   let disarm: ReturnType<typeof setTimeout> | undefined;
 
-  // The certificate switch is only for https://, the device's own test. It vouches for one server: an endpoint on
-  // another host, or no longer https://, turns it off, so that a new service typed in never inherits it.
-  let certHost = tlsHost(DEVICE.url);
-  const tls = $derived(tlsHost(url) != '');
-
-  function endpointEdited() {
-    const h = tlsHost(url);
-    if (h != certHost) insecure = false;
-    certHost = h;
-  }
+  // More than one profile set up: the certificate switch says which it is for.
+  const many = $derived(profiles.filter((p) => p.used).length > 1);
 
   // The device sends the stored Wi-Fi password with the other settings, as it does the key, and it is filled in:
   // Show shows it. It belongs to the stored network: another name in the network field takes it out of the
@@ -108,9 +106,13 @@
     stored = c;
     if (c.fw) firmware = c.fw;
     if (c.ssid) ssid = c.ssid;
-    if (c.url) url = c.url;
-    if (c.model) model = c.model;
-    if (c.lang) lang = c.lang;
+    if (Array.isArray(c.profiles)) {
+      profiles = fromStored(c.profiles, DEVICE.profiles, DEVICE);
+      hasKey = profiles.map((_, k) => !!c.profiles![k]?.has_key);
+      prof = inUse(c.prof, profiles);
+      tab = prof;
+      profilesLoaded = true;
+    }
     if (c.layout) layout = c.layout;
     if (c.sendkey) sendkey = String(c.sendkey);
     if (c.orient) orient = String(c.orient);
@@ -119,17 +121,12 @@
       phraseCount = Math.min(c.phrases.length, phrases.length);
       phrasesLoaded = true;
     }
-    if (c.has_key) {
-      key = c.key || '';
-      hasKey = true;
-    }
     if (c.has_pass) pass = c.pass || '';
-    certHost = tlsHost(url);
-    insecure = !!c.insecure;
+    tr.synced();
     unasked = !!c.unasked;
     saver = !!c.saver;
     networkEdited();
-    if (c.insecure || c.unasked) advanced = true;
+    if (profiles.some((p) => p.used && p.insecure) || c.unasked) advanced = true;
     bt.show(c.bt);
   }
 
@@ -200,14 +197,42 @@
     const notes: string[] = [];
     if (stored?.id && f.device && f.device != stored.id)
       notes.push(`The file is from ${f.device}; this device is ${stored.id}.`);
+    // The profiles as the form will have them: the file's, and (from a file of one service) the rest as they are
+    const next = profiles.map((p, k) =>
+      k < f.profiles.length
+        ? f.profiles[k]
+          ? { ...f.profiles[k]!, name: f.profiles[k]!.name ?? p.name, used: true }
+          : unused()
+        : { ...p },
+    );
+    const several = next.filter((p) => p.used).length > 1;
+    if (f.profiles.length == 1 && several)
+      notes.push('The file has one service, for profile 1: the other profiles here stay as they are.');
     // Against what the device has stored, not the form: a file imported over another, or over an edit, still says
-    // what Save would change on the device.
-    const wasUrl = stored?.url || DEVICE.url;
-    if (host(f.url) != host(wasUrl)) notes.push(`Recordings, and the API key, will go to ${host(f.url)}.`);
-    if (/^http:/i.test(f.url) && !/^http:/i.test(wasUrl))
-      notes.push('The recordings and the API key will travel unencrypted (http://, not https://).');
-    if (f.insecure && !(stored?.insecure && f.url == wasUrl))
-      notes.push('It switches on Accept any certificate (Advanced options).');
+    // what Save would change on the device. Each profile against the same one stored.
+    const before = stored ? fromStored(stored.profiles, DEVICE.profiles, DEVICE) : profiles.map((_, k) => (k ? unused() : added(DEVICE)));
+    f.profiles.forEach((p, k) => {
+      const w = before[k];
+      if (!p) {
+        if (w.used) notes.push(`It removes profile ${k + 1} (${title(w, k)}).`);
+        return;
+      }
+      const wasUrl = w.used ? w.url : '';
+      if (!several) {
+        if (host(p.url) != host(wasUrl)) notes.push(`Recordings, and the API key, will go to ${host(p.url)}.`);
+        if (/^http:/i.test(p.url) && !/^http:/i.test(wasUrl))
+          notes.push('The recordings and the API key will travel unencrypted (http://, not https://).');
+        if (p.insecure && !(w.used && w.insecure && p.url == wasUrl))
+          notes.push('It switches on Accept any certificate (Advanced options).');
+        return;
+      }
+      if (host(p.url) != host(wasUrl)) notes.push(`Profile ${k + 1} sends recordings, and its API key, to ${host(p.url)}.`);
+      if (/^http:/i.test(p.url) && !/^http:/i.test(wasUrl))
+        notes.push(`Profile ${k + 1}’s recordings and API key will travel unencrypted (http://, not https://).`);
+      if (p.insecure && !(w.used && w.insecure && p.url == wasUrl))
+        notes.push(`It switches on Accept any certificate for profile ${k + 1} (Advanced options).`);
+    });
+    if (f.inUse != inUse(stored?.prof, before)) notes.push(`It puts profile ${f.inUse + 1} in use.`);
     if (f.unasked && !stored?.unasked) notes.push('It switches on Update firmware without asking (Advanced options).');
     // The device's own preferences have no fields here to check: say what they change
     const was = stored?.prefs;
@@ -217,12 +242,14 @@
       notes.push('It changes the device’s brightness, dimming or tones.');
     ssid = f.ssid;
     pass = f.pass;
-    url = f.url;
-    certHost = tlsHost(url);
-    insecure = f.insecure;
-    model = f.model;
-    lang = f.lang;
-    key = f.key;
+    profiles = next;
+    for (let k = 0; k < f.profiles.length; k++) fromFile[k] = true;
+    // A file of every slot says which have no profile: their empty endpoints go with the save, as the device's own do
+    if (f.profiles.length == profiles.length) profilesLoaded = true;
+    prof = f.inUse;
+    profChanged = true;
+    tab = prof;
+    tr.synced();
     if (f.layout != null) layout = f.layout;
     if (f.sendkey != null) sendkey = f.sendkey;
     if (f.orient != null) orient = f.orient;
@@ -241,7 +268,7 @@
     phraseCount = f.phrases.length;
     phrasesLoaded = true;
     importedPrefs = f.prefs;
-    if (insecure || unasked) advanced = true;
+    if (profiles.some((p) => p.used && p.insecure) || unasked) advanced = true;
     saveError = '';
     return notes;
   }
@@ -249,19 +276,22 @@
   // Sends a form in the background, so a refusal shows next to its button with nothing typed lost; a success
   // replaces the page with the device's answer. If anything here throws, the browser posts the form itself.
   //
-  // The key and the Wi-Fi password go as described where their fields are: emptied, as clearkey and clearpass. And
-  // the key trimmed: one copied with a space or a line break around it is still the key (the device refuses one
-  // with either in it). A password is not: a space at either end of one is part of it.
+  // The keys and the Wi-Fi password go as described where their fields are: emptied, as clearkey (clearkey1, ... for
+  // the other profiles) and clearpass. And a key trimmed: one copied with a space or a line break around it is still
+  // the key (the device refuses one with either in it). A password is not: a space at either end of one is part of
+  // it.
   function send(e: SubmitEvent, busy: (on: boolean) => void, failed: (message: string) => void) {
     const form = e.currentTarget as HTMLFormElement;
     try {
       const body: string[] = [];
       for (const x of Array.from(form.elements) as HTMLInputElement[]) {
         let v = x.value;
-        if (x.id == 'key') {
+        const km = /^key(\d?)$/.exec(x.id);
+        if (km) {
           v = v.replace(/^\s+|\s+$/g, '');
           // From a file, an empty key is the file's: deleted, whatever the page last heard was stored
-          if (!v && (stored?.has_key || importedPrefs)) body.push('clearkey=1');
+          const k = Number(km[1] || 0);
+          if (!v && (hasKey[k] || fromFile[k])) body.push('clearkey' + km[1] + '=1');
         }
         if (x.id == 'pass' && !v && (importedPrefs || (stored?.has_pass && ssid == stored.ssid))) body.push('clearpass=1');
         if (x.id == 'una' && unaskedChanged) body.push('unasked=' + (x.checked ? '1' : '0'));
@@ -288,7 +318,31 @@
     } catch {}
   }
 
+  // Before the browser checks the form (the Save button's click, which Enter in a field fires too): a field it would
+  // refuse on a profile not shown could not be pointed at, and Save would do nothing at all. That profile is shown
+  // first. A name is counted in bytes, as the device counts it.
+  function reveal(e: MouseEvent) {
+    const form = (e.currentTarget as HTMLButtonElement).form;
+    if (!form) return;
+    for (const x of Array.from(form.querySelectorAll<HTMLInputElement>('input[id^=pname]')))
+      x.setCustomValidity(
+        new TextEncoder().encode(x.value).length > DEVICE.max.name
+          ? `At most ${DEVICE.max.name} bytes: fewer letters, or fewer with accents.`
+          : '',
+      );
+    const bad = form.querySelector('input:invalid, select:invalid, textarea:invalid');
+    const panel = bad?.closest<HTMLElement>('[role=tabpanel]');
+    if (panel && panel.hidden) flushSync(() => (tab = Number(panel.dataset.k)));
+  }
+
   function save(e: SubmitEvent) {
+    // The settings the form starts from have not come (the hotspot's /config failed, or has not answered yet): the
+    // form holds the defaults, and a save would put them over what is stored, the endpoints included. Not sent.
+    if (!stored) {
+      e.preventDefault();
+      saveError = 'The device’s settings have not loaded, so saving now could undo them. Reload the page, then save.';
+      return;
+    }
     // Phrases over their space: the device would refuse the save, so it is not sent.
     if (phrasesLoaded && used(phrases) > DEVICE.phrasesBytes) {
       e.preventDefault();
@@ -317,19 +371,6 @@
       (on) => (erasing = on),
       (m) => (eraseError = m),
     );
-  }
-
-  // A reset is an edit like any other and takes Save to keep. The button then hides, so if it had the focus, the
-  // focus goes to its field rather than off the page. The default service is checked like any other, so the
-  // endpoint's reset turns the certificate switch off too.
-  function reset(e: MouseEvent, field: 'url' | 'model') {
-    const input = document.getElementById(field) as HTMLInputElement;
-    if (document.activeElement == e.currentTarget) input.focus();
-    if (field == 'url') {
-      url = DEVICE.url;
-      insecure = false;
-      endpointEdited();
-    } else model = DEVICE.model;
   }
 
   function pick(e: Event) {
@@ -444,125 +485,39 @@
         >
       </div>
 
-      <h2>
-        <i class="d" aria-hidden="true" style="background:#34D399"
-          ><svg viewBox="0 0 24 24"
-            ><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></svg
-          ></i
-        >Transcription
-      </h2>
-      <!-- The endpoint, the model, the language and the key, one under the other. The pattern is the device's own
-           rule: printable ASCII, no '@'. -->
-      <div class={url == DEVICE.url ? 'f' : 'f ch'}>
-        <input
-          id="url"
-          name="url"
-          type="url"
-          maxlength={DEVICE.max.url}
-          required
-          placeholder=" "
-          pattern="https?://[!-?A-~]+"
-          title="An http:// or https:// address"
-          autocapitalize="off"
-          autocorrect="off"
-          spellcheck="false"
-          bind:value={url}
-          oninput={endpointEdited}
-        />
-        <label for="url">OpenAI-compatible transcription endpoint</label>
-        <button
-          type="button"
-          class="rb"
-          id="ru"
-          aria-label="Reset the endpoint to the default"
-          title="Reset to {DEVICE.url}"
-          onclick={(e) => reset(e, 'url')}
-          ><svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9M4.5 4.5V9H9" /></svg></button
-        >
-      </div>
-      <p class="h">A <code>/v1/audio/transcriptions</code> URL.</p>
-      <div class={model == DEVICE.model ? 'f' : 'f ch'}>
-        <input
-          id="model"
-          name="model"
-          maxlength={DEVICE.max.model}
-          required
-          placeholder=" "
-          autocapitalize="off"
-          autocorrect="off"
-          spellcheck="false"
-          bind:value={model}
-        />
-        <label for="model">Model</label>
-        <button
-          type="button"
-          class="rb"
-          id="rm"
-          aria-label="Reset the model to the default"
-          title="Reset to {DEVICE.model}"
-          onclick={(e) => reset(e, 'model')}
-          ><svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9M4.5 4.5V9H9" /></svg></button
-        >
-      </div>
-      <div class="f">
-        <input
-          id="lang"
-          name="lang"
-          maxlength={DEVICE.max.lang}
-          placeholder="Detected from speech"
-          autocapitalize="off"
-          autocorrect="off"
-          spellcheck="false"
-          bind:value={lang}
-        />
-        <label for="lang">Language</label>
-      </div>
-      <p class="h">Optional: a code such as en or pt.</p>
-      <!-- The device sends the stored key with the other settings, and it is filled in: Show shows it. Saved as it
-           is, it stays; changed, it is replaced; emptied, a save asks the device to delete it (clearkey). -->
-      <div class="f w">
-        <input
-          id="key"
-          name="key"
-          type={showKey ? 'text' : 'password'}
-          maxlength={DEVICE.max.key}
-          placeholder="sk-…"
-          autocomplete="off"
-          autocapitalize="off"
-          autocorrect="off"
-          spellcheck="false"
-          bind:value={key}
-        />
-        <label for="key">API key</label>
-        <button
-          type="button"
-          class="t"
-          id="tk"
-          aria-label="Show API key"
-          aria-pressed={showKey}
-          onclick={() => (showKey = !showKey)}>{showKey ? 'Hide' : 'Show'}</button
-        >
-      </div>
-      <p class="h" id="kh">
-        {hasKey ? 'Clear the field to delete the stored key.' : 'Not needed by most local servers.'}
-      </p>
+      <Transcription
+        bind:this={tr}
+        bind:profiles
+        bind:tab
+        bind:prof
+        bind:profChanged
+        loaded={profilesLoaded}
+        {hasKey}
+      />
       <!-- What few people need, behind a switch of its own. The switch has no name, so it is not part of the form;
            it opens by itself when something in it is on. -->
       <label class="o" id="ao">Advanced options<input type="checkbox" id="adv" bind:checked={advanced} /></label>
       <div id="advs" hidden={!advanced}>
-        <!-- For a server with a self-signed certificate. Only an https:// endpoint has one: for any other the
-             switch is disabled, so that a save turns it off. -->
-        <label class={tls ? 'o' : 'o off'} id="ib"
-          >Accept any certificate<input
-            type="checkbox"
-            id="ins"
-            name="insecure"
-            value="1"
-            disabled={!tls}
-            bind:checked={insecure}
-          /></label
-        >
-        <p class="h">For your own https:// server with a self-signed certificate.</p>
+        <!-- For a server with a self-signed certificate: each profile has its own switch, and the shown profile's
+             shows. Only an https:// endpoint has a certificate: for any other the switch is disabled, so that a save
+             turns it off, and so is a slot with no profile. -->
+        {#each profiles as p, k}
+          {@const s = suffix(k)}
+          {@const tls = p.used && tlsHost(p.url) != ''}
+          <label class={tls ? 'o' : 'o off'} id="ib{s}" hidden={tab != k || !p.used}
+            >Accept any certificate<input
+              type="checkbox"
+              id="ins{s}"
+              name="insecure{s}"
+              value="1"
+              disabled={!tls}
+              bind:checked={profiles[k].insecure}
+            /></label
+          >
+        {/each}
+        <p class="h" hidden={!profiles[tab].used}>
+          For your own https:// server with a self-signed certificate.{many ? ` Profile ${tab + 1} only.` : ''}
+        </p>
         <!-- A computer that wants to flash new firmware asks the device, which asks the person at it to tap Restart
              (tools/flash.sh). Switched on, it does not ask. The same switch as Settings, Updates on the device. No
              name: save() sends it only when it was changed here (unaskedChanged). -->
@@ -661,7 +616,7 @@
       <SettingsFile limits={LIMITS} {load} onimport={fillFromFile} />
 
       <p class="err" id="se" role="alert">{saveError}</p>
-      <button class="b" id="sb" disabled={saving}
+      <button class="b" id="sb" disabled={saving} onclick={reveal}
         >{saving ? 'Saving…' : lan ? 'Save' : 'Save and connect'}</button
       >
     </form>
@@ -672,7 +627,7 @@
       <p class="err" id="ee" role="alert">{eraseError}</p>
     </form>
     <p class="n">
-      The API key and endpoint are stored unencrypted. Anyone with this device and a USB cable can read them. Erase
+      The API keys and endpoints are stored unencrypted. Anyone with this device and a USB cable can read them. Erase
       them before you lend it.
     </p>
     {#if lan}

@@ -261,6 +261,7 @@ static struct {
   uint32_t c_btn;
 } BK;
 static Item rc_side[2], rc_side_ic[2], rc_big_ic, rc_low_bg[2], rc_low_ic[2], rc_st[4];
+static Item rc_prof[2];  // the profile badge: its disc, its number
 struct RcDmg {
   uint32_t h;
   float r[4];
@@ -298,7 +299,7 @@ static void record_layout(const HaloView &v0) {
   line_layout(rc_title, v, RC_TITLE_Y);
   line_layout(rc_sub, v, RC_SUB_Y);
 
-  // The status row: USB power and Bluetooth at the left, Wi-Fi and the battery at the right
+  // The status row: USB power and Bluetooth at the left, the profile badge, Wi-Fi and the battery at the right
   const HaloBattery batt = BATTERY();
   const bool has_batt = batt.ok && batt.present;
   static const char *const BATT[5] = {"\uf244", "\uf243", "\uf242", "\uf241", "\uf240"};  // empty … full
@@ -324,6 +325,16 @@ static void record_layout(const HaloView &v0) {
     rc_st[i].on_black = true;
     halo_view_commit(rc_st[i], v);
   }
+  // The transcription profile in use, when it is not the first: its number on a small disc of its colour, left of
+  // Wi-Fi (Settings, Transcription; ui_settings.h). Profile 1 shows nothing: the device as it always was
+  const int prof = I.profile > 0 && I.profile < CONFIG_PROFILES ? I.profile : 0;
+  const float px = st[2].x - 30;
+  HaloItem &pd = rc_prof[0];
+  pd.kind = HI_CIRCLE, pd.x = px, pd.y = RC_STATUS_Y, pd.r = 9.5f, pd.scale = 1, pd.color = PROFILE_COLOR[prof];
+  pd.alpha = prof ? 1 : 0, pd.on_black = true;
+  halo_view_commit(pd, v);
+  text_mid(rc_prof[1], n13, PROFILE_NUM[prof], MID_N13, px, RC_STATUS_Y, 1, C_ON_DISC, prof ? 1 : 0, &pd);
+  halo_view_commit(rc_prof[1], v);
 
   // Side buttons: capsules (cell − RC_SIDE_PAD) × 108. Undo at the left, Send at the right; dark while they would
   // do nothing
@@ -408,6 +419,7 @@ static void record_draw() {
   if (rc_v.a <= 0.004f) return;
   line_draw(rc_title), line_draw(rc_sub);
   for (auto &it : rc_st) halo_item_draw(it);
+  for (auto &it : rc_prof) halo_item_draw(it);
   for (int i = 0; i < 2; i++) halo_item_draw(rc_side[i]), halo_item_draw(rc_side_ic[i]);
   shape_draw(BK.cx, BK.cy, BK.kr, BK.r_in, BK.r_out, 0, &BK.rk);
   shape_draw(BK.cx, BK.cy, BK.kb, BK.b_in, BK.b_out, BK.c_btn, nullptr);

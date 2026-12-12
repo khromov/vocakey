@@ -54,7 +54,12 @@ script; a last, plain ES3 script in the shell then says the browser is too old, 
 ## Talking to the device
 
 As a form would: `application/x-www-form-urlencoded`, built from the form's own fields in their order, with
-`clearkey`/`clearpass` before an emptied key or password and the PIN last on the home network. A success
+`clearkey`/`clearpass` before an emptied key or password and the PIN last on the home network. The transcription
+profiles go one after another: profile 1's fields under the names a page from before profiles used (`pname`, `url`,
+`model`, `lang`, `key`), the others' with their index after (`url1`, `key1`, ...; `clearkey1`, `insecure1`). A slot
+with no profile sends only its empty endpoint (`url2=`), which deletes a stored one; a slot the form leaves out
+entirely stays as stored. `prof`, the profile in use (from 0), goes only when it was changed on the page: the device
+switches profiles too. A success
 (`200`) replaces the page with the device's answer page. `e2e/` checks those bodies byte for byte. Run against
 another checkout with `E2E_ROOT=/path/to/checkout bun run e2e` (it uses that checkout's page and mock), the same
 tests compare two versions of the page.
@@ -64,22 +69,31 @@ tests compare two versions of the page.
 `src/lib/settingsfile.ts` writes and reads it; `src/components/SettingsFile.svelte` is its part of the page. The
 device never sees the file: an export is built in the browser from `/config` (hotspot) or `/unlock` (home network,
 asked again with the PIN, so the file is what the device has now, not what the page loaded), and an import fills the
-form, which **Save** sends as usual. Version 1, indented JSON, every key always written:
+form, which **Save** sends as usual. Version 2, indented JSON, every key always written:
 
 ```json
 {
   "format": "vocakey-settings",
-  "version": 1,
+  "version": 2,
   "device": "VocaKey-A1B2",
   "firmware": "1.0-0614a31",
   "exported": "2026-12-07T10:00:00.000Z",
   "wifi": { "network": "HomeWiFi", "password": "<the Wi-Fi password>" },
   "transcription": {
-    "endpoint": "https://api.openai.com/v1/audio/transcriptions",
-    "model": "gpt-transcribe",
-    "language": "",
-    "apiKey": "<the API key>",
-    "acceptAnyCertificate": false
+    "inUse": 1,
+    "profiles": [
+      {
+        "name": "",
+        "endpoint": "https://api.openai.com/v1/audio/transcriptions",
+        "model": "gpt-transcribe",
+        "language": "",
+        "apiKey": "<the API key>",
+        "acceptAnyCertificate": false
+      },
+      null,
+      null,
+      null
+    ]
   },
   "keyboard": { "layout": "se-mac", "sendKey": "cmd-enter" },
   "phrases": ["On my way!"],
@@ -92,7 +106,13 @@ form, which **Save** sends as usual. Version 1, indented JSON, every key always 
 
 `sendKey` is one of `enter`, `cmd-enter`, `ctrl-enter`, `shift-enter` (send_key_t's order); `rotation` one of
 `upright`, `upside-down`, `auto`; `dimAfterSeconds` 0 (never), 15, 30, 60 or 300, the choices the device's Display screen has; `brightness` 0 to 8; `volume` 0 to 100.
-An empty endpoint or model on the device is written as the default it stands for.
+An empty endpoint or model on the device is written as the default it stands for. `profiles` has one entry per slot,
+`CONFIG_PROFILES` of them, `null` where none is set up (never the first); `inUse` counts from 1, as the screens number
+them, and names one that is set up. A profile's `name` is optional, at most 24 bytes, on one line.
+
+Version 1, from before profiles, had one service where `transcription` now has its profiles (`endpoint`, `model`,
+`language`, `apiKey`, `acceptAnyCertificate`). It still imports: as profile 1, put in use, with the other profiles
+left as the form has them.
 
 Reading one checks every value against the firmware's own limits (the same `DEVICE` the fields' `maxlength` comes
 from, in bytes of UTF-8 as the device counts them) and refuses the whole file on any wrong type, length or range, or

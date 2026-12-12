@@ -6,23 +6,26 @@ import { fileName, fileText, FORMAT, readFile, toFile, type Limits, type Setting
 const d = device();
 const LIMITS: Limits = { ...d, layouts: firmwareLayouts() };
 
+const NONE = { name: '', url: '', model: '', lang: '', key: '', insecure: 0, has_key: 0 };
+
 const STORED: Stored = {
   id: 'VocaKey-A1B2',
   fw: '1.0-abc1234',
   ssid: 'HomeWiFi',
   pass: 'correct horse',
-  url: 'https://example.com/v1/audio/transcriptions',
-  model: 'whisper-1',
-  lang: 'sv',
   layout: 'se-mac',
-  key: 'sk-test-123',
   sendkey: 1,
   orient: 4,
-  insecure: 1,
   unasked: 0,
   saver: 1,
   has_pass: 1,
-  has_key: 1,
+  prof: 2,
+  profiles: [
+    { name: '', url: 'https://example.com/v1/audio/transcriptions', model: 'whisper-1', lang: 'sv', key: 'sk-test-123', insecure: 1, has_key: 1 },
+    NONE,
+    { name: 'Home', url: 'http://10.0.0.2:8000/v1/audio/transcriptions', model: 'large-v3', lang: '', key: '', insecure: 0, has_key: 0 },
+    NONE,
+  ],
   phrases: ['On my way!', 'Thanks'],
   prefs: { bright: 4, aon: 0, dim: 60, beep: 40, ble: 1 },
 };
@@ -52,17 +55,33 @@ describe('the settings file, written', () => {
   test('everything the device sent, with names for the choices', () => {
     expect(exported()).toEqual({
       format: FORMAT,
-      version: 1,
+      version: 2,
       device: 'VocaKey-A1B2',
       firmware: '1.0-abc1234',
       exported: '2026-12-07T10:00:00.000Z',
       wifi: { network: 'HomeWiFi', password: 'correct horse' },
       transcription: {
-        endpoint: 'https://example.com/v1/audio/transcriptions',
-        model: 'whisper-1',
-        language: 'sv',
-        apiKey: 'sk-test-123',
-        acceptAnyCertificate: true,
+        inUse: 3,
+        profiles: [
+          {
+            name: '',
+            endpoint: 'https://example.com/v1/audio/transcriptions',
+            model: 'whisper-1',
+            language: 'sv',
+            apiKey: 'sk-test-123',
+            acceptAnyCertificate: true,
+          },
+          null,
+          {
+            name: 'Home',
+            endpoint: 'http://10.0.0.2:8000/v1/audio/transcriptions',
+            model: 'large-v3',
+            language: '',
+            apiKey: '',
+            acceptAnyCertificate: false,
+          },
+          null,
+        ],
       },
       keyboard: { layout: 'se-mac', sendKey: 'cmd-enter' },
       phrases: ['On my way!', 'Thanks'],
@@ -74,12 +93,19 @@ describe('the settings file, written', () => {
   });
 
   test('a device that was never given an endpoint, a model or a layout: the defaults, spelled out', () => {
-    const f = toFile({ ...STORED, url: '', model: '', layout: '', sendkey: 0, orient: 0, insecure: 0 }, LIMITS, NOW);
+    const f = toFile({ ...STORED, profiles: [{ ...NONE }, NONE, NONE, NONE], prof: 0, layout: '', sendkey: 0, orient: 0 }, LIMITS, NOW);
     expect(f).toMatchObject({
-      transcription: { endpoint: d.url, model: d.model, acceptAnyCertificate: false },
+      transcription: {
+        inUse: 1,
+        profiles: [{ name: '', endpoint: d.url, model: d.model, language: '', apiKey: '', acceptAnyCertificate: false }, null, null, null],
+      },
       keyboard: { layout: 'us', sendKey: 'enter' },
       display: { rotation: 'upright' },
     });
+  });
+
+  test('a profile in use that is not set up: the first is, as on the device', () => {
+    for (const prof of [1, 3, 7, -1, undefined]) expect(toFile({ ...STORED, prof }, LIMITS, NOW)).toMatchObject({ transcription: { inUse: 1 } });
   });
 
   test('Battery saver is written as on or off; a device whose firmware has none says nothing, and that is off', () => {
@@ -90,7 +116,15 @@ describe('the settings file, written', () => {
   });
 
   test('an answer without what a file must hold is not written as a file', () => {
-    for (const c of [{ ...STORED, prefs: undefined }, { ...STORED, phrases: undefined }, { ...STORED, key: undefined }])
+    const cut = STORED.profiles!.map((p, k) => (k ? p : { ...p, key: undefined }));
+    for (const c of [
+      { ...STORED, prefs: undefined },
+      { ...STORED, phrases: undefined },
+      { ...STORED, profiles: undefined },
+      { ...STORED, profiles: STORED.profiles!.slice(0, 3) },
+      { ...STORED, profiles: cut },
+      { ...STORED, profiles: [null as any, NONE, NONE, NONE] },
+    ])
       expect(toFile(c, LIMITS, NOW)).toBe('The device’s answer was incomplete. Try again.');
     expect(toFile({ ...STORED, prefs: { ...STORED.prefs!, dim: '30' as any } }, LIMITS, NOW)).toBeTypeOf('string');
   });
@@ -117,11 +151,20 @@ describe('the settings file, read back', () => {
         exported: '2026-12-07T10:00:00.000Z',
         ssid: 'HomeWiFi',
         pass: 'correct horse',
-        url: 'https://example.com/v1/audio/transcriptions',
-        model: 'whisper-1',
-        lang: 'sv',
-        key: 'sk-test-123',
-        insecure: true,
+        profiles: [
+          {
+            name: '',
+            url: 'https://example.com/v1/audio/transcriptions',
+            model: 'whisper-1',
+            lang: 'sv',
+            key: 'sk-test-123',
+            insecure: true,
+          },
+          null,
+          { name: 'Home', url: 'http://10.0.0.2:8000/v1/audio/transcriptions', model: 'large-v3', lang: '', key: '', insecure: false },
+          null,
+        ],
+        inUse: 2,
         unasked: false,
         saver: true,
         layout: 'se-mac',
@@ -143,8 +186,8 @@ describe('the settings file, read back', () => {
   });
 
   test('a version this page does not know', () => {
-    expect(error((f) => (f.version = 2))).toBe(
-      'This settings file is from newer firmware (format version 2). Update this device, then import it again.',
+    expect(error((f) => (f.version = 3))).toBe(
+      'This settings file is from newer firmware (format version 3). Update this device, then import it again.',
     );
     for (const v of [0, -1, 1.5, '1', null, undefined])
       expect(error((f) => (f.version = v))).toBe('This settings file has no version this page knows.');
@@ -163,16 +206,16 @@ describe('the settings file, read back', () => {
       [(f) => (f.wifi.network = 'å'.repeat(17)), 'wifi.network is too long'], // 34 bytes, 17 letters
       [(f) => (f.wifi.password = 'p'.repeat(65)), 'wifi.password is too long'],
       [(f) => delete f.wifi.password, 'wifi.password must be text'],
-      [(f) => (f.transcription.endpoint = 'ftp://x'), 'transcription.endpoint must be an http:// or https:// address, with no spaces or @'],
-      [(f) => (f.transcription.endpoint = 'https://u@evil'), 'transcription.endpoint must be an http:// or https:// address, with no spaces or @'],
-      [(f) => (f.transcription.endpoint = 'https://' + 'a'.repeat(250)), 'transcription.endpoint is too long'],
-      [(f) => (f.transcription.model = ''), 'transcription.model must be a model name, with no spaces'],
-      [(f) => (f.transcription.model = 'a b'), 'transcription.model must be a model name, with no spaces'],
-      [(f) => (f.transcription.language = 'e n'), 'transcription.language must be a code such as en, with no spaces'],
-      [(f) => (f.transcription.apiKey = 'sk- x'), 'transcription.apiKey must have no spaces'],
-      [(f) => (f.transcription.apiKey = 'sk-\nx'), 'transcription.apiKey has a line break in it'],
-      [(f) => (f.transcription.apiKey = 'k'.repeat(256)), 'transcription.apiKey is too long'],
-      [(f) => (f.transcription.acceptAnyCertificate = 1), 'transcription.acceptAnyCertificate must be true or false'],
+      [(f) => (f.transcription.profiles[0].endpoint = 'ftp://x'), 'transcription.profiles[0].endpoint must be an http:// or https:// address, with no spaces or @'],
+      [(f) => (f.transcription.profiles[0].endpoint = 'https://u@evil'), 'transcription.profiles[0].endpoint must be an http:// or https:// address, with no spaces or @'],
+      [(f) => (f.transcription.profiles[0].endpoint = 'https://' + 'a'.repeat(250)), 'transcription.profiles[0].endpoint is too long'],
+      [(f) => (f.transcription.profiles[0].model = ''), 'transcription.profiles[0].model must be a model name, with no spaces'],
+      [(f) => (f.transcription.profiles[0].model = 'a b'), 'transcription.profiles[0].model must be a model name, with no spaces'],
+      [(f) => (f.transcription.profiles[0].language = 'e n'), 'transcription.profiles[0].language must be a code such as en, with no spaces'],
+      [(f) => (f.transcription.profiles[0].apiKey = 'sk- x'), 'transcription.profiles[0].apiKey must have no spaces'],
+      [(f) => (f.transcription.profiles[0].apiKey = 'sk-\nx'), 'transcription.profiles[0].apiKey has a line break in it'],
+      [(f) => (f.transcription.profiles[0].apiKey = 'k'.repeat(256)), 'transcription.profiles[0].apiKey is too long'],
+      [(f) => (f.transcription.profiles[0].acceptAnyCertificate = 1), 'transcription.profiles[0].acceptAnyCertificate must be true or false'],
       [(f) => (f.keyboard.layout = 7), 'keyboard.layout must be text'],
       [(f) => (f.phrases = 'hi'), 'phrases must be a list'],
       [(f) => (f.phrases = Array(11).fill('x')), 'phrases has more than 10'],
@@ -202,7 +245,7 @@ describe('the settings file, read back', () => {
     const r = read((f) => {
       f.wifi.network = 'n'.repeat(32);
       f.wifi.password = 'p'.repeat(64);
-      f.transcription.apiKey = 'k'.repeat(255);
+      f.transcription.profiles[0].apiKey = 'k'.repeat(255);
       f.phrases = ['x'.repeat(1999), 'y'.repeat(2000)]; // with the byte between them: 4,000
       f.display.dimAfterSeconds = 0;
       f.display.brightness = 0;
@@ -224,7 +267,7 @@ describe('the settings file, read back', () => {
   test('a NUL in any text is refused: the device would cut the value short there', () => {
     expect(error((f) => (f.wifi.network = '\u0000'))).toContain('wifi.network has a NUL character');
     expect(error((f) => (f.wifi.password = 'ab\u0000cd'))).toContain('wifi.password has a NUL character');
-    expect(error((f) => (f.transcription.apiKey = 'sk\u0000'))).toContain('transcription.apiKey has a NUL');
+    expect(error((f) => (f.transcription.profiles[0].apiKey = 'sk\u0000'))).toContain('transcription.profiles[0].apiKey has a NUL');
   });
 
   test('a line break in a one-line value is refused: the field would drop it without a word', () => {
@@ -244,8 +287,8 @@ describe('the settings file, read back', () => {
 
   test('an endpoint must name a server the endpoint field takes', () => {
     for (const url of ['https:///v1', 'https://:8000/v1', 'https://host:abc/v1'])
-      expect(error((f) => (f.transcription.endpoint = url))).toContain('transcription.endpoint must name a server');
-    const r = read((f) => (f.transcription.endpoint = 'http://10.0.0.2:8000/v1/audio/transcriptions'));
+      expect(error((f) => (f.transcription.profiles[0].endpoint = url))).toContain('transcription.profiles[0].endpoint must name a server');
+    const r = read((f) => (f.transcription.profiles[0].endpoint = 'http://10.0.0.2:8000/v1/audio/transcriptions'));
     expect('file' in r).toBe(true);
   });
 
@@ -295,8 +338,8 @@ describe('the settings file, read back', () => {
   });
 
   test('accepting any certificate needs an https:// endpoint', () => {
-    const r = read((f) => (f.transcription.endpoint = 'http://10.0.0.2:8000/v1/audio/transcriptions'));
-    expect('file' in r && r.file.insecure).toBe(false);
+    const r = read((f) => (f.transcription.profiles[0].endpoint = 'http://10.0.0.2:8000/v1/audio/transcriptions'));
+    expect('file' in r && r.file.profiles[0]!.insecure).toBe(false);
   });
 
   test('markup is only text', () => {
@@ -324,5 +367,86 @@ describe('the settings file, read back', () => {
     expect(read((f) => (f.bluetooth = old))).toEqual(without);
     // Even ones that earlier build would have refused: nothing reads them now.
     expect(read((f) => (f.bluetooth = { on: false, identity: 7, pairings: 'not a list' }))).toEqual(without);
+  });
+});
+
+describe('the settings file, its profiles (version 2)', () => {
+  test('a slot with no profile, which is null, and which one is in use', () => {
+    const r = read((f) => {
+      f.transcription.profiles[1] = { ...f.transcription.profiles[0], name: 'Groq', endpoint: 'https://api.groq.com/v1' };
+      f.transcription.inUse = 2;
+    });
+    if (!('file' in r)) throw new Error(r.error);
+    expect(r.file.inUse).toBe(1);
+    expect(r.file.profiles.map((p) => p && p.name)).toEqual(['', 'Groq', 'Home', null]);
+  });
+
+  test('every profile is checked as the first is, and named in a refusal', () => {
+    const cases: [(f: any) => void, string][] = [
+      [(f) => (f.transcription.profiles = f.transcription.profiles.slice(0, 3)), 'transcription.profiles must be a list of 4'],
+      [(f) => (f.transcription.profiles = {}), 'transcription.profiles must be a list of 4'],
+      [(f) => (f.transcription.profiles[0] = null), 'transcription.profiles[0] must be a profile: the first is always set up'],
+      [(f) => (f.transcription.profiles[3] = 'x'), 'transcription.profiles[3] must be a profile, or null'],
+      [(f) => (f.transcription.profiles[2].endpoint = 'ftp://x'), 'transcription.profiles[2].endpoint must be an http:// or https:// address, with no spaces or @'],
+      [(f) => (f.transcription.profiles[2].model = ''), 'transcription.profiles[2].model must be a model name, with no spaces'],
+      [(f) => delete f.transcription.profiles[2].apiKey, 'transcription.profiles[2].apiKey must be text'],
+      [(f) => (f.transcription.profiles[2].name = 7), 'transcription.profiles[2].name must be text'],
+      [(f) => (f.transcription.profiles[2].name = 'n'.repeat(25)), 'transcription.profiles[2].name is too long'],
+      [(f) => (f.transcription.profiles[2].name = 'å'.repeat(13)), 'transcription.profiles[2].name is too long'], // 26 bytes
+      [(f) => (f.transcription.profiles[2].name = 'Ho\tme'), 'transcription.profiles[2].name has a control character in it'],
+      [(f) => (f.transcription.profiles[2].name = 'Ho\nme'), 'transcription.profiles[2].name has a line break in it'],
+      [(f) => (f.transcription.inUse = 0), 'transcription.inUse must be a whole number from 1 to 4'],
+      [(f) => (f.transcription.inUse = 5), 'transcription.inUse must be a whole number from 1 to 4'],
+      [(f) => (f.transcription.inUse = '1'), 'transcription.inUse must be a whole number from 1 to 4'],
+      [(f) => (f.transcription.inUse = 2), 'transcription.inUse must name a profile the file has'],
+    ];
+    for (const [edit, what] of cases) expect(error(edit)).toBe(`This file cannot be imported: ${what}.`);
+  });
+
+  test('a name of 24 bytes is the most there is room for', () => {
+    const r = read((f) => (f.transcription.profiles[2].name = 'å'.repeat(12)));
+    expect('file' in r && r.file.profiles[2]!.name).toBe('å'.repeat(12));
+  });
+});
+
+describe('the settings file, from before profiles (version 1)', () => {
+  /** A version 1 file: one service, where version 2 has its profiles. */
+  function v1(edit: (f: any) => void = () => {}) {
+    const f: any = JSON.parse(fileText(exported()));
+    f.version = 1;
+    f.transcription = {
+      endpoint: 'https://stt.example.com/v1/audio/transcriptions',
+      model: 'whisper-1',
+      language: 'de',
+      apiKey: 'sk-file-1',
+      acceptAnyCertificate: true,
+    };
+    edit(f);
+    return readFile(JSON.stringify(f), LIMITS);
+  }
+
+  test('its one service is profile 1, put in use; the file says nothing of the others', () => {
+    const r = v1();
+    if (!('file' in r)) throw new Error(r.error);
+    expect(r.file.profiles).toEqual([
+      { name: null, url: 'https://stt.example.com/v1/audio/transcriptions', model: 'whisper-1', lang: 'de', key: 'sk-file-1', insecure: true },
+    ]);
+    expect(r.file.inUse).toBe(0);
+  });
+
+  test('checked as it always was, by the names it has', () => {
+    for (const [edit, what] of [
+      [(f: any) => (f.transcription.endpoint = 'ftp://x'), 'transcription.endpoint must be an http:// or https:// address, with no spaces or @'],
+      [(f: any) => (f.transcription.apiKey = 'sk- x'), 'transcription.apiKey must have no spaces'],
+      [(f: any) => delete f.transcription.model, 'transcription.model must be text'],
+    ] as [(f: any) => void, string][]) {
+      const r = v1(edit);
+      expect('error' in r && r.error).toBe(`This file cannot be imported: ${what}.`);
+    }
+  });
+
+  test('a name in one is not read: version 1 had none, and profile 1 keeps the one it has', () => {
+    const r = v1((f) => (f.transcription.name = 'n'.repeat(99)));
+    expect('file' in r && r.file.profiles[0]!.name).toBe(null);
   });
 });

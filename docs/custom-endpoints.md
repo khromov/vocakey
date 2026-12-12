@@ -44,4 +44,6 @@ come between the two can read your audio and API key, so this is no safer than
 plain HTTP, and belongs on the same trusted network. The switch is offered
 only for an `https://` endpoint, and applies only to the server it was turned
 on for: changing the endpoint to another server, or resetting it to the
-default, turns it off.
+default, turns it off. Each transcription profile has its own switch, for its
+own endpoint, so a profile for your own server can accept its certificate
+while the others check theirs.

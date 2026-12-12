@@ -2,6 +2,7 @@
 //
 //   Wi-Fi             the network, the settings page's address and PIN; New PIN; the setup hotspot
 //   Bluetooth         the keyboard link: its name on the computer, on or off, pair a computer, forget it
+//   Transcription     a picker over the transcription profiles the settings page has: which one is in use
 //   Keyboard layout   a picker over the layouts the settings page offers
 //   Send key          what the Send button strikes
 //   Display           brightness, whether a dimmed screen stays visible (Always On), when to dim, which way up
@@ -42,12 +43,14 @@ struct Picker {
   const char *(*sub)(int k);  // nullptr — none
   int (*current)();
   void (*choose)(int k);
+  void (*disc)(int k, CardRow &r) = nullptr;  // a disc at the left of each row (nullptr — none)
 };
 static Picker pk;
 static CardList *cl_pick;
 
 static void pick_row(int k, CardRow &r) {
   r.title = pk.title(k), r.sub = pk.sub ? pk.sub(k) : nullptr, r.mark = k == pk.current();
+  if (pk.disc) pk.disc(k, r);
 }
 static void pick_enter() {  // opens on the current choice
   cards_init(*cl_pick, pk.head, pk.n, pk.subs, pick_row);
@@ -128,6 +131,48 @@ static const Picker PICK_DIM = {
     dim_index,
     [](int k) { prefs.dim_s = DIM_S[k], prefs_changed(); },
 };
+
+// ---------- Transcription profiles ----------
+// Each one's colour: its disc in the picker, and the badge left of Wi-Fi on the main screen while it is in use (none for
+// profile 1). The settings page's build reads this line (frontend/scripts/device.ts), so the page's tabs match
+static const uint32_t PROFILE_COLOR[CONFIG_PROFILES] = {0x34D399, 0x7CACF8, 0xFDD663, 0xF6B5EA};
+static const char *const PROFILE_NUM[CONFIG_PROFILES] = {"1", "2", "3", "4"};
+// The picker's rows: the profiles that exist (PL, the worker's list), in their order. Taken as the picker opens: a
+// profile the settings page deletes while it is open stays a row, and choosing it is refused by the store
+static int prof_slot[CONFIG_PROFILES], prof_n;
+static void prof_rows() {
+  prof_n = 0;
+  for (int k = 0; k < CONFIG_PROFILES; k++)
+    if (PL.used >> k & 1) prof_slot[prof_n++] = k;
+}
+// What a row or the Settings card says of profile k
+static const char *prof_title(int k) {
+  return k >= 0 && k < CONFIG_PROFILES && (PL.used >> k & 1) ? PL.title[k] : "";
+}
+static const Picker PICK_PROFILE = {
+    "Transcription", 0, true,
+    [](int k) { return prof_title(prof_slot[k]); },
+    [](int k) { return (const char *)PL.sub[prof_slot[k]]; },
+    []() {
+      for (int k = 0; k < prof_n; k++)
+        if (prof_slot[k] == I.profile) return k;
+      return -1;
+    },
+    [](int k) {
+      I.profile = prof_slot[k];
+      if (!DEMO) job_profile = prof_slot[k];
+    },
+    [](int k, CardRow &r) {
+      const int p = prof_slot[k];
+      r.ifont = &t24, r.icon = PROFILE_NUM[p], r.imid = MID_D24, r.color = PROFILE_COLOR[p];
+    },
+};
+static void pick_profile() {
+  prof_rows();
+  Picker p = PICK_PROFILE;
+  p.n = prof_n;
+  pick_open(p);
+}
 
 // ---------- An option: a pill with its name at the left and, at the right, a switch or the current choice ----------
 #define OPT_W 328.0f
@@ -532,7 +577,7 @@ static void saver_draw() {
 static const HaloScreen SAVER_SCREEN = {saver_enter, saver_update, saver_layout, saver_draw, false, 0};
 
 // ---------- The list ----------
-enum { SE_WIFI, SE_BT, SE_LAYOUT, SE_SEND, SE_DISPLAY, SE_SAVER, SE_SOUND, SE_UPDATES, SE_ABOUT, SE_N };
+enum { SE_WIFI, SE_BT, SE_STT, SE_LAYOUT, SE_SEND, SE_DISPLAY, SE_SAVER, SE_SOUND, SE_UPDATES, SE_ABOUT, SE_N };
 static CardList *cl_main;
 static char se_sound[20], se_fw[48], se_layout[40];
 
@@ -554,6 +599,12 @@ static void settings_row(int k, CardRow &r) {
 #else
       r.sub = "Not in this firmware";
 #endif
+      break;
+    case SE_STT:
+      // The microphone on the colour of the profile in use, and its name under the title
+      r.title = "Transcription", r.icon = "\uf130";
+      r.color = PROFILE_COLOR[I.profile >= 0 && I.profile < CONFIG_PROFILES ? I.profile : 0];
+      r.sub = prof_title(I.profile);
       break;
     case SE_LAYOUT: {
       r.title = "Keyboard", r.icon = "\uf11c", r.color = 0xFDD663;
@@ -603,6 +654,7 @@ static void settings_update(float dt) {
   switch (cards_update(*cl_main, dt)) {
     case SE_WIFI: halo_nav_open(WIFI_SCREEN); break;
     case SE_BT: halo_nav_open(BT_SCREEN); break;
+    case SE_STT: pick_profile(); break;
     case SE_LAYOUT: pick_open(PICK_LAYOUT); break;
     case SE_SEND: pick_open(PICK_SEND); break;
     case SE_DISPLAY: halo_nav_open(DISPLAY_SCREEN); break;

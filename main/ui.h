@@ -121,7 +121,8 @@ void ui_phrases_changed(void);
  * from the settings page or from the device): the screens' copy of them is
  * read again now, so that a Settings screen left open through a save from
  * the page, dark or lit, shows what is stored, and a tap on one of its
- * switches starts from that. */
+ * switches starts from that; and the main screen shows the transcription
+ * profile in use as it now is. */
 void ui_settings_changed(void);
 
 /* The computer asked over the keyboard's console to restart into the

@@ -169,7 +169,8 @@ export async function posted(path: string, timeout = 5000): Promise<string> {
   }
 }
 
-/** A settings file, as an export writes one (frontend/src/lib/settingsfile.ts), changed by `edit`. */
+/** A settings file as an export from before profiles wrote one (version 1 of frontend/src/lib/settingsfile.ts: one
+ *  service, which an import takes as profile 1), changed by `edit`. */
 export function settingsFile(edit: (f: any) => void = () => {}): string {
   const f = {
     format: 'vocakey-settings',

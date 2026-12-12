@@ -54,7 +54,8 @@
 //   ui demo 1|0        on / off (off by default, and after every reset)
 //   ui set KEY N       demo mode only — a setting as the screens show it: layout (0..13), sendkey (0..3), rotation
 //                      (0 upright, 1 upside down, 2 automatic), bright (0..8), alwayson (0|1), dim (seconds, 0 never),
-//                      volume (0..100), bluetooth (0|1), saver (0|1: Battery saver)
+//                      volume (0..100), bluetooth (0|1), saver (0|1: Battery saver), profile (1..4: the transcription
+//                      profile in use, among demo mode's four made-up ones; the stored ones never show in demo mode)
 //   ui hotspot SSID PASS   demo mode only — the setup screen's network and its QR code (show it with ui setup 3), and
 //                      the name the Bluetooth screen shows, which on the device is the same: VocaKey-5E1A (made up)
 //                      until this gives another
@@ -101,10 +102,18 @@ static const struct {
 };
 // What `ui set` changes, in the order of its bits
 enum {
-  SET_LAYOUT, SET_SENDKEY, SET_ROTATION, SET_BRIGHT, SET_ALWAYSON, SET_DIM, SET_VOLUME, SET_BLUETOOTH, SET_SAVER, SET_N
+  SET_LAYOUT, SET_SENDKEY, SET_ROTATION, SET_BRIGHT, SET_ALWAYSON, SET_DIM, SET_VOLUME, SET_BLUETOOTH, SET_SAVER,
+  SET_PROFILE, SET_N
 };
-static const char *const DBG_SETS[SET_N] = {"layout", "sendkey", "rotation", "bright", "alwayson",
-                                            "dim",    "volume",  "bluetooth", "saver"};
+static const char *const DBG_SETS[SET_N] = {"layout", "sendkey", "rotation",  "bright", "alwayson",
+                                            "dim",    "volume",  "bluetooth", "saver",  "profile"};
+// Demo mode's transcription profiles (Settings, Transcription): made up, as its title and the line under it
+static const char *const DEMO_PROFILES[CONFIG_PROFILES][2] = {
+    {"OpenAI", "api.openai.com"},
+    {"Groq", "api.groq.com"},
+    {"Home server", "whisper.lan:8000"},
+    {"Portuguese", "api.openai.com"},
+};
 
 // A voice for the wave: syllables of 0.11–0.26 s in words of one to four, words in phrases of two to six with short
 // gaps between them and a breath between phrases, every one of them as loud as a draw of a seeded generator makes it.
@@ -564,7 +573,7 @@ static void dbg_command(const char *a) {
       for (k = 0; k < SET_N && strcmp(what, DBG_SETS[k]); k++) {
       }
     if (!dbg.want_demo) LOG("ui set: demo mode only (ui demo 1)\n");
-    else if (k == SET_N) LOG("ui set layout|sendkey|rotation|bright|alwayson|dim|volume|bluetooth|saver N\n");
+    else if (k == SET_N) LOG("ui set layout|sendkey|rotation|bright|alwayson|dim|volume|bluetooth|saver|profile N\n");
     else dbg.set_val[k] = val, __atomic_fetch_or(&dbg.set_bits, 1u << k, __ATOMIC_RELEASE);
   } else if (!strcmp(key, "phrases")) {
     if (!dbg.want_demo) LOG("ui phrases N: demo mode only (ui demo 1)\n");
@@ -685,6 +694,7 @@ static void dbg_latch() {
     prefs = dbg.prefs;
     info_seen = info_gen - 1;
     phrase_seen = phrase_gen - 1;
+    profile_seen = profile_gen - 1;
     dbg.phrases = -1;  // the next demo starts with all of its phrases again
   }
   demo = want;
@@ -708,6 +718,7 @@ static void dbg_apply() {
       case SET_VOLUME: prefs.beep_volume = constrain(x, 0, 100); break;
       case SET_BLUETOOTH: prefs.bluetooth = x != 0; break;
       case SET_SAVER: I.battery_saver = x != 0; break;
+      case SET_PROFILE: I.profile = constrain(x, 1, CONFIG_PROFILES) - 1; break;
     }
   }
   if (dbg.hotspot != dbg.hotspot_seen) {
@@ -732,6 +743,12 @@ static void dbg_apply() {
     memset(&P, 0, sizeof(P));
     P.n = np;
     for (int k = 0; k < np; k++) strlcpy(P.s[k], DEMO_PHRASES[k], sizeof(P.s[k]));
+    memset(&PL, 0, sizeof(PL));
+    for (int k = 0; k < CONFIG_PROFILES; k++) {
+      strlcpy(PL.title[k], DEMO_PROFILES[k][0], sizeof(PL.title[k]));
+      strlcpy(PL.sub[k], DEMO_PROFILES[k][1], sizeof(PL.sub[k]));
+      PL.used |= 1u << k;
+    }
   }
   if (dbg.state >= 0 && dbg.state < ST_COUNT) M.state = (app_state_t)(int)dbg.state;
   if (dbg.setup >= 0) M.setup = dbg.setup & 1, M.setup_exit = dbg.setup > 1 ? true : M.setup_exit;  // 3 — with Back

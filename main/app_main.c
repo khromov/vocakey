@@ -73,6 +73,11 @@ void app_main(void)
         nvs = nvs_flash_init();
     }
     ESP_ERROR_CHECK(nvs);
+    nvs_stats_t room;
+    if (nvs_get_stats(NULL, &room) == ESP_OK) {
+        ESP_LOGI(TAG, "NVS: %u of %u entries used, %u free", (unsigned)room.used_entries,
+                 (unsigned)room.total_entries, (unsigned)room.free_entries);
+    }
 
     /* The panel, the touch chip and the shared I2C bus. If the display engine
      * refuses to start (it does that once after two crash resets in a row)

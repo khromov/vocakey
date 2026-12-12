@@ -13,22 +13,24 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 
+#include "core/sttprof.h"
+
+_Static_assert(CONFIG_PROFILES == STTPROF_COUNT, "one count of profiles");
+
 static const char *TAG = "config";
 
 /* The project's old name, kept on purpose: renaming it would wipe the settings of boards in use. */
 #define NS "taptalk"
 #define K_SSID "ssid"
 #define K_PASS "pass"
-#define K_KEY  "apikey"
 #define K_SENDKEY "sendkey"
 #define K_ORIENT "orient"
-#define K_STT_URL "stt_url"
-#define K_STT_MODEL "stt_model"
-#define K_STT_LANG "stt_lang"
 #define K_KBD_LAYOUT "kbd_layout"
-#define K_STT_ANY_CERT "stt_anycert"
 #define K_UPD_UNASKED "upd_unasked"
 #define K_BATT_SAVER "batt_saver"
+/* The transcription profiles' keys, and the index of the one in use, are
+ * core/sttprof.c's: profile 0's are the ones a single service always had
+ * ("apikey", "stt_url", ...). */
 #define K_LAN_PIN "lan_pin"
 /* The UI's own preferences. NVS keys are at most 15 characters. */
 #define K_UI_BRIGHT "ui_bright"
@@ -133,6 +135,7 @@ static esp_err_t set_str(nvs_handle_t h, const char *key, const char *value, uns
 }
 
 static esp_err_t save_locked(const app_config_t *cfg);
+static esp_err_t save_profile_locked(int k, const stt_profile_t *p);
 
 /* What "Accept any certificate" is stored as: a fingerprint of the endpoint
  * (FNV-1a), never 0, which stands for off. */
@@ -143,6 +146,53 @@ static uint32_t endpoint_tag(const char *url)
         h = (h ^ *p) * 16777619u;
     }
     return h != 0 ? h : 1;
+}
+
+/* Profile k from an open handle into *p (all of it zeroed first). */
+static esp_err_t load_profile_h(nvs_handle_t h, int k, stt_profile_t *p)
+{
+    memset(p, 0, sizeof(*p));
+    const sttprof_keys_t *key = sttprof_keys(k);
+    unsigned un = 0;
+    esp_err_t err = get_str(h, key->name, p->name, sizeof(p->name), CFGREAD_NAME, &un);
+    if (err == ESP_OK) err = get_str(h, key->url, p->url, sizeof(p->url), CFGREAD_URL, &un);
+    if (err == ESP_OK) err = get_str(h, key->model, p->model, sizeof(p->model), CFGREAD_MODEL, &un);
+    if (err == ESP_OK) err = get_str(h, key->lang, p->language, sizeof(p->language), CFGREAD_LANG, &un);
+    if (err == ESP_OK) err = get_str(h, key->key, p->key, sizeof(p->key), CFGREAD_KEY, &un);
+    /* A key is for the endpoint it was stored with: with that endpoint
+     * unknown, it is not used, shown or saved anywhere else. */
+    p->unreadable = cfgread_withhold(un);
+    if (p->unreadable & CFGREAD_KEY) {
+        memset(p->key, 0, sizeof(p->key));
+    }
+    /* On only for the endpoint it was turned on for. Absent on a device set
+     * up before the switch existed: certificates are checked, as they always
+     * were. */
+    uint32_t any_cert = 0;
+    (void)nvs_get_u32(h, key->cert, &any_cert);
+    p->insecure = any_cert != 0 && !(p->unreadable & CFGREAD_URL) && any_cert == endpoint_tag(config_stt_url(p));
+    return err;
+}
+
+/* Whether profile k exists, from an open handle: profile 0 always; another
+ * while an endpoint is stored for it (readable here or not). */
+static bool profile_used_h(nvs_handle_t h, int k)
+{
+    size_t len = 0;
+    return k == 0 || (nvs_get_str(h, sttprof_keys(k)->url, NULL, &len) == ESP_OK && len > 1);
+}
+
+/* The profile in use, as stored: profile 0 when the stored one does not
+ * exist (or the index is not one). */
+static int in_use_h(nvs_handle_t h)
+{
+    uint8_t k = 0;
+    (void)nvs_get_u8(h, STTPROF_KEY_IN_USE, &k);
+    unsigned used = 0;
+    for (int j = 0; j < CONFIG_PROFILES; j++) {
+        used |= profile_used_h(h, j) ? 1u << j : 0;
+    }
+    return sttprof_in_use(k, used);
 }
 
 static esp_err_t load_locked(app_config_t *cfg)
@@ -159,23 +209,14 @@ static esp_err_t load_locked(app_config_t *cfg)
         unsigned un = 0;
         err = get_str(h, K_SSID, cfg->wifi_ssid, sizeof(cfg->wifi_ssid), CFGREAD_SSID, &un);
         if (err == ESP_OK) err = get_str(h, K_PASS, cfg->wifi_pass, sizeof(cfg->wifi_pass), CFGREAD_PASS, &un);
-        if (err == ESP_OK) err = get_str(h, K_KEY, cfg->api_key, sizeof(cfg->api_key), CFGREAD_KEY, &un);
-        if (err == ESP_OK) err = get_str(h, K_STT_URL, cfg->stt_url, sizeof(cfg->stt_url), CFGREAD_URL, &un);
-        if (err == ESP_OK) {
-            err = get_str(h, K_STT_MODEL, cfg->stt_model, sizeof(cfg->stt_model), CFGREAD_MODEL, &un);
-        }
-        if (err == ESP_OK) {
-            err = get_str(h, K_STT_LANG, cfg->stt_language, sizeof(cfg->stt_language), CFGREAD_LANG, &un);
-        }
         if (err == ESP_OK) {
             err = get_str(h, K_KBD_LAYOUT, cfg->kbd_layout, sizeof(cfg->kbd_layout), CFGREAD_LAYOUT, &un);
         }
-        /* A key is for the endpoint it was stored with: with that endpoint
-         * unknown, it is not used, shown or saved anywhere else. */
-        cfg->unreadable = cfgread_withhold(un);
-        if (cfg->unreadable & CFGREAD_KEY) {
-            memset(cfg->api_key, 0, sizeof(cfg->api_key));
+        if (err == ESP_OK) {
+            cfg->stt_profile = in_use_h(h);
+            err = load_profile_h(h, cfg->stt_profile, &cfg->stt);
         }
+        cfg->unreadable = un | cfg->stt.unreadable;
 
         /* Absent on a device provisioned before Send existed: fall back to a
          * bare Enter, and ignore a corrupt value the same way. */
@@ -192,14 +233,6 @@ static esp_err_t load_locked(app_config_t *cfg)
             orient = ORIENT_UPRIGHT;
         }
         cfg->orientation = config_orient_from_int(orient);
-
-        /* On only for the endpoint it was turned on for. Absent on a device
-         * set up before the switch existed: certificates are checked, as
-         * they always were. */
-        uint32_t any_cert = 0;
-        (void)nvs_get_u32(h, K_STT_ANY_CERT, &any_cert);
-        cfg->stt_insecure = any_cert != 0 && !(cfg->unreadable & CFGREAD_URL) &&
-                            any_cert == endpoint_tag(config_stt_url(cfg));
 
         /* Absent on a device set up before the switch existed: asked first. */
         uint8_t unasked = 0;
@@ -223,19 +256,22 @@ static esp_err_t load_locked(app_config_t *cfg)
         snprintf(cfg->wifi_ssid, sizeof(cfg->wifi_ssid), "%s", VOCAKEY_WIFI_SSID);
         snprintf(cfg->wifi_pass, sizeof(cfg->wifi_pass), "%s", VOCAKEY_WIFI_PASSWORD);
         if (strcmp(VOCAKEY_OPENAI_API_KEY, "sk-...") != 0) {
-            snprintf(cfg->api_key, sizeof(cfg->api_key), "%s", VOCAKEY_OPENAI_API_KEY);
+            snprintf(cfg->stt.key, sizeof(cfg->stt.key), "%s", VOCAKEY_OPENAI_API_KEY);
         }
         (void)save_locked(cfg);
+        if (cfg->stt_profile == 0) {
+            (void)save_profile_locked(0, &cfg->stt);
+        }
     }
 #endif
 
     char masked[24];
-    config_mask_key(cfg->api_key, masked, sizeof(masked));
-    ESP_LOGI(TAG, "ssid=%s stt_url=%s%s stt_model=%s language=%s layout=%s api_key=%s",
-             cfg->wifi_ssid[0] ? cfg->wifi_ssid : "<unset>",
-             cfg->unreadable & CFGREAD_URL ? "<unreadable>" : config_stt_url(cfg),
-             cfg->stt_insecure ? " (any certificate)" : "", config_stt_model(cfg),
-             cfg->stt_language[0] ? cfg->stt_language : "<auto>", config_kbd_layout(cfg), masked);
+    config_mask_key(cfg->stt.key, masked, sizeof(masked));
+    ESP_LOGI(TAG, "ssid=%s profile=%d stt_url=%s%s stt_model=%s language=%s layout=%s api_key=%s",
+             cfg->wifi_ssid[0] ? cfg->wifi_ssid : "<unset>", cfg->stt_profile + 1,
+             cfg->unreadable & CFGREAD_URL ? "<unreadable>" : config_stt_url(&cfg->stt),
+             cfg->stt.insecure ? " (any certificate)" : "", config_stt_model(&cfg->stt),
+             cfg->stt.language[0] ? cfg->stt.language : "<auto>", config_kbd_layout(cfg), masked);
     return ESP_OK;
 }
 
@@ -255,18 +291,9 @@ static esp_err_t save_locked(const app_config_t *cfg)
     const unsigned un = cfg->unreadable;
     esp_err_t err = set_str(h, K_SSID, cfg->wifi_ssid, CFGREAD_SSID, un);
     if (err == ESP_OK) err = set_str(h, K_PASS, cfg->wifi_pass, CFGREAD_PASS, un);
-    if (err == ESP_OK) err = set_str(h, K_KEY, cfg->api_key, CFGREAD_KEY, un);
-    if (err == ESP_OK) err = set_str(h, K_STT_URL, cfg->stt_url, CFGREAD_URL, un);
-    if (err == ESP_OK) err = set_str(h, K_STT_MODEL, cfg->stt_model, CFGREAD_MODEL, un);
-    if (err == ESP_OK) err = set_str(h, K_STT_LANG, cfg->stt_language, CFGREAD_LANG, un);
     if (err == ESP_OK) err = set_str(h, K_KBD_LAYOUT, cfg->kbd_layout, CFGREAD_LAYOUT, un);
     if (err == ESP_OK) err = nvs_set_u8(h, K_SENDKEY, (uint8_t)cfg->send_key);
     if (err == ESP_OK) err = nvs_set_u8(h, K_ORIENT, (uint8_t)config_orient_from_int(cfg->orientation));
-    /* The switch is stored for the endpoint it was turned on for: with that
-     * endpoint kept unread, so is the switch. */
-    if (err == ESP_OK && !cfgread_save_keeps(un, CFGREAD_URL, cfg->stt_url)) {
-        err = nvs_set_u32(h, K_STT_ANY_CERT, cfg->stt_insecure ? endpoint_tag(config_stt_url(cfg)) : 0);
-    }
     if (err == ESP_OK) err = nvs_set_u8(h, K_UPD_UNASKED, cfg->update_unasked ? 1 : 0);
     if (err == ESP_OK) err = nvs_set_u8(h, K_BATT_SAVER, cfg->battery_saver ? 1 : 0);
     if (err == ESP_OK) err = nvs_commit(h);
@@ -308,14 +335,124 @@ esp_err_t config_update(config_edit_fn edit, void *arg, uint32_t erase_count)
 
 bool config_is_provisioned(const app_config_t *cfg) { return cfg->wifi_ssid[0] != '\0'; }
 
-const char *config_stt_url(const app_config_t *cfg)
+const char *config_stt_url(const stt_profile_t *p)
 {
-    return cfg->stt_url[0] ? cfg->stt_url : CONFIG_DEFAULT_STT_URL;
+    return p->url[0] ? p->url : CONFIG_DEFAULT_STT_URL;
 }
 
-const char *config_stt_model(const app_config_t *cfg)
+const char *config_stt_model(const stt_profile_t *p)
 {
-    return cfg->stt_model[0] ? cfg->stt_model : CONFIG_DEFAULT_STT_MODEL;
+    return p->model[0] ? p->model : CONFIG_DEFAULT_STT_MODEL;
+}
+
+/* ------------------------------------------------------------- profiles */
+
+static esp_err_t erase_key(nvs_handle_t h, const char *key)
+{
+    const esp_err_t err = nvs_erase_key(h, key);
+    return err == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : err;
+}
+
+static esp_err_t save_profile_locked(int k, const stt_profile_t *p)
+{
+    if (k < 0 || k >= CONFIG_PROFILES) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    nvs_handle_t h;
+    ESP_RETURN_ON_ERROR(nvs_open(NS, NVS_READWRITE, &h), TAG, "open rw");
+    const sttprof_keys_t *key = sttprof_keys(k);
+    esp_err_t err = ESP_OK;
+    if (k > 0 && p->url[0] == '\0') {
+        /* No endpoint: no profile. Every key goes, so that the room is free
+         * again, and the one in use, if it was this, is profile 0 again: a
+         * profile written here later must not come back in use by itself. */
+        const char *keys[] = {key->name, key->url, key->model, key->lang, key->key, key->cert};
+        for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]) && err == ESP_OK; i++) {
+            err = erase_key(h, keys[i]);
+        }
+        uint8_t in_use = 0;
+        if (err == ESP_OK && nvs_get_u8(h, STTPROF_KEY_IN_USE, &in_use) == ESP_OK && in_use == k) {
+            err = nvs_set_u8(h, STTPROF_KEY_IN_USE, 0);
+        }
+    } else {
+        const unsigned un = p->unreadable;
+        err = set_str(h, key->name, p->name, CFGREAD_NAME, un);
+        if (err == ESP_OK) err = set_str(h, key->url, p->url, CFGREAD_URL, un);
+        if (err == ESP_OK) err = set_str(h, key->model, p->model, CFGREAD_MODEL, un);
+        if (err == ESP_OK) err = set_str(h, key->lang, p->language, CFGREAD_LANG, un);
+        if (err == ESP_OK) err = set_str(h, key->key, p->key, CFGREAD_KEY, un);
+        /* The switch is stored for the endpoint it was turned on for: with that
+         * endpoint kept unread, so is the switch. */
+        if (err == ESP_OK && !cfgread_save_keeps(un, CFGREAD_URL, p->url)) {
+            err = nvs_set_u32(h, key->cert, p->insecure ? endpoint_tag(config_stt_url(p)) : 0);
+        }
+    }
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    ESP_RETURN_ON_ERROR(err, TAG, "save profile %d", k + 1);
+    nvs_stats_t room = {0};
+    (void)nvs_get_stats(NULL, &room);
+    ESP_LOGI(TAG, "profile %d %s (NVS: %u of %u entries used)", k + 1, k > 0 && p->url[0] == '\0' ? "removed" : "saved",
+             (unsigned)room.used_entries, (unsigned)room.total_entries);
+    return ESP_OK;
+}
+
+esp_err_t config_load_profile(int k, stt_profile_t *p, bool *used)
+{
+    memset(p, 0, sizeof(*p));
+    if (used != NULL) {
+        *used = k == 0;
+    }
+    if (k < 0 || k >= CONFIG_PROFILES) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    lock();
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READONLY, &h);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        err = ESP_OK; /* nothing stored: profile 0, empty, and no other */
+    } else if (err == ESP_OK) {
+        err = load_profile_h(h, k, p);
+        if (used != NULL) {
+            *used = sttprof_used(k, p->url, (p->unreadable & CFGREAD_URL) != 0);
+        }
+        nvs_close(h);
+    }
+    unlock();
+    return err;
+}
+
+esp_err_t config_save_profile(int k, const stt_profile_t *p)
+{
+    lock();
+    const esp_err_t err = save_profile_locked(k, p);
+    unlock();
+    return err;
+}
+
+esp_err_t config_use_profile(int k, uint32_t erase_count)
+{
+    if (k < 0 || k >= CONFIG_PROFILES) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    lock();
+    if (erase_count != s_erase_count) {
+        unlock();
+        ESP_LOGW(TAG, "profile not put in use: the store was erased since it was chosen");
+        return ESP_ERR_INVALID_STATE;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = profile_used_h(h, k) ? nvs_set_u8(h, STTPROF_KEY_IN_USE, (uint8_t)k) : ESP_ERR_NOT_FOUND;
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+    }
+    unlock();
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "profile %d in use", k + 1);
+    }
+    return err;
 }
 
 const char *config_kbd_layout(const app_config_t *cfg)

@@ -1,4 +1,5 @@
 import type { Device } from '../../scripts/device';
+import type { StoredProfile } from './profiles';
 import type { Prefs } from './settingsfile';
 
 declare const __DEVICE__: Device;
@@ -12,21 +13,19 @@ export interface Stored {
   id?: string;
   fw?: string;
   ssid?: string;
-  url?: string;
-  model?: string;
-  lang?: string;
   layout?: string;
-  key?: string;
   pass?: string;
   sendkey?: number;
   orient?: number;
-  insecure?: number;
   unasked?: number;
   /** Battery saver: the chip may sleep while the screen is dark (absent from firmware without it: off) */
   saver?: number;
   has_pass?: number;
-  has_key?: number;
   lan?: number;
+  /** the transcription profile in use, from 0 */
+  prof?: number;
+  /** every profile slot, CONFIG_PROFILES of them: another than the first without an endpoint is not set up */
+  profiles?: StoredProfile[];
   phrases?: string[];
   /** the preferences set on the device itself, which the page has no fields for: for the settings file */
   prefs?: Prefs;
