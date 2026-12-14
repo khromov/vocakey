@@ -4,6 +4,7 @@
 
 #include "app_sm.h"
 #include "ble_kbd.h"
+#include "core/btstack.h"
 #include "core/keymap.h"
 #include "core/pace.h"
 #include "core/phrases.h"
@@ -413,10 +414,14 @@ static bool host_up(hid_host_t h)
  * Otherwise -- Bluetooth off, or on with nothing paired yet -- over USB. */
 hid_host_t hid_kbd_host(void)
 {
-    if (s_bluetooth && ble_kbd_bonded()) {
-        return ble_kbd_ready() ? HID_HOST_BLE : HID_HOST_NONE;
+    /* The rule, with its tests, is core/btstack.h's. "Paired" holds while
+     * the Bluetooth stack is down too (ble_kbd_bonded()): one that is
+     * starting, or did not start, must not turn the text over to USB. */
+    switch (btstack_typing(s_bluetooth, ble_kbd_bonded(), ble_kbd_ready(), usb_up())) {
+    case BTSTACK_TYPE_BLE: return HID_HOST_BLE;
+    case BTSTACK_TYPE_USB: return HID_HOST_USB;
+    default:               return HID_HOST_NONE;
     }
-    return usb_up() ? HID_HOST_USB : HID_HOST_NONE;
 }
 
 static hid_link_t link_of(hid_host_t h)

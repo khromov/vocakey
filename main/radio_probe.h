@@ -16,7 +16,8 @@
  *     interval apart when an event had to be tried again;
  *   - the Bluetooth link's parameters as they are now, what they come to in
  *     events a second, whether the controller may sleep (the keying hold,
- *     ble_kbd_keying()) and whether it does;
+ *     ble_kbd_keying()) and whether it does, or that it is shut down
+ *     (Bluetooth switched off: the main crystal then stops in a light sleep);
  *   - Bluetooth's wake-ups that came at the very next connection event, in
  *     runs (radio_probe.c says how to read them), and the link's channel map;
  *   - packets from the Bluetooth host to the controller, each of which wakes
@@ -32,7 +33,15 @@
  * when not quiet) or on again, until the next restart: for an A/B in one
  * boot. Another interval is another build
  * (CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS): it is told to the access point when
- * the device joins. */
+ * the device joins.
+ * `radio ble 0|1`: Bluetooth switched off or on as the switch in the settings
+ * does it (the stack shut down, or brought up again), with nothing stored and
+ * the settings' own switch left where it was: for measuring the board with
+ * and without it in one boot, and for switching it many times over. It
+ * waits for the work, 5 s at most. Several digits are several switches 20 ms
+ * apart (`radio ble 10`: on, and off again on its heels).
+ * `radio ble fail STARTS [STOPS]`: that many of the next starts and stops
+ * fail with nothing changed, to see the retries and what the screens say. */
 #pragma once
 
 #include "sdkconfig.h"

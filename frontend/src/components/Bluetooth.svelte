@@ -28,6 +28,8 @@
 
   const linked = $derived(info?.st == 2);
   const pairable = $derived(info?.st == 1);
+  // Switched on, and its radio did not start: the device tries again by itself, and says so until it has.
+  const failed = $derived(info?.st == 3);
   // What the computer's Bluetooth list calls the keyboard: the device's name, as its own Bluetooth screen shows it.
   const name = $derived(info?.name || 'the VocaKey keyboard');
   const status = $derived(
@@ -35,7 +37,9 @@
       ? 'Off. Typing goes over USB.'
       : linked
         ? 'Connected.'
-        : info.bonded
+        : failed
+          ? 'Bluetooth didn’t start. If it stays like this, switch the device off and on.'
+          : info.bonded
           ? pairable
             ? `Pairing is open: another computer can pair now. Find ${name} in its Bluetooth settings.`
             : 'The paired computer is away, or has Bluetooth off.'
@@ -116,7 +120,7 @@
     /></label
   >
   <p class="h" id="bs">{info ? status : ''}</p>
-  <button type="button" class="b q" id="bp" disabled={!info?.on || linked || pairable} onclick={() => ask('pair')}
+  <button type="button" class="b q" id="bp" disabled={!info?.on || linked || pairable || failed} onclick={() => ask('pair')}
     >{info?.on && pairable ? 'Pairing is open' : 'Pair a computer'}</button
   >
   <button type="button" class={forgetArmed ? 'b q warn' : 'b q'} id="bf" disabled={!info?.on || !info.bonded} onclick={forget}

@@ -177,7 +177,7 @@ static void report_task(void *arg)
         const size_t in_free  = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
         const size_t in_block = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
         const size_t ps_free  = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-        static const char *const ble_name[] = {"off", "pairable", "connected"};
+        static const char *const ble_name[] = {"off", "pairable", "connected", "did not start"};
         const size_t dma_free  = heap_caps_get_free_size(MALLOC_CAP_DMA);
         const size_t dma_block = heap_caps_get_largest_free_block(MALLOC_CAP_DMA);
 

@@ -117,7 +117,8 @@ says so.
 - Several task stacks live in PSRAM: Halo's frame and touch tasks (patch 0008) and `hid_type`, `button`, `orient`,
   `diag`, `beeper` (`main/psram_task.h`). Such a task must never start a flash operation, NVS reads included (the
   cache goes off, PSRAM with it, and spi_flash asserts): so no NVS in `update()`, `draw()` or a tap handler. `app_sm`,
-  the `ui` worker, the NimBLE host, `net_stt`, `httpd` and `audio_cap` stay internal.
+  the `ui` worker, the NimBLE host, `net_stt`, `httpd` and `audio_cap` stay internal, and so does `ble_life`, the
+  task `ble_kbd.c` makes for each start or stop of the Bluetooth stack and deletes after it.
 - `main/ui/ui.cpp` is one translation unit that `#include`s the screen headers (`ui_record.h`, `ui_settings.h`, …).
   It is compiled at `-O2`, whatever the project's level (`-Os`), because the wave rasterizer misses the frame budget
   at `-Og`.

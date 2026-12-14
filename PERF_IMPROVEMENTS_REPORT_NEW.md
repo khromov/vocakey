@@ -293,9 +293,9 @@ By saving against cost and risk. "Owner's call" marks those that change what the
    (#33) [measured]. Cost: no RAM; a press out of the dark gets its tone about 195 ms after the press instead of 15,
    and its clip begins at 292 ms instead of 112 (`docs/hardware.md`). Risk low, drafted and measured. **Owner's
    call** (pending).
-2. **Shut the Bluetooth controller down when Bluetooth is switched off.** **About -18 mW** for everyone who keeps
-   it off [estimate from two measurements: the crystal costs 18.1 mW on the floor, and the board with the switch
-   off reads 59.5 mW, what it reads with the crystal still on]. The switch today drops the link and stops
+2. **Shut the Bluetooth controller down when Bluetooth is switched off** (draft #37). **About -18 mW** for everyone
+   who keeps it off [estimate from two measurements: the crystal costs 18.1 mW on the floor, and the board with the
+   switch off reads 59.5 mW, what it reads with the crystal still on]. The switch today drops the link and stops
    advertising, and leaves the controller, and with it the crystal, up. The change: release the controller
    (`esp_bt_controller_disable()`/`_deinit()` with NimBLE stopped, or at least its request for the crystal) when the
    switch goes off, and start it again when it goes on. Cost: a second or two to bring the stack up again at the

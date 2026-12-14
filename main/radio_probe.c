@@ -14,6 +14,7 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
+#include "hid_kbd.h"
 #include "lwip/priv/tcp_priv.h"
 #include "lwip/tcp.h"
 #include "net_wifi.h"
@@ -231,6 +232,41 @@ void radio_probe_command(const char *a)
         return;
     }
 
+    /* What Settings -> Bluetooth does, without the setting. The work is
+     * ble_kbd.c's own task's; this waits for it, 5 s at most, so that what
+     * the log says of it is there before the next command. More than one
+     * digit: one switch after the other 20 ms apart, the wait after the last
+     * ("10": on, and off again on its heels). */
+    if (!strncmp(a, "ble", 3)) {
+        const char *v = a + 3;
+        while (*v == ' ') {
+            v++;
+        }
+        int starts = 0, stops = 0;
+        if (sscanf(v, "fail %d %d", &starts, &stops) >= 1) {
+            ble_kbd_test_fail(starts, stops);
+            printf("radio: the next %d Bluetooth starts and %d stops are made to fail\n", starts, stops);
+            return;
+        }
+        if (*v != '0' && *v != '1') {
+            printf("radio: ble 0|1|01|10|..., ble fail STARTS [STOPS]\n");
+            return;
+        }
+        bool on = false;
+        for (; *v == '0' || *v == '1'; v++) {
+            on = *v == '1';
+            hid_kbd_set_bluetooth(on);
+            ble_kbd_set_enabled(on);
+            if (v[1] == '0' || v[1] == '1') {
+                vTaskDelay(pdMS_TO_TICKS(20));
+            }
+        }
+        const bool done = ble_kbd_settle(5000);
+        printf("radio: Bluetooth switched %s%s, until the next restart or the switch in the settings; nothing stored\n",
+               on ? "on" : "off", done ? "" : " (its stack is STILL AT IT after 5 s)");
+        return;
+    }
+
     radio_t r[R_N];
     portENTER_CRITICAL(&s_mux);
     const int64_t now = esp_timer_get_time();
@@ -280,7 +316,11 @@ void radio_probe_command(const char *a)
     printf("radio: Bluetooth controller: %s; held awake for keys %" PRIu32 " times, let go %" PRIu32
            " times; the host handed it %" PRIu32 " commands and %" PRIu32 " data packets, and got %" PRIu32
            " events and %" PRIu32 " data packets from it\n",
-           b.held ? "HELD AWAKE for keys" : b.asleep ? "asleep now" : "awake now, free to sleep", b.holds, b.releases,
+           !b.up    ? "SHUT DOWN (Bluetooth is switched off, or did not start)"
+           : b.held ? "HELD AWAKE for keys"
+           : b.asleep ? "asleep now"
+                      : "awake now, free to sleep",
+           b.holds, b.releases,
            cmd - cmd0, acl - acl0, evt - evt0, in - in0);
 
     net_wifi_probe_t w;

@@ -370,7 +370,8 @@ static void send_cfg_field(httpd_req_t *req, const char *key, const char *val)
 /* The Bluetooth keyboard as the device's own Bluetooth screen sees it, for the
  * page's copy of that screen: {"on":1,"bonded":0,"st":1,"name":"VocaKey-A1B2"}.
  * `on` is the switch; `bonded`, a computer is paired; `st` is ble_kbd_status_t
- * -- 0 nothing, 1 a new computer may pair now, 2 a paired one is connected;
+ * -- 0 nothing, 1 a new computer may pair now, 2 a paired one is connected,
+ * 3 switched on and it did not start;
  * `name`, what the computer's Bluetooth list calls the keyboard (letters,
  * digits and a hyphen: nothing to escape). `on` 0 or 1 says the switch has
  * just been thrown that way: the link follows a moment later, and the answer

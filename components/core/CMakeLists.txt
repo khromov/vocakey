@@ -6,6 +6,7 @@ idf_component_register(
          "keymap_de.c" "keymap_it.c" "keymap_se.c"
          "keymap_semac.c" "keymap_ua.c" "keymap_uamac.c"
          "multipart.c" "sm.c" "formdec.c" "dnsreply.c" "jsonesc.c" "typeplan.c" "pace.c" "undo.c" "tonegate.c" "cleanup.c" "sttresp.c" "phrases.c" "updreq.c" "menukey.c" "devname.c" "audiopath.c" "sleepgate.c" "resetwhy.c" "cfgread.c" "sttprof.c"
+         "btstack.c"
     INCLUDE_DIRS "include"
 )
 

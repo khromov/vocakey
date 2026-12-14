@@ -329,18 +329,22 @@ static void bt_layout(const HaloView &v0) {
   // (signed: the stamp is forced odd so that 0 can mean "none", which can put it a millisecond ahead of the clock)
   if (bt_on_at && (int32_t)(halo_ms() - bt_on_at) >= 2000) bt_on_at = 0;
   const bool starting = on && !linked && bt_on_at;
+  // Switched on and the stack did not come up (ble_kbd.h): said in so many words, with nothing offered that needs it
+  const bool failed = on && !starting && M.ble == BLE_KBD_FAILED;
   // A paired computer that is not connected is "not connected", whether or not the pairing window happens to be
   // open: "ready to pair" is for a board with nobody paired
-  const char *state = !on ? "Off" : linked ? "Connected" : starting ? "Turning on" : bonded ? "Not connected" : pairing ? "Ready to pair" : "No computer paired";
+  const char *state = !on ? "Off" : linked ? "Connected" : starting ? "Turning on" : failed ? "Didn't start" : bonded ? "Not connected" : pairing ? "Ready to pair" : "No computer paired";
   const char *n0 = !on        ? "Typing goes over USB"
                    : linked   ? "All typing goes here, with"
                    : starting ? ""
+                   : failed   ? "If it stays like this, switch"
                    : bonded   ? (pairing ? "Pairing is open: another" : "The paired computer is away")
                    : pairing  ? bt_look_s
                               : "Pair a computer to type";
   const char *n1 = !on        ? ""
                    : linked   ? "or without a USB cable"
                    : starting ? ""
+                   : failed   ? "the device off and on"
                    : bonded   ? (pairing ? "computer can pair now" : "or has Bluetooth off")
                    : pairing  ? "the computer's Bluetooth list"
                               : "without a USB cable";
@@ -350,7 +354,7 @@ static void bt_layout(const HaloView &v0) {
   label(bt_note[1], v, t20, MID20, n1, 254, DIM);
   // One connection at a time, and a connected board does not advertise: a new computer can only pair while the
   // paired one is away, so with it connected the button has nothing to do
-  const bool can_pair = on && !linked && !pairing;
+  const bool can_pair = on && !linked && !pairing && !failed;
   button_layout(bt_pair, v, CX, 316, BTN_W, BTN_H, pairing ? "Pairing is open" : "Pair a computer",
                 can_pair ? CARD_HI : C_OFF, can_pair ? TEXT : C_ON_OFF);
   button_layout(bt_forget, v, CX, 390, BTN_W, BTN_H, bt_confirm > 0 ? "Tap again to forget" : "Forget computer",
@@ -593,6 +597,7 @@ static void settings_row(int k, CardRow &r) {
 #if CONFIG_VOCAKEY_ENABLE_BLE
       r.sub = !prefs.bluetooth            ? "Off"
               : M.ble == BLE_KBD_CONNECTED  ? "Connected"
+              : M.ble == BLE_KBD_FAILED   ? "Didn't start"
               : I.ble_bonded              ? "Not connected"
               : M.ble == BLE_KBD_PAIRABLE ? "Ready to pair"
                                           : "No computer paired";

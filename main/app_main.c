@@ -159,13 +159,13 @@ void app_main(void)
     hid_kbd_set_bluetooth(prefs.bluetooth);
     if (prefs.bluetooth) {
         const size_t before_ble = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-        ble_kbd_set_enabled(true); /* starts the stack */
+        ble_kbd_begin(true); /* starts the stack, here and now */
         ESP_LOGI(TAG, "Bluetooth took %u KB internal; %u KB left (largest block %u KB)",
                  (unsigned)((before_ble - heap_caps_get_free_size(MALLOC_CAP_INTERNAL)) / 1024),
                  (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                  (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
     } else {
-        ble_kbd_set_enabled(false);
+        ble_kbd_begin(false);
         ESP_LOGI(TAG, "Bluetooth is switched off; its stack is not started");
     }
 #endif

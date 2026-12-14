@@ -298,8 +298,10 @@ LOGLINE = re.compile(r"^([IWED]) \((\d+)\) ([^:]+): ?(.*)$")
 FPS = re.compile(r"^vocakey: (\d+) fps drawn of (\d+) \((\d+)% behind the scan\), frame ([\d.]+) ms \(max ([\d.]+)\), "
                  r"([\d.]+) bands (\d+)% of screen, update ([\d.]+) ms \(max ([\d.]+)\), missed (\d+), late (\d+)")
 FPS_IDLE = re.compile(r"^vocakey: idle \((\d+) ticks/s\), update ([\d.]+) ms")
+# Bluetooth's word can be several ("did not start"): up to the next field, or to the line's end in firmware whose line
+# ended there
 DIAG = re.compile(r"diag: (\S+) \| ui (\d+)/5s audio (\d+)/5s sm (\d+) \| heap (\d+)K \(blk (\d+)K\) dma (\d+)K "
-                  r"\(blk (\d+)K\) psram (\d+)K \| host (\S+), ble (\S+)")
+                  r"\(blk (\d+)K\) psram (\d+)K \| host (\S+), ble ([^|]+?)(?= \||\s*$)")
 TIMING = re.compile(r"timing: connect (\d+) ms, waited for levelling (\d+) ms, body (\d+) ms \((\d+) KB/s\), "
                     r"answer (\d+) ms, total (\d+) ms")
 LEVEL = re.compile(r"levelled in (\d+) ms: speech (-?[\d.]+) dBFS, floor (-?[\d.]+) dBFS, ([+-]?[\d.]+) dB(.*?); "

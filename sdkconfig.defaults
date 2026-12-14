@@ -229,7 +229,9 @@ CONFIG_BT_CTRL_MODEM_SLEEP_MODE_1=y
 CONFIG_BT_CTRL_LPCLK_SEL_MAIN_XTAL=y
 # ...which therefore stays powered through the chip's light sleep, for as long
 # as Bluetooth is switched on. Without this the controller holds the chip
-# awake instead (a lock of its own, "btLS").
+# awake instead (a lock of its own, "btLS"). ESP-IDF holds the crystal from
+# the controller's init to its deinit, so "switched off" has to be the
+# controller shut down (main/ble_kbd.c), not only no link and no advertising.
 CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP=y
 
 # Wi-Fi's power saving next to Bluetooth. With Bluetooth up the station

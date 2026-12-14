@@ -259,6 +259,27 @@ describe('home network', () => {
     await untilVisible('#sf');
   });
 
+  test('Bluetooth that did not start says so, offers no pairing, and is asked again', async () => {
+    await unlock();
+    await device(LAN, '/__device/bt-failed');
+    await open(LAN);
+    await untilText('#bs', 'Bluetooth didn’t start. If it stays like this, switch the device off and on.');
+    expect(await prop<boolean>('#bo', 'checked')).toBe(true);
+    expect(await prop<boolean>('#bp', 'disabled')).toBe(true);
+    // The pairing is still the device's: forgetting it works with the radio down
+    expect(await prop<boolean>('#bf', 'disabled')).toBe(false);
+    // Not connected, so the page keeps asking, and shows the link when the device has it after all
+    const n = posts.length;
+    await Bun.sleep(3500);
+    expect(posts.length).toBeGreaterThan(n);
+    expect(posts[posts.length - 1]).toEqual({ path: '/bt', body: `do=status&pin=${PIN}` });
+    // Off and on again: a new start, which works
+    await page.click('#bo');
+    await untilText('#bs', 'Off. Typing goes over USB.');
+    await page.click('#bo');
+    await untilText('#bs', 'Connected.');
+  });
+
   // Three answers the page must not act on, fixed in this rewrite (the old page acted on them): not with E2E_ROOT.
   const fixed = test.skipIf(!!process.env.E2E_ROOT);
 

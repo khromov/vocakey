@@ -7,7 +7,8 @@
 //                      transcribing, typing, sending, notready, error (ui state -1 or real — the real one)
 //   ui setup 0|1|3     the setup screen down / up / up with Back       ui pending 0|1   a dictation waits for Send
 //   ui wifi 0|1        on a network (the status icon, "Ready", the Wi-Fi pages)
-//   ui ble 0..2        Bluetooth off / pairing / connected              ui bonded 0|1    a computer is paired
+//   ui ble 0..3        Bluetooth off / pairing / connected / switched on and it didn't start (ble_kbd_status_t)
+//   ui bonded 0|1      a computer is paired
 //   ui host 0..2       where typing goes: none, USB, Bluetooth          ui usb 0|1       USB power
 //   ui level N         the microphone, 0..100       ui voice SEED|off   a voice in it: syllables, words, pauses
 //   ui clip MS|auto    the recording's length (auto — counted from when the state turned to listening)

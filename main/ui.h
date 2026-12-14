@@ -73,8 +73,8 @@ void ui_full_speed(void);
 void ui_set_wifi(bool connected);
 void ui_set_usb(bool connected);
 
-/* Bluetooth: 0 = off / no host, 1 = pairing open, 2 = a paired host connected
- * (ble_kbd_status_t's values). */
+/* Bluetooth: 0 = off / no host, 1 = pairing open, 2 = a paired host connected,
+ * 3 = switched on and it did not start (ble_kbd_status_t's values). */
 void ui_set_ble(int status);
 
 /* Turns the picture and the touch screen upside down. It lands on the next
