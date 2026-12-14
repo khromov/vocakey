@@ -443,9 +443,18 @@ that, file by file, in CI and again inside the image:
   `web/src/instrumentation.server.ts` (the file SvelteKit runs before the server starts), and adds `no-cache` to
   whatever does not say otherwise, and `charset=utf-8` to every text type. A new adapter-bun that hands Bun its files
   another way would lose that without a word: `check-server.ts` is what says so.
-- The front serves the firmware itself, from `build/client/firmware/` as it is when the server starts. The adapter's
-  table of files is made at build time, CI adds the firmware afterwards, and the adapter compresses no `.bin`:
-  `web/scripts/compress.ts` makes the firmware's `.gz` and `.br` copies, in the image's build.
+- The front serves the firmware itself: the files that are in `build/client/firmware/` when the server starts, hashed
+  then. The adapter's table of files is made at build time, CI adds the firmware afterwards, and the adapter
+  compresses no `.bin`: `web/scripts/compress.ts` makes the firmware's `.gz` and `.br` copies, in the image's build.
+  Bun opens a file again when it sends it, so the front looks at the file at every request: its ETag (a hash of its
+  content, taken again when the file has changed) and Last-Modified follow the file as it is when the request comes.
+  A copy goes only if, unpacked when the server starts, it is the file as it is then, and only while it and its
+  file are both as they were then. Once either has changed, the file goes alone until the server restarts: a file's
+  time can be set back (`cp -p`, `rsync -a`, tar), so its time never says what a copy is a copy of. Keep the bytes in `Bun.file`: Bun answers a Range request with 206
+  for a file, and with the whole body for bytes in memory. A file that cannot be read is logged by name and answered
+  as one that is not there; the others are served. Every GET and HEAD under `firmware/` is the front's to answer, a
+  404 included: the adapter's own lookup has whatever firmware was in `static/` when the site was built, as it was
+  then.
 - `/docs/hardware` goes to `/docs/hardware/` by a path alone (`./hardware/`), never by a URL with this server's own
   scheme and port, which would leave https. The pages' links are relative (`paths.relative`), so they need that slash.
 - Only what the built server loads when it runs is in `dependencies`; the image installs those and nothing else. What
