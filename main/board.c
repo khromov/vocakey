@@ -23,15 +23,21 @@ static const char *TAG = "board";
 #define I2S_DIN   10 /* microphone -> codec ADC -> ESP32 */
 
 /* The NS4150B speaker amplifier's enable line, active high. The codec driver
- * raises it when it opens the DAC; after that only board_audio_sleep() and
- * board_audio_wake() drive it, and nothing else may. */
+ * raises it when it opens the DAC; after that only board_audio_sleep(),
+ * board_audio_wake() and board_audio_amp() drive it, and nothing else may. */
 #define PA_ENABLE_GPIO 46
 
-/* From its enable going high until the amplifier passes sound. Measured on
- * the board with the microphone: a tone that would sound 110-148 ms after the
- * enable is not heard at all, one at 140-178 ms is heard from 160 ms on, one
- * from 160 ms is whole. With a margin. */
-#define AMP_START_US 180000
+/* From its enable going high until the amplifier passes sound. It is the
+ * NS4150B's own start-up, silent and then all at once: its datasheet gives
+ * 120 ms. Measured on the board with the microphone, a tone already playing
+ * through the DAC when the enable goes high is heard from 157.4-159.2 ms on,
+ * at full level from the first 5 ms (14 starts), the same whether the
+ * amplifier had been off for 20 ms or 10 s. Neither the codec nor its driver
+ * adds to it: with the amplifier on, a tone written right behind the codec's
+ * wake plays in full. A tone written here starts within one DMA buffer, and
+ * its envelope is near silence for its first milliseconds: 165 ms leaves
+ * 6 ms over the latest start seen. */
+#define AMP_START_US 165000
 
 /* The amplifier runs from 5 V and the codec's DAC from 3.3 V. esp_codec_dev
  * turns these into a fixed hardware gain (20*log10(3.3/5) = -3.6 dB) that it
@@ -62,6 +68,9 @@ static miclock_t s_miclock;
  * written by whoever puts the path to sleep or wakes it; 64-bit, so under the
  * same lock. */
 static int64_t s_amp_ready_us; /* the amplifier passes sound from here on */
+/* The amplifier's enable is high (the driver raised it when it opened the DAC). Written by whoever puts the path to
+ * sleep or wakes it, read by anyone (board_amp_on()): with the atomics. */
+static bool s_amp_on = true;
 static int64_t s_adc_on_us;    /* board_audio_wake() last powered the ADC up; 0: up since boot */
 
 static bool on_rx_done(i2s_chan_handle_t chan, i2s_event_data_t *event, void *ctx)
@@ -411,6 +420,7 @@ static bool codec_standby(void)
     return true;
 }
 
+/* Switched on, it starts from the beginning: a tone has to wait for it. */
 static void amp_enable(bool on)
 {
     (void)gpio_set_level(PA_ENABLE_GPIO, on ? 1 : 0);
@@ -420,9 +430,10 @@ static void amp_enable(bool on)
         s_amp_ready_us = ready_us;
         portEXIT_CRITICAL(&s_rx_lock);
     }
+    __atomic_store_n(&s_amp_on, on, __ATOMIC_SEQ_CST);
 }
 
-esp_err_t board_audio_sleep(void)
+esp_err_t board_audio_sleep(bool amp_off)
 {
     if (s_asleep) {
         return ESP_OK;
@@ -458,14 +469,14 @@ esp_err_t board_audio_sleep(void)
     (void)i2s_channel_disable(s_rx);
     (void)i2s_channel_disable(s_tx);
     s_rx_on = s_tx_on = false;
-#if !CONFIG_VOCAKEY_DARK_AMP_OFF
-    /* The amplifier back on. Off, the first tone after a wake could not sound
-     * for AMP_START_US: a press out of the dark would get its tone, and its
-     * recording its start, that much later. It went down with the DAC, which
-     * hides whatever the DAC's power-down puts on its output, and it starts
-     * again now, with nothing to play. */
-    amp_enable(true);
-#endif
+    /* The amplifier back on, unless it is to sleep too. Off, the first tone
+     * after a wake cannot sound for AMP_START_US: a press out of the dark gets
+     * its tone, and its recording its start, that much later. It went down
+     * with the DAC, which hides whatever the DAC's power-down puts on its
+     * output, and it starts again now, with nothing to play. */
+    if (!amp_off) {
+        amp_enable(true);
+    }
     s_asleep = true;
     return ESP_OK;
 }
@@ -496,15 +507,20 @@ esp_err_t board_audio_wake(void)
     ESP_RETURN_ON_ERROR(err, TAG, "I2S%d did not start again", (int)I2S_PORT);
     s_tx_on = true;
 
+    /* The amplifier first, if it slept too: its 160 ms start from here, not
+     * from behind the codec's 5 ms. It is silent while it starts, so the DAC
+     * coming up meanwhile cannot be heard; the driver's own order (behind
+     * the DAC, before its mute comes off) only needs the mute to come off
+     * last, which it still does. */
+    const bool amp_was_on = board_amp_on();
+    if (!amp_was_on) {
+        amp_enable(true);
+    }
+
     /* The chip as it was (CODEC_KEPT). */
     bool up = true;
     int64_t adc_on_us = 0;
     for (size_t i = 0; i < CODEC_KEPT_N && up; i++) {
-#if CONFIG_VOCAKEY_DARK_AMP_OFF
-        if (CODEC_KEPT[i] == CODEC_DAC_MUTE) {
-            amp_enable(true); /* it slept too: as the driver starts the DAC, enabled before the mute comes off */
-        }
-#endif
         up = codec_write(CODEC_KEPT[i], s_codec_was[i]);
         if (CODEC_KEPT[i] == CODEC_ANALOG) {
             adc_on_us = esp_timer_get_time();
@@ -528,9 +544,9 @@ esp_err_t board_audio_wake(void)
          * call starts from the beginning. */
         ESP_LOGE(TAG, "the audio path did not wake: the codec or I2S%d did not answer", (int)I2S_PORT);
         (void)codec_standby();
-#if CONFIG_VOCAKEY_DARK_AMP_OFF
-        amp_enable(false);
-#endif
+        if (!amp_was_on) {
+            amp_enable(false);
+        }
         (void)i2s_channel_disable(s_tx);
         s_tx_on = false;
         return ESP_FAIL;
@@ -539,6 +555,17 @@ esp_err_t board_audio_wake(void)
     s_asleep = false;
     return ESP_OK;
 }
+
+esp_err_t board_audio_amp(bool on)
+{
+    ESP_RETURN_ON_FALSE(s_asleep, ESP_ERR_INVALID_STATE, TAG, "the audio path is up: the amplifier is its own");
+    if (on != board_amp_on()) {
+        amp_enable(on);
+    }
+    return ESP_OK;
+}
+
+bool board_amp_on(void) { return __atomic_load_n(&s_amp_on, __ATOMIC_SEQ_CST); }
 
 int64_t board_amp_ready_us(void)
 {

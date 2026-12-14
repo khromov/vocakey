@@ -93,6 +93,8 @@ static SemaphoreHandle_t s_path_lock;
  * every read and by diagnostics.c on the other core: with the atomics. */
 static bool s_path_up = true;
 static volatile bool s_dark;
+static volatile bool s_quiet;    /* audio_capture_quiet(): the amplifier may sleep with the path */
+static volatile bool s_amp_kept; /* a bring-up build's `sleep amp 0`: it may not, quiet or not */
 static volatile int s_woke_us = -1; /* what the last wake took, until the capture task has logged it */
 /* A sleep that could not start (the codec did not answer) is not tried again
  * before this: the capture task would otherwise try at every read. Its own. */
@@ -107,7 +109,7 @@ static bool path_up(void) { return __atomic_load_n(&s_path_up, __ATOMIC_SEQ_CST)
  * tones do. */
 static audiopath_want_t path_want(void)
 {
-    audiopath_want_t w = {.dark = s_dark, .recording = s_recording, .tone = false};
+    audiopath_want_t w = {.dark = s_dark, .recording = s_recording, .tone = false, .quiet = s_quiet && !s_amp_kept};
     w.tone = w.dark && !w.recording && !beeper_quiet();
     return w;
 }
@@ -136,7 +138,7 @@ static bool path_wake(void)
 static bool path_ready(void)
 {
     audiopath_want_t want = path_want();
-    audiopath_do_t todo   = audiopath_next(path_up(), &want);
+    audiopath_do_t todo   = audiopath_next(path_up(), board_amp_on(), &want);
     if (todo == AUDIOPATH_READ ||
         (todo == AUDIOPATH_SLEEP && esp_timer_get_time() < s_sleep_after_us)) {
         return true; /* lit or dimmed: two flags */
@@ -145,18 +147,22 @@ static bool path_ready(void)
      * path up, and the beeper task may have just woken it. */
     xSemaphoreTake(s_path_lock, portMAX_DELAY);
     want = path_want();
-    todo = audiopath_next(path_up(), &want);
+    todo = audiopath_next(path_up(), board_amp_on(), &want);
+    const bool amp_off = audiopath_amp_off(&want);
     bool done = true;
     if (todo == AUDIOPATH_SLEEP) {
-        done = board_audio_sleep() == ESP_OK;
+        done = board_audio_sleep(amp_off) == ESP_OK;
         if (done) {
             __atomic_store_n(&s_path_up, false, __ATOMIC_SEQ_CST);
             s_live_peak = 0;
             ui_set_level(0);
-            ESP_LOGD(TAG, "the screen is dark: codec and I2S off");
+            ESP_LOGD(TAG, "the screen is dark: codec and I2S off, the amplifier %s", amp_off ? "off" : "on");
         }
     } else if (todo == AUDIOPATH_WAKE) {
         done = path_wake();
+    } else if (todo == AUDIOPATH_AMP) {
+        (void)board_audio_amp(!amp_off); /* asleep, under the lock: it cannot fail */
+        ESP_LOGD(TAG, "the amplifier %s in the dark", amp_off ? "off" : "on");
     }
     xSemaphoreGive(s_path_lock);
 
@@ -175,8 +181,10 @@ static bool path_ready(void)
             return false;
         }
         break;
+    case AUDIOPATH_AMP:
+        return false; /* and the next look waits */
     case AUDIOPATH_WAIT:
-        /* audio_capture_dark(false), audio_record_begin() or a tone's audio_path_wake() */
+        /* audio_capture_dark(false), audio_capture_quiet(), audio_record_begin() or a tone's audio_path_wake() */
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         return false;
     }
@@ -198,6 +206,24 @@ void audio_capture_dark(bool dark)
         xTaskNotifyGive(s_task);
     }
 }
+
+void audio_capture_quiet(bool quiet)
+{
+    s_quiet = quiet;
+    if (s_task != NULL) {
+        xTaskNotifyGive(s_task); /* asleep, it waits: the amplifier follows at once */
+    }
+}
+
+#if !CONFIG_VOCAKEY_ENABLE_HID
+void audio_capture_amp_kept(bool kept)
+{
+    s_amp_kept = kept;
+    if (s_task != NULL) {
+        xTaskNotifyGive(s_task);
+    }
+}
+#endif
 
 bool audio_path_wake(void)
 {

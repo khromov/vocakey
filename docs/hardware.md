@@ -216,21 +216,39 @@ at 100 kHz. A BOOT press out of the dark therefore gets its tone and starts
 its recording 5 ms later than under a lit screen (the clip begins 112 ms after
 the press instead of 108: when the tone that was really played has died away,
 `core/tonegate.h`). Whether the path should be up is `core/audiopath.c`'s
-answer. The touch chip, if no finger woke it, is brought out
+answer. In the quiet (Battery saver on, no computer on USB: the next section)
+the speaker's amplifier has slept with the path, and the press waits for it
+too (below). The touch chip, if no finger woke it, is brought out
 of its scan by its reset pin, 170 ms during which the screen is already lit.
 
 **What stays on, and why** (all measured on the board with its own
-microphone, 8 December 2026):
+microphone, 8 and 12 December 2026):
 
-- **The speaker's amplifier (NS4150B).** It takes 160 ms from its enable to
-  its first sound: with it switched off in the dark, the tone of a press out of
-  the dark, and the recording behind it, would come that much later. Its
-  enable goes low while the codec powers down and straight back up. About
-  3–4 mA by its datasheet: the price of a tone that is on time.
-  `CONFIG_VOCAKEY_DARK_AMP_OFF` switches it off with the codec instead, for
-  whoever prefers the milliamps: the tone of a press out of the dark then
-  comes about 195 ms after the press instead of 15, and its recording begins
-  292 ms after it instead of 112.
+- **The speaker's amplifier (NS4150B), except in the quiet.** It takes
+  158 ms from its enable to its first sound, so switched off it holds back the
+  tone of a press out of the dark, and the recording that starts when that
+  tone has died away. Out of the quiet (Battery saver off, or a computer on
+  USB, which powers the board itself) its enable goes low while the codec
+  powers down and straight back up: about 3–4 mA by its datasheet, the price
+  of a tone that is on time. In the quiet it sleeps with the codec, which
+  saves about 15 mW at the cable (0.085 → 0.070 W, the medians of four
+  interleaved four-minute windows each), and the path's wake starts it first,
+  before the codec's registers: a press out of the quiet gets its tone about
+  187 ms after BOOT closes instead of 25, and its recording begins 280 ms
+  after it instead of 122 (below). A quiet that begins or ends while the
+  path sleeps switches it there and then: plugged into a computer in the
+  dark, it starts again before anything asks for a tone (`core/audiopath.c`,
+  `AUDIOPATH_AMP`).
+  - **Where the 158 ms come from: the NS4150B's own start-up**, silent and then
+    all at once (its datasheet gives 120 ms). With a tone already playing
+    through the DAC when the enable goes high, the microphone hears it from
+    157.4–159.2 ms on, at full level within the first 5 ms, in 14 starts,
+    whether the amplifier had been off for 20 ms or 10 s. Neither the codec nor
+    its driver adds to it: `esp_codec_dev` only writes the pin, and with the
+    amplifier on, a tone written right behind the codec's wake plays in full.
+    The beeper waits `AMP_START_US`, 165 ms (180 before this was measured),
+    for a tone written then starts within one DMA buffer and its envelope is
+    near silence for its first milliseconds.
 - **ALDO1**, the codec's analog rail and the microphone's supply. With the
   rail cut for a minute, the microphone came back 700 counts off its level
   100 ms after the wake and still 370 off at 120 ms; with it left on, 130 and
@@ -576,10 +594,13 @@ no task is due for 8 ms and nobody holds a power-management lock:
   of a sleep: 5.6–6.1 ms). A press's tone and recording, begun out of a
   sleep, come as out of the dark before: the tone 20–45 ms after the press,
   the clip as long to a sample as one begun awake, which starts 112 ms after
-  the press, and no microphone buffer dropped. With the amplifier set to
-  sleep too (`CONFIG_VOCAKEY_DARK_AMP_OFF`) its pin is low through the
-  sleeps, the tone comes at 205–230 ms and the clip 180 ms later than
-  without, at 292 ms, as that setting has them awake.
+  the press, and no microphone buffer dropped. The amplifier sleeps too
+  (above), so its pin is low through the sleeps, and a press out of them gets
+  its tone 187–188 ms after the pin goes low and its clip from 280–281 ms on
+  (272 ms after the recording began), against 23–28 and 121–122 (113) with
+  the amplifier kept on: six presses and four, the same timer, no microphone
+  buffer dropped. Its enable goes high 5.5–6.4 ms after the pin goes low, as
+  the wake begins.
 - **A touch**, by the touch chip's interrupt line (GPIO21). ESP-IDF wakes on a
   level only, and a pin's interrupt then goes by that level too: taken once
   per report, in Halo, and re-armed by its touch task. The chip's pulse is
@@ -611,7 +632,7 @@ wired pin keeps in the sleep what it has awake (`board_sleep_pins()`):
 
 | Pins | In the sleep |
 |---|---|
-| 46, the amplifier's enable | driven, as `board_audio_sleep()` left it: high, or low with `CONFIG_VOCAKEY_DARK_AMP_OFF` |
+| 46, the amplifier's enable | driven, as `board_audio_sleep()` left it: low in the quiet |
 | 14, 15, I²C | high, on the board's pull-ups and the chip's |
 | 4–7, 11, 12, the panel's bus and chip select | driven: chip select high, the panel not selected |
 | 13, the panel's TE | an input; the sleeping panel holds it low |

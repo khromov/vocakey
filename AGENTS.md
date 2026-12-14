@@ -154,7 +154,8 @@ root. A patch that stops applying fails the build and names itself.
    `beeper.c` played each tone and when I2S finished each microphone buffer. While the screen is dark the codec
    and I2S are off (`audio_capture_dark()`, `board_audio_sleep()`); a tone or a recording wakes them in about
    5 ms, on the beeper's or the capture task, never on Halo's frame task. Whether the path should be up is
-   `core/audiopath.c`'s answer. `docs/hardware.md` has what stays on and why, measured.
+   `core/audiopath.c`'s answer, and so is whether the speaker's amplifier sleeps with them (in the quiet only).
+   `docs/hardware.md` has what stays on and why, measured.
 2. `stt_client.c` streams a multipart body (`core/wav.c`, `core/multipart.c`) straight from PSRAM without copying.
    It asks for `response_format=json` (OpenAI's gpt-4o transcribe models accept nothing else), and
    `core/sttresp.c` takes the `text` member out of the answer; a plain-text answer is taken as is.
@@ -219,6 +220,9 @@ root. A patch that stops applying fails the build and names itself.
   is off) and answers again by itself: wait it out. `sleep` says what the gate holds and how much the chip slept.
   `sleep saver 1` switches Battery saver on for the gate alone, with nothing stored, to measure on a device whose
   setting is off; `ui saver 0|1` stores it as the switch on the device does.
+- In the quiet the speaker's amplifier sleeps with the audio path (`core/audiopath.c`), and a press out of it waits
+  `AMP_START_US` (board.c) for its tone, and its clip with it. Anywhere else it stays on in the dark. `sleep amp 0`
+  keeps it on in the quiet too, to measure.
 
 ### Keyboard layouts are generated, never written from memory
 

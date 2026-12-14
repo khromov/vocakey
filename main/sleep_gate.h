@@ -15,9 +15,10 @@
  * before it could sleep.
  *
  * The same decision, without the button, is "quiet": for as long as it holds
- * the firmware's own loops stop polling (each is told through a call below)
- * and the two pins that must end a sleep are armed, BOOT and the touch chip's
- * interrupt. PWR has no pin: the power chip is asked five times a second
+ * the firmware's own loops stop polling (each is told through a call below),
+ * the two pins that must end a sleep are armed, BOOT and the touch chip's
+ * interrupt, and the speaker's amplifier sleeps with the audio path
+ * (audio_capture_quiet()). PWR has no pin: the power chip is asked five times a second
  * (QUIET_PWR_POLL_MS, ui.cpp).
  *
  * The CPU's clock stays Halo's to switch (components/halo/shim): ESP-IDF's

@@ -130,7 +130,7 @@ over Bluetooth instead of 16.8 (a test build with every report zeroed). For T1/T
 scratch editor focused; check the typed text character for character. The USB numbers need a shipping build, which
 has no console input: there, use M4 in `PERF_REPORT.md` (a real dictation's log), as below.
 
-### `sleep`, `sleep window S`, `sleep saver 0|1`, `sleep locks` (bring-up builds)
+### `sleep`, `sleep window S`, `sleep saver 0|1`, `sleep amp 0|1`, `sleep locks` (bring-up builds)
 
 The chip's light sleep while the screen is dark (`main/sleep_gate.h`), which happens only with Battery saver
 switched on: a setting, off by default. A computer on the USB cable keeps the chip awake too, and a bring-up build
@@ -145,10 +145,14 @@ takes any cable with power for its console's computer, so by itself a board on t
   the store is written and the state machine told, and the screens hear of it as they do after such a save. Begun
   before a `sleep window`, it is a change that arrives in the dark. It is dropped if demo mode has begun by then.
   Put the device's setting back after either.
+- `sleep amp 0` keeps the speaker's amplifier on in the quiet, as it is everywhere else; `sleep amp 1` lets it
+  sleep with the audio path again, as the firmware has it (and at every start). Nothing is stored. It is how to
+  measure what the amplifier costs in one boot: interleave windows of each.
 - `sleep` prints what the gate holds and why (`Battery saver is off`, `a computer on USB`, `the screen is lit`,
   `may sleep`), and since the last `sleep`: the naps, their mean length, the share of the time asleep, how many
   sleeps the chip refused, how many a pin ended, how far the tick count ran ahead of the clock, and the levels of
-  BOOT, the panel's TE and the touch chip's interrupt.
+  BOOT, the panel's TE, the touch chip's interrupt and the amplifier's enable. With the console's cable taken for
+  a computer's the board is not quiet, so the amplifier reads on (1) there: it is off only inside a window.
 - `sleep window S` takes the console's own cable for a charger's for S seconds: with Battery saver on and the screen
   dark (`ui dim`, or its own time) the chip then sleeps. The console's USB pad is off for that long, so the port is
   silent: the computer keeps it, and it answers again when the window is over. (Left alone, light sleep switches

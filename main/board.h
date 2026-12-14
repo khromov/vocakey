@@ -95,8 +95,9 @@ esp_codec_dev_handle_t board_codec_speaker(void);
  * 100 ms after the wake and 370 off at 120 ms, against 130 and 45 with it
  * left on (the capsule and its coupling settle again), for a rail that
  * carries next to nothing while the chip is in standby. The speaker's
- * amplifier stays enabled too, unless CONFIG_VOCAKEY_DARK_AMP_OFF says
- * otherwise: it takes 160 ms to start (board.c).
+ * amplifier sleeps too if `amp_off`, and is started again otherwise: it takes
+ * 160 ms to start (board.c), and whoever wants a tone then has to wait for it
+ * (board_amp_ready_us()). The caller decides (core/audiopath.h).
  *
  * board_audio_sleep() returns ESP_OK with the path asleep. If the chip did
  * not take all of its standby it is asleep all the same, its clocks stopped,
@@ -105,8 +106,10 @@ esp_codec_dev_handle_t board_codec_speaker(void);
  *
  * board_audio_wake() takes about 5 ms, nearly all of it thirteen register
  * writes to the codec at 100 kHz, and returns ESP_OK with the path up: the
- * chip as it was before the sleep, register for register. The speaker plays a
- * tone written right behind it in full. The microphone's first 20 ms are the
+ * chip as it was before the sleep, register for register, and the amplifier
+ * on. The speaker plays a tone written right behind it in full, if the
+ * amplifier was on; if it slept too, the wake starts it first, and a tone has
+ * to wait for board_amp_ready_us(). The microphone's first 20 ms are the
  * ADC coming up (clicks of a fifth of full scale), and its level then sits
  * about 1200 counts low and comes back over 130 ms: within 600 after 60 ms,
  * 120 after 100 ms, 40 after 120 ms. An error means the path is asleep still,
@@ -115,13 +118,23 @@ esp_codec_dev_handle_t board_codec_speaker(void);
  *
  * Every transfer to the chip is tried three times before it counts as
  * failed. Both calls are harmless when there is nothing to do. */
-esp_err_t board_audio_sleep(void);
+esp_err_t board_audio_sleep(bool amp_off);
 esp_err_t board_audio_wake(void);
 
+/* While the path is asleep: the amplifier on (started again from the
+ * beginning) or off, for a quiet that began or ended meanwhile. By the caller
+ * of the two above, under the same rule; ESP_ERR_INVALID_STATE with the path
+ * up, which always has it on. */
+esp_err_t board_audio_amp(bool on);
+
+/* Whether the amplifier's enable is high. Safe from any task. */
+bool board_amp_on(void);
+
 /* When the speaker's amplifier passes sound, on the esp_timer clock: in the
- * past, except for a moment after board_audio_sleep(), which starts it again
- * (with CONFIG_VOCAKEY_DARK_AMP_OFF: after board_audio_wake(), which then
- * does). A tone written before it would not be heard. Safe from any task. */
+ * past, except for a moment after it was started again: by
+ * board_audio_sleep() without `amp_off`, by board_audio_wake() if it slept
+ * too, or by board_audio_amp(). A tone written before it would not be heard.
+ * Safe from any task. */
 int64_t board_amp_ready_us(void);
 
 /* When board_audio_wake() last powered the ADC up, on the esp_timer clock; 0

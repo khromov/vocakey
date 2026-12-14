@@ -7,16 +7,30 @@ static audiopath_want_t want(bool dark, bool recording, bool tone)
     return w;
 }
 
+/* The same in the quiet: Battery saver on, dark, no computer on USB. */
+static audiopath_want_t quiet(bool recording, bool tone)
+{
+    audiopath_want_t w = {.dark = true, .recording = recording, .tone = tone, .quiet = true};
+    return w;
+}
+
 /* The capture task's loop, with a path that does what it is told: a sleep
- * always ends asleep, a wake comes up unless `wake_fails`. Returns what the
- * loop did, and leaves *up as the path then is. */
+ * always ends asleep, with the amplifier as audiopath_amp_off() says; a wake
+ * comes up, the amplifier with it, unless `wake_fails`, which leaves both as
+ * they were (main/board.c). Returns what the loop did, and leaves *up and
+ * *amp as the path then is. */
+static bool s_amp = true;
 static audiopath_do_t turn(bool *up, audiopath_want_t w, bool wake_fails)
 {
-    const audiopath_do_t d = audiopath_next(*up, &w);
+    const audiopath_do_t d = audiopath_next(*up, s_amp, &w);
     if (d == AUDIOPATH_SLEEP) {
-        *up = false;
+        *up   = false;
+        s_amp = !audiopath_amp_off(&w);
     } else if (d == AUDIOPATH_WAKE && !wake_fails) {
-        *up = true;
+        *up   = true;
+        s_amp = true;
+    } else if (d == AUDIOPATH_AMP) {
+        s_amp = !s_amp;
     }
     return d;
 }
@@ -28,12 +42,19 @@ TEST_MAIN("audiopath", {
         CHECK_EQ_INT(audiopath_idle(&w), i == 4);
     }
 
-    /* --- the whole table: up or asleep, against what is wanted --- */
-    for (int i = 0; i < 8; i++) {
-        const audiopath_want_t w = want(i & 4, i & 2, i & 1);
-        const bool idle = i == 4;
-        CHECK_EQ_INT(audiopath_next(true, &w), idle ? AUDIOPATH_SLEEP : AUDIOPATH_READ);
-        CHECK_EQ_INT(audiopath_next(false, &w), idle ? AUDIOPATH_WAIT : AUDIOPATH_WAKE);
+    /* --- the whole table: up or asleep, the amplifier on or off, against what is wanted --- */
+    for (int i = 0; i < 16; i++) {
+        audiopath_want_t w = want(i & 4, i & 2, i & 1);
+        w.quiet         = i & 8;
+        const bool idle = (i & 7) == 4;
+        /* the amplifier sleeps only in the quiet; a quiet with the screen lit is no quiet (it cannot happen) */
+        const bool off = (i & 8) && (i & 4);
+        CHECK_EQ_INT(audiopath_amp_off(&w), off);
+        for (int amp = 0; amp < 2; amp++) {
+            CHECK_EQ_INT(audiopath_next(true, amp, &w), idle ? AUDIOPATH_SLEEP : AUDIOPATH_READ);
+            CHECK_EQ_INT(audiopath_next(false, amp, &w),
+                         !idle ? AUDIOPATH_WAKE : (bool)amp == off ? AUDIOPATH_AMP : AUDIOPATH_WAIT);
+        }
     }
 
     /* --- lit or dimmed: it reads, whatever else goes on, and never sleeps --- */
@@ -90,6 +111,52 @@ TEST_MAIN("audiopath", {
     /* The screen lit meanwhile: wanted again, tone or no tone. */
     CHECK_EQ_INT(turn(&up, want(false, false, false), false), AUDIOPATH_WAKE);
     CHECK(up);
+
+    /* --- the amplifier: on through every dark above, as Battery saver off and a computer on USB have it --- */
+    CHECK(s_amp);
+
+    /* --- the quiet: the amplifier sleeps with the path, and wakes with it --- */
+    up = true;
+    CHECK_EQ_INT(turn(&up, quiet(false, false), false), AUDIOPATH_SLEEP);
+    CHECK(!up && !s_amp);
+    CHECK_EQ_INT(turn(&up, quiet(false, false), false), AUDIOPATH_WAIT);
+    /* a BOOT press: its tone wakes both (and waits for the amplifier, main/beeper.c) */
+    CHECK_EQ_INT(turn(&up, quiet(false, true), false), AUDIOPATH_WAKE);
+    CHECK(up && s_amp);
+    CHECK_EQ_INT(turn(&up, quiet(true, true), false), AUDIOPATH_READ);
+    /* a tone that lit nothing, over: asleep again, the amplifier with it */
+    CHECK_EQ_INT(turn(&up, quiet(false, false), false), AUDIOPATH_SLEEP);
+    CHECK(!up && !s_amp);
+
+    /* --- the screen went dark before the quiet began (the gate hears of it a moment later): the path sleeps with the
+     * amplifier on, and the quiet then takes it off --- */
+    up = true;
+    CHECK_EQ_INT(turn(&up, want(true, false, false), false), AUDIOPATH_SLEEP);
+    CHECK(!up && s_amp);
+    CHECK_EQ_INT(turn(&up, quiet(false, false), false), AUDIOPATH_AMP);
+    CHECK(!up && !s_amp);
+    CHECK_EQ_INT(turn(&up, quiet(false, false), false), AUDIOPATH_WAIT);
+
+    /* --- a computer plugged in, in the dark: the quiet ends, and the amplifier starts again with the path asleep,
+     * so that the next tone is on time; let go of, it goes off again --- */
+    CHECK_EQ_INT(turn(&up, want(true, false, false), false), AUDIOPATH_AMP);
+    CHECK(!up && s_amp);
+    CHECK_EQ_INT(turn(&up, want(true, false, false), false), AUDIOPATH_WAIT);
+    CHECK_EQ_INT(turn(&up, quiet(false, false), false), AUDIOPATH_AMP);
+    CHECK(!up && !s_amp);
+
+    /* --- the screen lit: the path wakes, the amplifier with it --- */
+    CHECK_EQ_INT(turn(&up, want(false, false, false), false), AUDIOPATH_WAKE);
+    CHECK(up && s_amp);
+
+    /* --- a wake that fails leaves the amplifier off as it found it, and a quiet that ends meanwhile still has it
+     * switched on --- */
+    CHECK_EQ_INT(turn(&up, quiet(false, false), false), AUDIOPATH_SLEEP);
+    CHECK_EQ_INT(turn(&up, quiet(false, true), true), AUDIOPATH_WAKE);
+    CHECK(!up && !s_amp);
+    CHECK_EQ_INT(turn(&up, quiet(false, false), true), AUDIOPATH_WAIT);
+    CHECK_EQ_INT(turn(&up, want(true, false, false), true), AUDIOPATH_AMP);
+    CHECK(!up && s_amp);
 
     /* --- what a recording may keep: from its start, but not before the ADC has settled --- */
     CHECK_EQ_INT(audiopath_keep_from_us(5000000, 0, 30000), 5000000);       /* up since boot */

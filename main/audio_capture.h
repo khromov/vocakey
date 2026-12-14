@@ -15,6 +15,7 @@
 
 #include "esp_err.h"
 #include "perf_bench.h"
+#include "sdkconfig.h"
 
 #define AUDIO_SAMPLE_RATE 16000
 #define AUDIO_BITS        16
@@ -72,8 +73,28 @@ esp_err_t audio_capture_apply_gain(void);
  * the press instead of 108, by when the microphone is within 60 counts of
  * its level. With the tones muted there is no tone to wait for, and the clip
  * starts once the ADC has come up, AUDIO_WAKE_SETTLE_MS after it was powered:
- * 33 ms after the press instead of at it. */
+ * 33 ms after the press instead of at it. That is out of the quiet; in it the
+ * speaker's amplifier has slept too (audio_capture_quiet()), and the tone,
+ * and the clip behind it, wait for it to start. */
 void audio_capture_dark(bool dark);
+
+/* The board is quiet (sleep_gate.h: Battery saver on, the screen dark, no
+ * computer on USB), or is no longer. From the sleep gate; returns at once.
+ *
+ * In the quiet the speaker's amplifier sleeps with the path, and the path's
+ * wake starts it again: a press out of the quiet gets its tone, and its
+ * recording its start, as much later as the amplifier takes to start
+ * (board.h). Out of it the amplifier stays on in the dark, as it always has.
+ * A quiet that begins or ends while the path sleeps switches the amplifier
+ * there and then (core/audiopath.h). */
+void audio_capture_quiet(bool quiet);
+
+#if !CONFIG_VOCAKEY_ENABLE_HID
+/* A bring-up build's `sleep amp 0|1`: the amplifier kept on in the quiet
+ * (true), or back to sleeping with the path. For measuring what it costs;
+ * nothing is stored, and a restart forgets it. */
+void audio_capture_amp_kept(bool kept);
+#endif
 
 /* For the beeper task, before it writes a tone: the audio path up, woken here
  * if it was asleep. False if it could not be woken: nothing can play. A tone

@@ -248,7 +248,10 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
   cable (on the battery or a charger). Wi-Fi and Bluetooth stay connected,
   and BOOT, a touch or PWR wake the device as before (PWR within a fifth of a
   second). Wi-Fi then listens to the network less often, so the settings page
-  can take a moment longer to open while the screen is off. If something
+  can take a moment longer to open while the screen is off. The speaker's
+  amplifier rests too, so BOOT's tone out of the black screen comes about a
+  sixth of a second later than usual, and the recording starts that much
+  later with it: start speaking after the tone, as always. If something
   doesn't work as expected, turn it off: the device then works as it did
   before.
 - **Orientation:** upright by default, with both buttons under your right
@@ -539,8 +542,8 @@ components/core/   pure C, no esp_* headers, host-testable
   devname.c        the device's name, VocaKey-A1B2: the hotspot's and the Bluetooth keyboard's
   cfgread.c        stored settings too long to read (other firmware's): never a default in their place
   audiopath.c      whether the codec and I2S should be up: asleep under a dark screen
+                   until a recording or a tone wants them; and the speaker's amplifier with them, in the quiet
   resetwhy.c       why the device last restarted, in words for the log and for About
-                   until a recording or a tone wants them
   dnsreply.c       captive-portal DNS; untrusted input, fuzzed
   wav.c  multipart.c  jsonesc.c
 

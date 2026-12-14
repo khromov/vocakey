@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "audio_capture.h"
+#include "board.h"
 #include "core/sleepgate.h"
 #include "driver/gpio.h"
 #include "esp_attr.h"
@@ -90,13 +92,14 @@ static void lock_sync(int64_t now)
     s.locked = !sleep;
 }
 
-/* Quiet, or no longer: the loops that poll, and the pins that wake. */
+/* Quiet, or no longer: the loops that poll, the pins that wake, and the speaker's amplifier. */
 static void quiet_set(bool quiet)
 {
     net_wifi_ps_quiet(quiet); /* Wi-Fi listens to fewer beacons; only noted here, the UI worker applies it (net_wifi.h) */
-    ui_quiet(quiet);        /* Halo's frames and its looks at the power chip, the touch pin, the UI worker */
-    hw_button_quiet(quiet); /* BOOT: by its interrupt instead of every 5 ms */
-    orient_quiet(quiet);    /* Automatic rotation: the accelerometer once a second */
+    ui_quiet(quiet);            /* Halo's frames and its looks at the power chip, the touch pin, the UI worker */
+    hw_button_quiet(quiet);     /* BOOT: by its interrupt instead of every 5 ms */
+    orient_quiet(quiet);        /* Automatic rotation: the accelerometer once a second */
+    audio_capture_quiet(quiet); /* the amplifier sleeps with the audio path (audio_capture.h) */
 }
 
 /* From a task: the quiet follows what the gate was told, and the lock
@@ -343,7 +346,9 @@ esp_err_t sleep_gate_init(void)
  *   sleep locks      ESP-IDF's table of power-management locks and the time spent in each mode
  *   sleep saver 0|1  Battery saver for the gate alone, as if the setting were that: nothing is stored, and the stored
  *                    one is back at the next save of the settings or restart. To measure the sleep on a device whose
- *                    setting is off (the default) and leave it so */
+ *                    setting is off (the default) and leave it so
+ *   sleep amp 0|1    the speaker's amplifier in the quiet: kept on (0), or asleep with the audio path as the firmware
+ *                    has it (1, and at every start). To measure what it costs; nothing is stored */
 void sleep_gate_command(const char *a)
 {
     static uint32_t naps0, refused0, gpio0, ticks0;
@@ -382,6 +387,20 @@ void sleep_gate_command(const char *a)
                *v == '1' ? "on" : "off");
         return;
     }
+    if (!strncmp(a, "amp", 3)) {
+        const char *v = a + 3;
+        while (*v == ' ') {
+            v++;
+        }
+        if (*v != '0' && *v != '1') {
+            printf("sleep: amp 0|1\n");
+            return;
+        }
+        audio_capture_amp_kept(*v == '0');
+        printf("sleep: the speaker's amplifier %s in the quiet, until a restart\n",
+               *v == '0' ? "kept on" : "asleep with the audio path");
+        return;
+    }
     if (!strncmp(a, "locks", 5)) {
 #if CONFIG_PM_PROFILING
         esp_pm_dump_locks(stdout);
@@ -412,9 +431,9 @@ void sleep_gate_command(const char *a)
     /* The tick count is stepped forward by each sleep's length, a little too far: how far it ran ahead of the clock.
      * And the inputs that matter to a sleep, as they are now: BOOT, the panel's TE, the touch chip's interrupt */
     const uint32_t ticks = xTaskGetTickCount();
-    printf("sleep: the tick count ran %+.2f %% against the clock; pins: BOOT %d, TE %d, touch %d\n",
+    printf("sleep: the tick count ran %+.2f %% against the clock; pins: BOOT %d, TE %d, touch %d; amplifier %d\n",
            now > at0 ? ((ticks - ticks0) * (1e6 / configTICK_RATE_HZ) / (double)(now - at0) - 1) * 100 : 0.0,
-           gpio_get_level(BOOT_GPIO), gpio_get_level(GPIO_NUM_13), gpio_get_level(GPIO_NUM_21));
+           gpio_get_level(BOOT_GPIO), gpio_get_level(GPIO_NUM_13), gpio_get_level(GPIO_NUM_21), (int)board_amp_on());
     naps0 = naps, refused0 = refused, gpio0 = gpio, asleep0 = asleep, at0 = now, ticks0 = ticks;
 }
 

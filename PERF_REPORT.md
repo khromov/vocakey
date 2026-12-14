@@ -195,6 +195,14 @@ Then shipping builds on a charger, 410 s each:
 
 `docs/hardware.md` has each in full.
 
+**The amplifier in the quiet (12 December 2026, the `dark-amp` draft).** #18 left the speaker's amplifier on in the
+dark, because it takes 160 ms to start and a press out of the dark would wait for it. While quiet (Battery saver on, the
+screen dark, no computer on USB) it now sleeps with the audio path: 14 mW less at the cable, 0.0847 → 0.0704 W (medians
+of four interleaved 240 s windows each, bring-up builds, one boot; the floor of the draw 15.7 mW lower). The cost: a
+press out of the quiet gets its tone about 187 ms after BOOT closes and its clip from 280 ms, against 25 and 122 with
+the amplifier kept on. The 160 ms are the NS4150B's own start-up, measured at 157.4–159.2 ms; the wait for it is 165 ms
+now, not 180. Out of the quiet nothing changes. `docs/hardware.md`, "What stays on, and why", has it in full.
+
 ## How this was made
 
 Six reviewers covered three areas, each area reviewed by one Claude Opus 5.5 agent and one Gemini 4 Neon agent
