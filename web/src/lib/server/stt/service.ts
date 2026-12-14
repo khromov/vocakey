@@ -9,13 +9,15 @@
 //    every early answer's is (handle()), for a minute at most.
 // 1. Not ready (the model is still loading): 503.
 // 2. Its address already has `perAddress` requests in flight, uploading, waiting or being transcribed: 429.
-// 3. The queue is full, `queueMax` recordings waiting and every slot at work: 503, at once, with the upload left
-//    unparsed.
+// 3. The queue is full, `queueMax` recordings waiting and every slot at work, or the uploads being read hold
+//    `maxUploadBytes` already, from every address together: 503, at once, with the upload left unparsed. An upload
+//    that would take them past it as it comes gets the same 503 then.
 // 4. The form: multipart with `file`, a PCM WAV (wav.ts), and optionally `language` and `response_format`. `model`,
 //    `prompt`, `temperature` and anything else are accepted and ignored (the firmware's `model` is `vocakey`: this
-//    server's own model, whatever it is). Not a WAV, a bad field, or more parts than
-//    any client sends: 400. Over `maxAudioSeconds` of audio, or an upload over `maxBodyBytes`, counted as it comes:
-//    413. Of the recording only the header is read here; the engine converts it, on its own threads.
+//    server's own model, whatever it is). Not a WAV, a bad field, a Content-Type whose boundary could be read more
+//    than one way (boundaryOf()), or more parts than any client sends: 400. Over `maxAudioSeconds` of audio, or an
+//    upload over `maxBodyBytes`, counted as it comes: 413. An upload still coming after `uploadSeconds`: 408. Of the
+//    recording only the header is read here; the engine converts it, on its own threads.
 // 5. Is there still a place? The queue may have filled while the upload came: 503 then. If not, the job is counted
 //    in that same step, with nothing awaited between the look and the count: requests whose uploads end together
 //    are let in one by one, and a burst gets the places there are and no more.
@@ -33,7 +35,7 @@
 // into the response and nowhere else; an address is remembered only while it has a request in flight. The log gets
 // counts and timings, summed over all requests, and never an address, a recording, a transcript or a header.
 
-import { ApiError, badRequest, busy, failed, noKey, notReady, tooLarge, tooLong, tooMany } from './errors.ts';
+import { ApiError, badRequest, busy, failed, noKey, notReady, tooLarge, tooLong, tooMany, tooSlow } from './errors.ts';
 import { acceptedKeys, Keys } from './key.ts';
 import { startQueue, type JobQueue } from './queue.ts';
 import { LANGUAGES, type Engine, type WavClip } from './types.ts';
@@ -52,6 +54,10 @@ export interface SttConfig {
 	maxBodyBytes: number;
 	/** An answer that was ready before its upload had come waits this many seconds at most for the rest of it. */
 	drainSeconds: number;
+	/** An upload has this many seconds to come, from the moment it is read. */
+	uploadSeconds: number;
+	/** Bytes of the uploads being read, held in memory at once, from every address together. */
+	maxUploadBytes: number;
 	/** The keys a request may carry, decoded (key.ts). */
 	keys: Uint8Array[];
 }
@@ -68,6 +74,14 @@ export const DEFAULTS: SttConfig = {
 	maxBodyBytes: 4 * 1024 * 1024,
 	// As long as a device waits for its answer at all (STT_TIMEOUT_MS)
 	drainSeconds: 60,
+	// The same: a device's upload takes some seconds (PERF_REPORT.md), and Bun's own idle timeout starts again at
+	// every byte, so without this an upload that trickled would be read, and what came of it held, for as long as it
+	// liked. Past it the upload is let go of and answered 408; the connection stays, as after drain()'s end
+	uploadSeconds: 60,
+	// An upload takes about 3.5 times its size at its peak, while it is read and taken apart (measured on Bun
+	// 1.4.5): 64 MiB of them, 16 recordings of 4 MiB at once, take some 220 MiB, in the process that also serves the
+	// site. Counted as they come, so a slow upload holds next to none of it
+	maxUploadBytes: 64 * 1024 * 1024,
 	keys: acceptedKeys(undefined)
 };
 
@@ -105,16 +119,21 @@ const GONE = Symbol('gone');
 export interface SttServiceOptions {
 	/** Where the lines for the log go. */
 	log?: (message: string) => void;
+	/** In place of queue.ts's: for the tests. */
+	startQueue?: typeof startQueue;
 }
 
 export class SttService {
 	readonly config: SttConfig;
 	readonly #log: (message: string) => void;
+	readonly #newQueue: typeof startQueue;
 	readonly #keys: Keys;
 	/** Every job that waits or runs, in the order they arrived. */
 	readonly #jobs = new Map<string, Job>();
 	/** Requests in flight, by address. An address with none is not in it. */
 	readonly #held = new Map<string, number>();
+	/** Bytes of the uploads being read now, from every address together: what has come of each. */
+	#uploadBytes = 0;
 	#queue: JobQueue | undefined;
 	#engine: Engine | undefined;
 	/** stop() was called: what still runs is answered 503, not 500. */
@@ -126,6 +145,7 @@ export class SttService {
 	constructor(config: Partial<SttConfig> = {}, options: SttServiceOptions = {}) {
 		this.config = { ...DEFAULTS, ...config };
 		this.#log = options.log ?? ((message) => console.log(message));
+		this.#newQueue = options.startQueue ?? startQueue;
 		this.#keys = new Keys(this.config.keys);
 	}
 
@@ -139,7 +159,7 @@ export class SttService {
 	}
 
 	async #startQueue(): Promise<void> {
-		const queue = await startQueue({
+		const queue = await this.#newQueue({
 			concurrency: this.config.slots,
 			run: (id) => this.#run(id),
 			// Long after any recording should be done: over twice the longest one's own length, where the engine
@@ -149,7 +169,14 @@ export class SttService {
 		});
 		// stop() came while the queue was starting and found none to stop. This one is not kept: its timers
 		// would hold the process up for good
-		if (this.#stopping) return queue.stop();
+		if (this.#stopping) {
+			try {
+				await queue.stop();
+			} catch (error) {
+				this.#stopFailed(error);
+			}
+			return;
+		}
 		this.#queue = queue;
 	}
 
@@ -162,7 +189,7 @@ export class SttService {
 	 * Stops the service, for good. Whoever waits is answered 503 now, and so is whoever is being transcribed: the
 	 * engine's close() fails its clips at once. It then waits for the engine's threads to end, which the process
 	 * must do before it exits (engine.ts): up to some seconds when one is in the middle of a model run. Every call
-	 * waits for that same end.
+	 * waits for that same end. It never rejects: a step that fails is logged, and the next is taken all the same.
 	 */
 	stop(): Promise<void> {
 		this.#stopped ??= this.#stop();
@@ -178,11 +205,29 @@ export class SttService {
 		}
 		const engine = this.#engine;
 		this.#engine = undefined;
-		await engine?.close();
+		try {
+			await engine?.close();
+		} catch (error) {
+			this.#stopFailed(error);
+		}
 		// A queue that is still starting stops by itself when it has started (#startQueue)
 		await this.#starting?.catch(() => {});
-		await this.#queue?.stop();
+		const queue = this.#queue;
 		this.#queue = undefined;
+		try {
+			await queue?.stop();
+		} catch (error) {
+			this.#stopFailed(error);
+		}
+	}
+
+	/** A step of the stop failed: it goes in the log, and the stop goes on. Never throws, not even for the log. */
+	#stopFailed(error: unknown): void {
+		try {
+			this.#log(`stt: the stop failed: ${firstLine(error)}`);
+		} catch {
+			// Nowhere to say it
+		}
 	}
 
 	/** GET /v1/health: whether requests are taken, and how many are being transcribed and waiting. Nothing else. */
@@ -194,6 +239,11 @@ export class SttService {
 			else if (job.state === 'waiting') waiting++;
 		}
 		return { ready: this.#engine !== undefined && this.#queue !== undefined, running, waiting };
+	}
+
+	/** Bytes of the uploads being read now. For the tests. */
+	uploadBytes(): number {
+		return this.#uploadBytes;
 	}
 
 	/** Where the queue is kept: '' for memory. For the tests. */
@@ -254,9 +304,21 @@ export class SttService {
 
 	async #transcribe(request: Request, arrived: number, mine: { job?: Job }): Promise<Response> {
 		const queue = this.#queue!;
-		// Before the upload is read: a queue that is full already answers at once, and the upload is not looked at
-		if (this.#full()) throw busy();
-		const { audio, seconds, format, language } = await this.#take(request);
+		// Before the upload is read: a queue that is full already answers at once, and the upload is not looked at.
+		// So does a server whose uploads hold all the memory they may: until it is a job, an upload takes memory in the
+		// process that also serves the site, and an address's share alone would let many addresses take any amount
+		const budget = this.config.maxUploadBytes;
+		if (this.#full() || this.#uploadBytes >= budget) throw busy();
+		const upload = { bytes: 0 };
+		/** Counts a piece of the upload as it comes, or answers 503 for one that would take the uploads past it. */
+		const hold = (bytes: number): void => {
+			if (this.#uploadBytes + bytes > budget) throw busy();
+			this.#uploadBytes += bytes;
+			upload.bytes += bytes;
+		};
+		const { audio, seconds, format, language } = await this.#take(request, hold).finally(() => {
+			this.#uploadBytes -= upload.bytes;
+		});
 		// An upload takes its time, and the service may have been stopped meanwhile: its queue takes no more jobs
 		if (this.#stopping) throw busy();
 
@@ -308,10 +370,11 @@ export class SttService {
 	 * (wav.ts), and this thread also serves the website.
 	 */
 	async #take(
-		request: Request
+		request: Request,
+		hold: (bytes: number) => void
 	): Promise<{ audio: WavClip; seconds: number; format: Format; language: string | undefined }> {
 		const config = this.config;
-		const { file, format, language } = await readForm(request, config.maxBodyBytes);
+		const { file, format, language } = await readForm(request, config, hold);
 		const bytes = new Uint8Array(await file.arrayBuffer());
 		let wav: WavFormat;
 		try {
@@ -393,9 +456,11 @@ export class SttService {
 
 /**
  * Reads what is left of a request's upload and keeps none of it, for `ms` at most. An upload that is still coming
- * then is let go of, and Bun closes the connection once the answer is out. Without that end, a client could hold a
- * connection for as long as it liked by sending a byte now and then, and one without the key at no cost at all:
- * such a request takes none of its address's share.
+ * then is let go of, and the answer goes out. Bun keeps the connection all the same, and throws away whatever more
+ * comes on it without holding any of it (memory stayed flat, on Bun 1.4.5), until the client closes it or is silent
+ * for Bun's idle timeout. Without that end, a client that sent a byte now and then would have its request read, and
+ * its answer held back, for as long as it liked, and one without the key at no cost at all: such a request takes
+ * none of its address's share.
  */
 async function drain(request: Request, ms: number): Promise<void> {
 	const body = request.body;
@@ -416,25 +481,42 @@ async function drain(request: Request, ms: number): Promise<void> {
  * A request's body, whole, if it is no more than `max` bytes. It is counted as it comes: a body that says nothing
  * of its length (a chunked upload) is refused at the byte that makes it too large, and not once all of it is in
  * memory, which could be twice the limit (Bun itself stops at 8 MiB). What has come by then is let go of; the rest
- * is for drain() to throw away.
+ * is for drain() to throw away. Each piece is also counted by `hold`, which throws to refuse it. A body still coming
+ * after `seconds` is let go of, and answered 408: as after drain()'s end, Bun keeps the connection, and throws away
+ * what more comes on it.
  */
-async function readBody(request: Request, max: number): Promise<Uint8Array<ArrayBuffer>> {
+async function readBody(
+	request: Request,
+	max: number,
+	seconds: number,
+	hold: (bytes: number) => void
+): Promise<Uint8Array<ArrayBuffer>> {
 	const chunks: Uint8Array[] = [];
 	let size = 0;
 	const reader = request.body?.getReader();
+	let late = false;
+	const timer = setTimeout(() => {
+		late = true;
+		void reader?.cancel().catch(() => {});
+	}, seconds * 1000);
 	try {
 		for (;;) {
 			const { done, value } = (await reader?.read()) ?? { done: true, value: undefined };
+			// Let go of: the read that was waiting ends as if the body had
+			if (late) throw tooSlow(seconds);
 			if (done) break;
 			size += value.byteLength;
 			if (size > max) throw tooLarge(max);
+			hold(value.byteLength);
 			chunks.push(value);
 		}
 	} catch (error) {
 		if (error instanceof ApiError) throw error;
+		if (late) throw tooSlow(seconds);
 		if (request.signal.aborted) throw GONE;
 		throw badRequest('The form could not be read.', 'bad_form');
 	} finally {
+		clearTimeout(timer);
 		reader?.releaseLock();
 	}
 	const body = new Uint8Array(size);
@@ -446,41 +528,71 @@ async function readBody(request: Request, max: number): Promise<Uint8Array<Array
 	return body;
 }
 
+/** A boundary: RFC 2046's characters, 1 to 70 of them, in quotes or not (a space only in quotes, and not last). */
+const BOUNDARY = /^boundary=(?:"([\w'()+,\-./:=? ]{0,69}[\w'()+,\-./:=?])"|([\w'()+,\-./:=?]{1,70}))$/i;
+/** A charset, which Apache HttpClient (and so openai-java) and feign-form send beside the boundary. */
+const CHARSET = /^charset=(?:[\w.:+-]{1,40}|"[\w.:+-]{1,40}")$/i;
+
+/**
+ * The boundary of a request's Content-Type, or undefined: multipart/form-data with one boundary (BOUNDARY), and a
+ * charset at most (CHARSET), before or after it. The parts are counted by that boundary and the parser is handed it
+ * alone, so the two cannot read the header differently. Any other header is refused, and not guessed at: another
+ * parameter, a quote in a quoted value or a space by the `=` is where parsers part ways, and one that reads a
+ * boundary the count did not would take apart a form of any number of parts. No value either parameter may have
+ * holds a semicolon, so a header is cut at each, and a quoted value that held one fails as its pieces.
+ */
+function boundaryOf(type: string): string | undefined {
+	const [media, ...parameters] = type.split(';');
+	if (media.toLowerCase() !== 'multipart/form-data') return undefined;
+	let boundary: string | undefined;
+	let charset = false;
+	for (const parameter of parameters.map((text) => text.replace(/^[ \t]+/, ''))) {
+		const match = BOUNDARY.exec(parameter);
+		if (match && boundary === undefined) boundary = match[1] ?? match[2];
+		else if (CHARSET.test(parameter) && !charset) charset = true;
+		else return undefined;
+	}
+	return boundary;
+}
+
 /** How many parts a multipart body has, counted up to `limit` + 1: its boundary lines, less the closing one. */
-function countParts(body: Uint8Array, type: string, limit: number): number {
-	// boundary=xyz or boundary="xyz"; a body whose type names none is for the parser to refuse
-	const boundary = type.match(/;\s*boundary=(?:"([^"]+)"|([^;\s]+))/i);
-	if (!boundary) return 0;
+function countParts(body: Uint8Array, boundary: string, limit: number): number {
 	const bytes = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
-	const line = `--${boundary[1] ?? boundary[2]}`;
+	// ASCII, by BOUNDARY: as a string it is searched for as the very bytes it is
+	const line = `--${boundary}`;
 	let lines = 0;
 	for (let at = bytes.indexOf(line); at >= 0 && lines <= limit + 1; at = bytes.indexOf(line, at + line.length)) lines++;
 	return lines - 1;
 }
 
-/** The form's fields, checked. The upload is read here, whole. */
+/** The form's fields, checked. The upload is read here, whole, and each piece of it counted by `hold`. */
 async function readForm(
 	request: Request,
-	maxBodyBytes: number
+	{ maxBodyBytes, uploadSeconds }: SttConfig,
+	hold: (bytes: number) => void
 ): Promise<{ file: Blob; format: Format; language: string | undefined }> {
 	const type = request.headers.get('content-type') ?? '';
 	if (!type.toLowerCase().startsWith('multipart/form-data')) {
 		throw badRequest('Send the recording as multipart/form-data.', 'not_multipart');
 	}
+	const boundary = boundaryOf(type);
+	if (boundary === undefined) throw badRequest("The form's boundary could not be read.", 'bad_boundary');
 	// By what the upload says its length is, before any of it is read
 	const length = request.headers.get('content-length');
 	if (length !== null && Number(length) > maxBodyBytes) throw tooLarge(maxBodyBytes);
 	// And by what really comes. The limit is on the whole upload, whatever is in it: fields that nobody reads
 	// take the server's memory like the recording does
-	const body = await readBody(request, maxBodyBytes);
+	const body = await readBody(request, maxBodyBytes, uploadSeconds, hold);
 	// Before the form is taken apart, which is where its parts cost
-	if (countParts(body, type, MAX_FORM_PARTS) > MAX_FORM_PARTS) {
+	if (countParts(body, boundary, MAX_FORM_PARTS) > MAX_FORM_PARTS) {
 		throw badRequest('The form has too many fields.', 'too_many_fields');
 	}
 
 	let form: FormData;
 	try {
-		form = await new Response(body, { headers: { 'content-type': type } }).formData();
+		// By the boundary the parts were counted by, and not by the header as it came
+		const counted = `multipart/form-data; boundary="${boundary}"`;
+		form = await new Response(body, { headers: { 'content-type': counted } }).formData();
 	} catch {
 		throw badRequest('The form could not be read.', 'bad_form');
 	}

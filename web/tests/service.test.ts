@@ -1,6 +1,7 @@
 // The transcription service with the mock engine: the form, the answers, the errors, the queue and its limit.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { MockEngine, MOCK_TEXT, type MockEngineOptions } from '#lib/server/stt/mock-engine.ts';
+import { startQueue, type JobQueueOptions } from '#lib/server/stt/queue.ts';
 import { SttService, type SttConfig } from '#lib/server/stt/service.ts';
 import type { Audio, Engine, TranscribeOptions } from '#lib/server/stt/types.ts';
 import { acceptedKeys, VOCAKEY_KEY_B64 } from '#lib/server/stt/key.ts';
@@ -372,6 +373,115 @@ describe('errors', () => {
 		expect((await s.handle(request, 'a')).status).toBe(200);
 	});
 
+	/** The device's form, framed by `boundary` (bytes as written, one to a character), after `fields` small fields. */
+	function framed(boundary: string, fields = 0): Uint8Array<ArrayBuffer> {
+		const { body, contentType } = deviceBody(ONE_SECOND);
+		const own = `--${contentType.split('boundary=')[1]}`;
+		const extra = Array.from({ length: fields }, (_, i) => `--${boundary}\r\nContent-Disposition: form-data; name="f${i}"\r\n\r\nx\r\n`);
+		const form = extra.join('') + Buffer.from(body).toString('latin1').replaceAll(own, `--${boundary}`);
+		return new Uint8Array(Buffer.from(form, 'latin1'));
+	}
+	const post = (body: Uint8Array<ArrayBuffer>, type: string): Request =>
+		new Request(API, { method: 'POST', body, headers: { ...AUTH, 'content-type': type } });
+
+	test('a Content-Type whose boundary could be read more than one way: 400, before the form is looked at', async () => {
+		const { s, engine } = await start();
+		const expected = {
+			status: 400,
+			message: "The form's boundary could not be read.",
+			type: 'invalid_request_error',
+			code: 'bad_boundary'
+		};
+		// Each with 100 fields, framed by the boundary Bun's parser reads in it (Bun 1.4.5), where the parts were
+		// counted by another or by none: the form was taken apart, and the recording transcribed
+		const twoWays: [string, string][] = [
+			['multipart/form-data; name="x;boundary=AAA"; boundary=BBB', 'BBB'],
+			['multipart/form-data; boundary= xyz', ' xyz']
+		];
+		for (const [type, boundary] of twoWays) {
+			const upload = post(framed(boundary, 100), type);
+			expect([type, await errorOf(await s.handle(upload, 'a'))]).toEqual([type, expected]);
+			// Read to its end all the same, and thrown away
+			expect(upload.bodyUsed).toBe(true);
+		}
+		// And every other shape that is not one boundary, plainly
+		const others = [
+			'multipart/form-data',
+			'multipart/form-data; boundary=',
+			'multipart/form-data; boundary=""',
+			'multipart/form-data; boundary=AAA; boundary=BBB',
+			'multipart/form-data; charset=utf-8',
+			'multipart/form-data; charset=utf-8; boundary=BBB; charset=utf-8',
+			'multipart/form-data; boundary=BBB; name=x',
+			'multipart/form-data; name=x; charset=utf-8; boundary=BBB',
+			'multipart/form-data; charset=utf 8; boundary=BBB',
+			'multipart/form-data; charset="utf-8; boundary=BBB"',
+			'multipart/form-data; boundary=BBB;',
+			'multipart/form-data; boundary =BBB',
+			'multipart/form-data ; boundary=BBB',
+			'multipart/form-data, boundary=BBB',
+			'multipart/form-data; boundary="B\\"B"',
+			'multipart/form-data; boundary="BBB "',
+			'multipart/form-data; boundary=B B',
+			'multipart/form-data; boundary=BÃB',
+			'multipart/form-data; boundary=B;B',
+			`multipart/form-data; boundary=${'B'.repeat(71)}`,
+			`multipart/form-data; boundary="${'B'.repeat(71)}"`
+		];
+		for (const type of others) {
+			expect([type, await errorOf(await s.handle(post(framed('BBB'), type), 'a'))]).toEqual([type, expected]);
+		}
+		expect(engine.peak).toBe(0);
+	});
+
+	test('the boundaries clients send are read, quoted or not, in any case', async () => {
+		const { s } = await start({}, { text: 'Heard.' });
+		const boundaries = [
+			// The firmware's, curl's, Python's requests and httpx's, Node's fetch (the openai package), Chrome's and
+			// Safari's, Firefox's, npm's form-data, Go's
+			'----vocakey0123abcd4567ef89',
+			'------------------------wtGdubj4u41nbVzYlvP3eb',
+			'f0fdacfc5e434168d1db4479cf893823',
+			'----formdata-undici-074891524112',
+			'----WebKitFormBoundary7MA4YWxkTrZu0gW',
+			'---------------------------974767299852498929531610575',
+			'----geckoformboundary9c5b1d0e4f7a2c3b8d6e1f0a2b4c6d8e',
+			'--------------------------515890814546601021194782',
+			'3c4e7d1f9a0b2c5d6e8f1a3b5c7d9e0f2a4b6c8d0e1f3a5b7c9d1e3f5a7b',
+			// Every character RFC 2046 has for one, and its longest
+			"a'()+_,-./:=?b",
+			'x'.repeat(70)
+		];
+		for (const boundary of boundaries) {
+			for (const type of [`multipart/form-data; boundary=${boundary}`, `multipart/form-data; boundary="${boundary}"`]) {
+				const response = await s.handle(post(framed(boundary), type), 'a');
+				expect([type, response.status]).toEqual([type, 200]);
+				expect(await response.json()).toEqual({ text: 'Heard.' });
+			}
+		}
+		// .NET's quotes a GUID; Apache HttpClient 5 (and so openai-java) puts a charset before the boundary, and
+		// HttpClient 4 and feign-form one after or before it; a space is a boundary's only in quotes; the type and the
+		// names in any case, with or without a space after the semicolon
+		const more: [string, string][] = [
+			['multipart/form-data; boundary="5b6e3f2e-8b2a-4c1e-9f0d-3a7c2b1e4d5f"', '5b6e3f2e-8b2a-4c1e-9f0d-3a7c2b1e4d5f'],
+			['multipart/form-data; charset=ISO-8859-1; boundary=gQA8Xod0dxbUn7y_NinIByKl2k7j6M', 'gQA8Xod0dxbUn7y_NinIByKl2k7j6M'],
+			['multipart/form-data; boundary=Q6Znd5Y50TwnB3LiPIMv16_OZBN4olN; charset=UTF-8', 'Q6Znd5Y50TwnB3LiPIMv16_OZBN4olN'],
+			['multipart/form-data; charset=UTF-8; boundary=19b1f6a3c2e', '19b1f6a3c2e'],
+			['multipart/form-data; charset="utf-8"; boundary="a b"', 'a b'],
+			['multipart/form-data;Boundary=abc;CHARSET=utf-8', 'abc'],
+			['multipart/form-data; boundary="a b c"', 'a b c'],
+			['Multipart/Form-Data;Boundary=abc', 'abc'],
+			['MULTIPART/FORM-DATA;\tBOUNDARY="abc"', 'abc']
+		];
+		for (const [type, boundary] of more) {
+			expect([type, (await s.handle(post(framed(boundary), type), 'a')).status]).toEqual([type, 200]);
+		}
+		// The count goes by it too
+		expect((await errorOf(await s.handle(post(framed('a b c', 40), 'multipart/form-data; boundary="a b c"'), 'a'))).code).toBe(
+			'too_many_fields'
+		);
+	});
+
 	test('the engine fails: 500, once, and the next request is served', async () => {
 		let calls = 0;
 		const { s } = await start(
@@ -741,6 +851,169 @@ describe("the queue's limit", () => {
 	});
 });
 
+/**
+ * An upload the test sends a piece at a time, with no Content-Length: send() a piece, end() it, or leave(): the
+ * client goes away, as Bun has it, with the request's signal aborted and its body ended in an error.
+ */
+function piecewise(type: string): {
+	request: Request;
+	send: (bytes: Uint8Array) => void;
+	end: () => void;
+	leave: () => void;
+} {
+	let controller!: ReadableStreamDefaultController<Uint8Array>;
+	const leaving = new AbortController();
+	const stream = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) });
+	const headers = { ...AUTH, 'content-type': type };
+	const request = new Request(API, { method: 'POST', body: stream, signal: leaving.signal, headers, duplex: 'half' } as RequestInit);
+	return {
+		request,
+		send: (bytes) => controller.enqueue(bytes),
+		end: () => controller.close(),
+		leave: () => {
+			leaving.abort();
+			controller.error(new Error('the client went away'));
+		}
+	};
+}
+
+describe('the uploads being read', () => {
+	const busy = {
+		status: 503,
+		message: 'VocaKey server is busy. Try again soon.',
+		type: 'server_error',
+		code: 'server_busy'
+	};
+	/** The device's form, small: a hundredth of a second of audio. */
+	const small = deviceBody(makeWav({ seconds: 0.01 }));
+	/** Not a form that can be read: had it been looked at, the answer would be 400. */
+	const noForm = (): Request =>
+		new Request(API, { method: 'POST', body: 'no form at all', headers: { ...AUTH, 'content-type': 'multipart/form-data; boundary=x' } });
+
+	test('hold so many bytes at most: past them 503, before the upload is read or as it comes', async () => {
+		const size = small.body.length;
+		// Room for one whole form and 200 bytes more, and uploads of that size at most
+		const { s, engine } = await start({ maxUploadBytes: size + 200, maxBodyBytes: size + 200 });
+		// Two uploads under way, each from an address of its own: 300 bytes of one, all but 100 of the other's form.
+		// Each holds what has come of it, and no more
+		const a = piecewise(small.contentType);
+		const b = piecewise(small.contentType);
+		const answers = [s.handle(a.request, 'a'), s.handle(b.request, 'b')];
+		a.send(small.body.slice(0, 300));
+		b.send(small.body.slice(0, size - 100));
+		await until(() => s.uploadBytes() === size + 200);
+
+		// At the budget: a third address, whose share is untouched, and a queue with every place free, is answered at
+		// once, and its upload read to its end and thrown away, so that the client is not cut off while it sends.
+		// Its one piece is over the size limit, which is looked at before the budget: had any of it been read for its
+		// form, the answer would be 413
+		const upload = new Request(API, {
+			method: 'POST',
+			body: new Uint8Array(2 * size),
+			headers: { ...AUTH, 'content-type': small.contentType }
+		});
+		const refused = await s.handle(upload, 'c');
+		expect(await errorOf(refused)).toEqual(busy);
+		expect(refused.headers.get('retry-after')).toBe('5');
+		expect(upload.bodyUsed).toBe(true);
+		expect(s.health()).toEqual({ ready: true, running: 0, waiting: 0 });
+
+		// One more byte of the first would take them past it: that upload is answered so (once the rest of it has
+		// come and been thrown away), and lets go of what it had
+		a.send(new Uint8Array(1));
+		await until(() => s.uploadBytes() === size - 100);
+		a.send(new Uint8Array(1000));
+		a.end();
+		expect(await errorOf(await answers[0])).toEqual(busy);
+		expect(s.uploadBytes()).toBe(size - 100);
+		// and the rest of the second fits
+		b.send(small.body.slice(size - 100));
+		b.end();
+		expect((await answers[1]).status).toBe(200);
+		expect(s.uploadBytes()).toBe(0);
+		expect(engine.peak).toBe(1);
+		// The one transcription, its line; the refusals leave none
+		expect(logs.length).toBe(1);
+		expect(logs[0]).toMatch(TRANSCRIBED);
+	});
+
+	test('a slow upload holds what has come of it, and nobody else is turned away', async () => {
+		// The production budget, and 32 uploads that have sent a little and go no further
+		const { s } = await start({ perAddress: 32 });
+		const slow = Array.from({ length: 32 }, () => piecewise(small.contentType));
+		const answers = slow.map((upload) => s.handle(upload.request, 'slow'));
+		for (const upload of slow) upload.send(small.body.slice(0, 100));
+		await until(() => s.uploadBytes() === 32 * 100);
+		expect((await s.handle(formRequest(ONE_SECOND), 'another')).status).toBe(200);
+		for (const upload of slow) upload.leave();
+		for (const response of await Promise.all(answers)) expect(response.status).toBe(499);
+		expect(s.uploadBytes()).toBe(0);
+	});
+
+	test('an upload still coming after uploadSeconds: 408, however it trickles, and what it held is let go of', async () => {
+		const { s } = await start({ uploadSeconds: 0.2 });
+		const slow = piecewise(small.contentType);
+		const asked = performance.now();
+		const answer = s.handle(slow.request, 'a');
+		// A byte every 20 ms: each would start Bun's idle timeout again
+		slow.send(small.body.slice(0, 100));
+		let at = 100;
+		const trickle = setInterval(() => {
+			try {
+				slow.send(small.body.slice(at, ++at));
+			} catch {
+				// Let go of by the server: the stream takes no more
+			}
+		}, 20);
+		try {
+			expect(await errorOf(await answer)).toEqual({
+				status: 408,
+				message: 'Upload too slow: 0.2 seconds at most.',
+				type: 'invalid_request_error',
+				code: 'upload_timeout'
+			});
+		} finally {
+			clearInterval(trickle);
+		}
+		expect(performance.now() - asked).toBeLessThan(1000);
+		expect(s.uploadBytes()).toBe(0);
+	});
+
+	test('what an upload holds is let go of however it ends', async () => {
+		const { s, engine } = await startHeld({ maxBodyBytes: 20_000 });
+		const nothingHeld = (): void => expect(s.uploadBytes()).toBe(0);
+		// Read, and a job: being transcribed, and waiting. The job holds its recording, and the uploads nothing
+		const two = [s.handle(formRequest(makeWav({ seconds: 0.2 })), 'a')];
+		await until(() => s.health().running === 1);
+		two.push(s.handle(formRequest(makeWav({ seconds: 0.2 })), 'b'));
+		await until(() => s.health().waiting === 1);
+		nothingHeld();
+		// Not a WAV: 400
+		expect((await s.handle(formRequest(new TextEncoder().encode('not audio')), 'c')).status).toBe(400);
+		nothingHeld();
+		// Too large by the bytes that came, with no Content-Length to say so: 413 once 20,000 have passed
+		const large = piecewise(small.contentType);
+		const tooLarge = s.handle(large.request, 'c');
+		large.send(new Uint8Array(15_000));
+		await until(() => s.uploadBytes() === 15_000);
+		large.send(new Uint8Array(15_000));
+		large.end();
+		expect((await errorOf(await tooLarge)).code).toBe('audio_too_large');
+		nothingHeld();
+		// A client that hangs up halfway through its upload
+		const leaving = piecewise(small.contentType);
+		const left = s.handle(leaving.request, 'c');
+		leaving.send(small.body.slice(0, 300));
+		await until(() => s.uploadBytes() === 300);
+		leaving.leave();
+		expect((await left).status).toBe(499);
+		nothingHeld();
+		engine.open();
+		for (const response of await Promise.all(two)) expect(response.status).toBe(200);
+		nothingHeld();
+	});
+});
+
 describe('the log', () => {
 	test('gets a line for each transcription, and nothing else of any request', async () => {
 		const transcript = 'Meet me at the old bridge at nine.';
@@ -878,6 +1151,56 @@ describe('stopping, at an awkward moment', () => {
 		expect(closed).toBe(true);
 		await first;
 		expect(logs).toEqual([]);
+	});
+
+	/** The real queue, whose stop() stops it and then fails. */
+	const failingQueue = async (options: JobQueueOptions): ReturnType<typeof startQueue> => {
+		const queue = await startQueue(options);
+		return {
+			...queue,
+			stop: async () => {
+				await queue.stop();
+				throw new Error('the queue would not close\nand a second line that is not for the log');
+			}
+		};
+	};
+
+	test('when neither the engine nor the queue will close: each says so in the log, and the stop goes on', async () => {
+		const s = new SttService({}, { log: (message) => logs.push(message), startQueue: failingQueue });
+		await s.start();
+		const engine = new MockEngine({ cost: 0 });
+		const close = engine.close.bind(engine);
+		engine.close = async () => {
+			await close();
+			throw new Error('a thread would not stop');
+		};
+		s.setEngine(engine);
+		expect(await s.queueFile()).toBe('');
+		// Not a rejection: the one would hide the other, and the caller is a signal's handler
+		await s.stop();
+		expect(logs).toEqual(['stt: the stop failed: a thread would not stop', 'stt: the stop failed: the queue would not close']);
+		// (a queue that is there says '' for where it is kept)
+		expect(await s.queueFile()).toBeUndefined();
+		expect(s.health().ready).toBe(false);
+	});
+
+	test('when the queue was still starting, and will not close: it says so in the log, once', async () => {
+		const s = new SttService({}, { log: (message) => logs.push(message), startQueue: failingQueue });
+		const starting = s.start();
+		await s.stop();
+		await starting;
+		expect(logs).toEqual(['stt: the stop failed: the queue would not close']);
+		expect(await s.queueFile()).toBeUndefined();
+	});
+
+	test('a log that throws stops nothing', async () => {
+		const log = (): void => {
+			throw new Error('stdout is closed');
+		};
+		const s = new SttService({}, { log, startQueue: failingQueue });
+		await s.start();
+		await s.stop();
+		expect(await s.queueFile()).toBeUndefined();
 	});
 });
 

@@ -129,25 +129,93 @@ describe('stopStt', () => {
 		expect(logs.filter((line) => line.includes('failed'))).toEqual([]);
 	});
 
+	test('a stop that fails is logged, never rejected, and the service is let go of all the same', async () => {
+		const service = startStt(sttSettings({ STT_ENGINE: 'onnx' }), { log, modules });
+		await until(() => service.health().ready);
+		// The whole stop is done, and then it fails
+		const stop = service.stop.bind(service);
+		service.stop = async () => {
+			await stop();
+			throw new Error('the queue would not close\nand a second line that is not for the log');
+		};
+		// Not a rejection: a signal's handler has nobody to hand one to, and Bun would end the process on it
+		await stopStt();
+		expect(logs.at(-1)).toBe('stt: the stop failed: the queue would not close');
+		expect(sttService()).toBeUndefined();
+		// Nothing is left to stop, and a start makes a new service
+		await stopStt();
+		const again = startStt(sttSettings({ STT_ENGINE: 'mock' }), { log });
+		expect(again).not.toBe(service);
+		await until(() => again.health().ready);
+		expect((await again.handle(formRequest(makeWav()), 'a')).status).toBe(200);
+	});
+
+	test('a log that throws ends nothing: the service is let go of all the same', async () => {
+		const throwing = (): void => {
+			throw new Error('stdout is closed');
+		};
+		const service = startStt(sttSettings({ STT_ENGINE: 'mock' }), { log: throwing });
+		await until(() => service.health().ready);
+		const stop = service.stop.bind(service);
+		service.stop = async () => {
+			await stop();
+			throw new Error('the queue would not close');
+		};
+		await stopStt();
+		expect(sttService()).toBeUndefined();
+	});
+
+	/** An engine that loads for 60 ms, and says when it has started to; `close` is its close(). */
+	function loadingEngine(close: () => Promise<void>): { modules: () => Promise<EngineModules>; loading: () => boolean } {
+		let loading = false;
+		return {
+			loading: () => loading,
+			modules: async () => ({
+				ensureModel: async () => {},
+				loadEngine: async () => {
+					loading = true;
+					await Bun.sleep(60);
+					const loaded = new MockEngine();
+					loaded.close = close;
+					return loaded;
+				}
+			})
+		};
+	}
+
 	test('while the engine still loads: the engine is closed as soon as it has', async () => {
-		let loaded: MockEngine | undefined;
 		let closed = false;
-		const slow = async (): Promise<EngineModules> => ({
-			ensureModel: async () => {},
-			loadEngine: async () => {
-				await Bun.sleep(60);
-				loaded = new MockEngine();
-				loaded.close = async () => void (closed = true);
-				return loaded;
-			}
-		});
-		const service = startStt(sttSettings({ STT_ENGINE: 'onnx' }), { log, modules: slow });
-		await Bun.sleep(10);
+		const slow = loadingEngine(async () => void (closed = true));
+		const service = startStt(sttSettings({ STT_ENGINE: 'onnx' }), { log, modules: slow.modules });
+		await until(slow.loading);
 		await stopStt();
 		// The stop is over only when that engine's threads have ended
 		expect(closed).toBe(true);
 		expect(service.health().ready).toBe(false);
 		expect(logs).toEqual([]);
+	});
+
+	test('while the engine still loads, and neither the service nor that engine will stop: both in the log', async () => {
+		let closing = false;
+		const slow = loadingEngine(async () => {
+			closing = true;
+			throw new Error('a thread would not stop');
+		});
+		const service = startStt(sttSettings({ STT_ENGINE: 'onnx' }), { log, modules: slow.modules });
+		const stop = service.stop.bind(service);
+		service.stop = async () => {
+			await stop();
+			throw new Error('the queue would not close');
+		};
+		await until(slow.loading);
+		await stopStt();
+		// The start was still waited for, and the engine it loaded was closed, or tried to be
+		expect(closing).toBe(true);
+		expect(logs).toEqual([
+			'stt: the stop failed: the queue would not close',
+			'stt: the stop failed: a thread would not stop'
+		]);
+		expect(sttService()).toBeUndefined();
 	});
 
 	test('while the model is being downloaded: the download is told, and nothing is loaded or tried again', async () => {

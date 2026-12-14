@@ -25,6 +25,8 @@ async function engineModules(): Promise<EngineModules> {
 
 interface Running {
 	service: SttService;
+	/** Where the lines for the log go. */
+	log: (message: string) => void;
 	/** Ends the tries to start the engine, and a download of the model that is under way. */
 	stop: AbortController;
 	/** The start itself (boot()): over when the engine is there, or when it has been stopped. */
@@ -59,7 +61,7 @@ export function startStt(settings: SttSettings, options: StartOptions = {}): Stt
 	const stop = new AbortController();
 	const modules = options.modules ?? engineModules;
 	const booting = boot(service, settings, log, retrySeconds, modules, stop.signal).catch(() => {});
-	slot[KEY] = { service, stop, booting };
+	slot[KEY] = { service, log, stop, booting };
 	return service;
 }
 
@@ -68,18 +70,41 @@ export function startStt(settings: SttSettings, options: StartOptions = {}): Stt
  * is over only when they are, which the process must wait for (engine.ts: a thread cannot be cut off in the middle
  * of a model run). That holds for a start that is still under way too: a download of the model is broken off, and
  * an engine that is loading is closed when it has loaded. Safe to call more than once: every call is over when the
- * one stop is.
+ * one stop is. It never rejects: a stop that fails is logged, and the service is let go of all the same. Its caller
+ * is a signal's handler, and a rejection that nobody handles ends a Bun process on the spot, engine threads and all.
  */
 export function stopStt(): Promise<void> {
 	const running = slot[KEY];
 	if (!running) return Promise.resolve();
 	running.stopping ??= (async () => {
-		running.stop.abort();
-		await running.service.stop();
-		await running.booting;
-		if (slot[KEY] === running) delete slot[KEY];
+		try {
+			running.stop.abort();
+			await running.service.stop();
+		} catch (error) {
+			stopFailed(running.log, error);
+		} finally {
+			// However the stop went: a start still under way is waited for (it never throws), and the service is let
+			// go of, so that a later start makes a new one
+			await running.booting;
+			if (slot[KEY] === running) delete slot[KEY];
+		}
 	})();
 	return running.stopping;
+}
+
+/** A stop that failed, in the log. Never throws: a log that does (stdout closed at shutdown) must not end the stop. */
+function stopFailed(log: (message: string) => void, error: unknown): void {
+	try {
+		log(`stt: the stop failed: ${firstLine(error)}`);
+	} catch {
+		// Nowhere to say it
+	}
+}
+
+/** An error as one short line for the log. */
+function firstLine(error: unknown): string {
+	const message = error instanceof Error ? error.message : String(error);
+	return message.split('\n')[0].slice(0, 200);
 }
 
 /** The engine the settings name, loaded. Throws if `stopped` aborts before the model is being loaded. */
@@ -112,7 +137,11 @@ async function boot(
 			const engine = await engineFor(settings, log, modules, stopped);
 			// Loading cannot be broken off: an engine that was loading when the stop came is closed now
 			if (stopped.aborted) {
-				await engine.close();
+				try {
+					await engine.close();
+				} catch (error) {
+					stopFailed(log, error);
+				}
 				return;
 			}
 			service.setEngine(engine);
@@ -123,8 +152,7 @@ async function boot(
 			// Stopped (the download was broken off): not a start that failed, and nothing to try again
 			if (stopped.aborted) return;
 			const wait = retrySeconds(attempt);
-			const message = error instanceof Error ? error.message : String(error);
-			log(`stt: not started: ${message.split('\n')[0].slice(0, 200)}; trying again in ${wait} s`);
+			log(`stt: not started: ${firstLine(error)}; trying again in ${wait} s`);
 			await new Promise<void>((resolve) => {
 				const timer = setTimeout(resolve, wait * 1000);
 				// Neither a reason to stay up nor one to wait at shutdown

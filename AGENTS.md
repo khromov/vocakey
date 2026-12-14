@@ -486,7 +486,15 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   `verbose_json`; `prompt` and `temperature` are ignored, and so is `model`: the firmware sends `vocakey` for a
   VocaKey profile, which means whatever model this server runs, so the server can change it without a firmware update. The upload is read by the service itself and
   counted as it comes, so the 4 MiB limit holds for the whole body, with or without a `Content-Length`, and for
-  whatever is in it; a form has 32 parts at most, counted before it is taken apart.
+  whatever is in it; a form has 32 parts at most, counted before it is taken apart. They are counted by the boundary
+  in the `Content-Type`, and the parser is handed that same boundary, never the header as it came, so the two cannot
+  read it differently. So the header must be `multipart/form-data` with one `boundary`: 1 to 70 of RFC 2046's
+  characters, in quotes or not, a space only in quotes and not last; and beside it, before or after, a `charset` at
+  most, which is not used (`boundaryOf()`, `service.ts`). Anything else, another parameter or a space by the `=`, is a
+  400 ("The form's boundary could not be read."), not a guess: Bun's own parser once read a boundary in such a header
+  that the count had not seen. The headers common clients send are taken, and the tests send them: the firmware's,
+  curl's, Python's requests' and httpx's, Node's fetch's (the openai package), the browsers', .NET's (quoted), Go's,
+  and with a `charset` Apache HttpClient's (5 by default, so openai-java's; 4 when one is set) and feign-form's.
 - **Nothing heavy on the main thread**, which also serves the website. Of a recording the service reads the WAV's
   header and no more; the job carries the file as it was uploaded, and the engine's thread converts it (mono,
   16 kHz) when the job's turn comes, before it transcribes it: up to a quarter of a second for 4 MiB at an odd rate,
@@ -494,7 +502,8 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   `service.ts`.
 - **The answers.** Errors are OpenAI's `{"error": {"message", "type", "code"}}`, and each message is one short
   sentence, for the device's screen. The device maps the status: 401 no key, 400 a request that cannot be used, 413
-  over 120 s of audio or 4 MiB, 429 the address already has two requests in flight, 503 busy (the queue is full) or
+  over 120 s of audio or 4 MiB, 408 an upload still coming after 60 s (the device shows "Server error 408"), 429 the
+  address already has two requests in flight, 503 busy (the queue is full, or the uploads being read hold 64 MiB) or
   not ready yet, 500 the transcription failed. `GET /v1/health` says `{"ready", "running", "waiting"}`, needs no key,
   and tells nothing about anyone. `GET /v1/whoami` tells a requester the address the server takes its request to
   come from (`address`, which its requests are counted by, and `forwarded_for`), and nothing is kept or logged.
@@ -524,11 +533,31 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   `/v1/health` counts it as running. A job that has started and still has its client runs to its end. The server is
   reached over IPv4 only, so an address counts as it is given (`address.ts`); requests with none (no proxy header)
   count together.
+- **Uploads in memory.** The uploads being read, from every address together, hold 64 MiB at most
+  (`maxUploadBytes`, `service.ts`), whatever the queue holds: until it is a job, an upload takes about 3.5 times its
+  size at its peak, while it is read and taken apart (measured on Bun 1.4.5), so 64 MiB, 16 recordings of 4 MiB at
+  once, take some 220 MiB, in the process that also serves the site. An address's share alone would let many
+  addresses take as much as they liked. What is counted is the bytes that have come, piece by piece, and not the
+  number of uploads or what they say their length is: an upload that is slow from its start holds next to nothing,
+  and turns nobody away (a count of uploads did, in PR #48's first version: 32 that sent a byte every few seconds
+  took every place). A request that finds the 64 MiB held gets the full queue's 503 at once, and one whose next piece
+  would pass them gets it then; either upload is thrown away as every early answer's is, and what it held is let go
+  of when it is answered. **The budget bounds memory, and no more.** Senders that send nearly 4 MiB each at full
+  speed and then stall hold it until their 408, and can come again: 8 addresses with two connections each held all
+  64 MiB for 75 s, at about 1.1 MB/s, and an honest device got 503 throughout. What protects against that is
+  CapRover's nginx, which reads a request's whole body before Bun sees any of it (`proxy_request_buffering on`, its
+  default): behind nginx the same senders held nothing, and the device got 200 every time. So Bun must never be
+  reached directly, and that buffering must not be turned off.
 - **Early answers still read the upload**, to its end, and throw it away. Bun closes the connection under a client
   that is still sending, and a device, which reads the answer only once it has sent everything, would see a broken
   connection in place of the status (so would nginx: a 502). Keep `drain()` in `service.ts`. It waits 60 s at most
   (`drainSeconds`, as long as a device waits for anything) and then lets go of the upload: a client that sends a
-  byte now and then would otherwise hold a connection for as long as it liked, and without the key at no cost.
+  byte now and then would otherwise have its request read, and its answer held back, for as long as it liked, and
+  without the key at no cost. An upload that is read for its form has 60 s too (`uploadSeconds`), however it
+  trickles (Bun's idle timeout starts again at every byte): one still coming then is let go of and answered 408,
+  "Upload too slow: 60 seconds at most." A device's takes some seconds (`PERF_REPORT.md`). After either end the
+  answer goes out, and Bun keeps the connection all the same: it throws away whatever more comes on it, holding none
+  of it (memory stayed flat, measured on Bun 1.4.5), until the client closes it or is silent for 120 s.
 - **Nothing of a request is kept**, and that is the service's promise: the recording is in memory until its job ends,
   the transcript goes into the response and nowhere else, an address is remembered only while it has a request in
   flight. The log gets one line for each transcription, by the owner's decision: when (UTC), how many seconds of
@@ -546,7 +575,12 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   Nothing may end the process before `stopStt()` is done: a thread cut off in the middle of a model run crashes Bun.
   `stopStt()` is one stop however often it is called, and covers a start that is still under way: the queue that is
   starting is closed, the model's download is broken off (the stop signal goes into `ensureModel()`; what it had of
-  a file is removed), and an engine that is loading is closed when it has loaded.
+  a file is removed), and an engine that is loading is closed when it has loaded. It never rejects: nothing waits for
+  it at the signal, and Bun ends the process at once on a rejection that nobody handles. Each step that fails is
+  logged (`stt: the stop failed: ` and the error's first line) and the next is taken all the same, so that no failure
+  hides another: the engine's close, the queue's stop (one that was still starting too), the close of an engine that
+  was loading. The start under way is still waited for, and the service is let go of, even when the log itself
+  throws.
 
 Its settings, all from the environment (`stt/config.ts`; a value that cannot be used stops the server at its start):
 `STT_ENGINE`, `MODEL_DIR` (`./.model`; `/data/model` in the image), `STT_SLOTS` (1: transcriptions at a time),

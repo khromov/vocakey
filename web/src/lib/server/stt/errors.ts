@@ -2,8 +2,8 @@
 //
 // A device shows the message on a small screen, so each is one short sentence. It maps the status, not the code:
 // 401 the request does not carry the key (key.ts), 400 a request the server cannot use, 413 a recording too long or
-// too large, 429 this address already has its share in flight, 503 busy or not ready yet (try again), 500 the
-// transcription itself failed.
+// too large, 408 an upload that took too long to come, 429 this address already has its share in flight, 503 busy
+// or not ready yet (try again), 500 the transcription itself failed.
 
 export type ErrorType = 'invalid_request_error' | 'rate_limit_error' | 'server_error';
 
@@ -50,6 +50,10 @@ export const tooLarge = (bytes: number): ApiError =>
 		'audio_too_large',
 		`Recording too large: ${(bytes / 1e6).toFixed(1)} MB at most.`
 	);
+
+/** An upload still coming after `seconds`. The device shows it as "Server error 408". */
+export const tooSlow = (seconds: number): ApiError =>
+	new ApiError(408, 'invalid_request_error', 'upload_timeout', `Upload too slow: ${seconds} seconds at most.`);
 
 export const tooMany = (): ApiError =>
 	new ApiError(429, 'rate_limit_error', 'rate_limit_exceeded', 'Too many recordings at once. Wait for one to finish.', 2);

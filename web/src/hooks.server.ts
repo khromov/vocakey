@@ -17,7 +17,8 @@ export const init: ServerInit = () => {
 // the service stops at the signal itself: whoever waits or is being transcribed is answered 503 at once, the
 // adapter then has nothing to wait for, and the process ends when the engine's threads have ended, which it must
 // not be cut short of (stopStt). The adapter's own event comes after and finds it done, or stops it if the signal
-// was not ours to see.
+// was not ours to see. Nothing here waits for stopStt(), and it never rejects: a stop that fails is logged
+// (boot.ts), where a rejection that nobody handled would end the process at once, the engine's threads with it.
 if (!building && !dev) {
 	const stop = (): void => void stopStt();
 	process.once('SIGTERM', stop);

@@ -73,6 +73,32 @@ describe('the API on the built server', () => {
 		expect(await health(site)).toEqual({ ready: true, running: 0, waiting: 0 });
 	});
 
+	test('a Content-Type whose boundary could be read two ways: 400, however many fields the form has', async () => {
+		/** 100 fields and the recording, framed by `boundary`: the one Bun's own parser reads in the header. */
+		const framed = (boundary: string): string =>
+			Array.from({ length: 100 }, (_, i) => `--${boundary}\r\nContent-Disposition: form-data; name="f${i}"\r\n\r\nx\r\n`).join('') +
+			`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\n\r\n` +
+			`${Buffer.from(ONE_SECOND).toString('latin1')}\r\n--${boundary}--\r\n`;
+		for (const [type, boundary] of [
+			['multipart/form-data; name="x;boundary=AAA"; boundary=BBB', 'BBB'],
+			['multipart/form-data; boundary= xyz', ' xyz']
+		]) {
+			const body = Buffer.from(framed(boundary), 'latin1');
+			const response = await fetch(site.api, { method: 'POST', body, headers: { ...AUTH, 'content-type': type } });
+			expect([type, response.status]).toEqual([type, 400]);
+			expect(await response.json()).toEqual({
+				error: { message: "The form's boundary could not be read.", type: 'invalid_request_error', code: 'bad_boundary' }
+			});
+		}
+		// The same form, framed by a boundary that can be read one way only, is refused for its fields
+		const plain = await fetch(site.api, {
+			method: 'POST',
+			body: Buffer.from(framed('BBB'), 'latin1'),
+			headers: { ...AUTH, 'content-type': 'multipart/form-data; boundary=BBB' }
+		});
+		expect(((await plain.json()) as { error: { code: string } }).error.code).toBe('too_many_fields');
+	});
+
 	test('an upload that does not say its length is counted as it comes: over the limit by a field nobody reads, 413', async () => {
 		const { body, contentType } = deviceBody(ONE_SECOND);
 		const boundary = contentType.split('boundary=')[1];

@@ -7,7 +7,7 @@ import { acceptedKeys, Keys, VOCAKEY_KEY_B64 } from '#lib/server/stt/key.ts';
 import { DEFAULTS } from '#lib/server/stt/service.ts';
 
 describe('sttSettings', () => {
-	test('the defaults: the model, one at a time on two threads, 20 waiting, two for an address', () => {
+	test('the defaults: the model, one at a time on two threads, 20 waiting, two for an address, 64 MiB of uploads', () => {
 		expect(sttSettings({})).toEqual({
 			engine: 'onnx',
 			modelDir: path.resolve('.model'),
@@ -19,6 +19,8 @@ describe('sttSettings', () => {
 				maxAudioSeconds: 120,
 				maxBodyBytes: 4 * 1024 * 1024,
 				drainSeconds: 60,
+				uploadSeconds: 60,
+				maxUploadBytes: 64 * 1024 * 1024,
 				keys: [new Uint8Array(Buffer.from(VOCAKEY_KEY_B64, 'base64'))]
 			},
 			mock: { cost: 0.05, text: undefined }
