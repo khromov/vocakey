@@ -108,6 +108,18 @@ function renderAll(): Map<DocSlug, RenderedDoc> {
 			const title = hash === of.titleId ? ' (the title is no anchor on the site: link to the page)' : '';
 			fail(`no heading for ${href}${title}`);
 		};
+		/**
+		 * The id a link's anchor names: percent-decoded, as a browser reads it (#st%C3%B6d is the heading Stöd's). The
+		 * link keeps the anchor as written. Undefined, and a failed build, for a malformed escape.
+		 */
+		const idOf = (href: string, hash: string): string | undefined => {
+			try {
+				return decodeURIComponent(hash);
+			} catch {
+				fail(`${href} is not a valid URL`);
+				return undefined;
+			}
+		};
 
 		/**
 		 * Where a link from this doc goes on the site. Pages are all at /docs/<slug>/, so relative paths are fixed.
@@ -117,7 +129,9 @@ function renderAll(): Map<DocSlug, RenderedDoc> {
 			// As a browser would read it: marked leaves character references (&amp;) in a destination as they are
 			const href = decodeEntities(written);
 			if (href.startsWith('#')) {
-				if (!anchors.has(href.slice(1))) noHeading(href, href.slice(1), parsed.get(doc.slug)!);
+				const id = idOf(href, href.slice(1));
+				if (id === undefined) return '#';
+				if (!anchors.has(id)) noHeading(href, id, parsed.get(doc.slug)!);
 				return href;
 			}
 			const site = siteRelative(href);
@@ -141,6 +155,8 @@ function renderAll(): Map<DocSlug, RenderedDoc> {
 				fail(`${href} is not a valid URL`);
 				return '#';
 			}
+			const id = idOf(href, hash);
+			if (id === undefined) return '#';
 			const target = fromDocs(decoded);
 			if (target.startsWith('..') || path.posix.isAbsolute(target)) {
 				fail(`${href} points outside the repository`);
@@ -153,13 +169,13 @@ function renderAll(): Map<DocSlug, RenderedDoc> {
 			}
 			// The repository itself (.. from docs/): its front page, which shows the README
 			if (target === '.') {
-				if (hash && !anchorsOf('README.md').has(hash)) fail(`no heading for ${href} (in README.md)`);
+				if (id && !anchorsOf('README.md').has(id)) fail(`no heading for ${href} (in README.md)`);
 				return `${REPO}${hash ? `#${hash}` : ''}`;
 			}
 			const published = DOCS.find((d) => `docs/${d.file}` === target);
 			if (published) {
 				const other = parsed.get(published.slug)!;
-				if (hash && !other.anchors.has(hash)) noHeading(href, hash, other);
+				if (id && !other.anchors.has(id)) noHeading(href, id, other);
 				const anchor = hash ? `#${hash}` : '';
 				return published.slug === doc.slug ? anchor || '#' : `../${published.slug}/${anchor}`;
 			}
@@ -169,7 +185,7 @@ function renderAll(): Map<DocSlug, RenderedDoc> {
 				return '#';
 			}
 			if (fs.statSync(onDisk).isDirectory()) return `${REPO}/tree/main/${target}`;
-			if (hash && target.endsWith('.md') && !anchorsOf(target).has(hash)) fail(`no heading for ${href}`);
+			if (id && target.endsWith('.md') && !anchorsOf(target).has(id)) fail(`no heading for ${href}`);
 			return `${REPO}/blob/main/${target}${hash ? `#${hash}` : ''}`;
 		}
 

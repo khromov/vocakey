@@ -39,6 +39,8 @@ export interface FrontOptions {
 const NO_CACHE = 'no-cache';
 /** nginx's charset_types, and text/html. */
 const TEXT = /^(text\/|application\/(javascript|json|xml|manifest\+json)\b|image\/svg\+xml)/i;
+/** The names of the firmware folder's files that are served: plain ones, as a name goes into a header as it is. */
+export const FIRMWARE_NAME = /^[\w+-][\w.+-]*$/;
 
 /** A response with the headers every response has. */
 export function finish(response: Response): Response {
@@ -107,8 +109,7 @@ export function readFirmware(dir: string): Map<string, FirmwareFile> {
 		return files;
 	}
 	for (const name of names) {
-		// Plain names only: the name goes into a header as it is
-		if (!/^[\w+-][\w.+-]*$/.test(name) || name.endsWith('.gz') || name.endsWith('.br')) continue;
+		if (!FIRMWARE_NAME.test(name) || name.endsWith('.gz') || name.endsWith('.br')) continue;
 		const file = path.join(dir, name);
 		const stat = fs.statSync(file);
 		if (!stat.isFile()) continue;

@@ -65,7 +65,8 @@ const NAMED = /** @type {Record<string, string>} */ ({
  */
 export function decodeEntities(s) {
 	return s.replace(/&(?:#(\d{1,7})|#[xX]([\da-fA-F]{1,6})|([a-zA-Z][a-zA-Z\d]*));/g, (ref, dec, hex, name) => {
-		if (name) return NAMED[name] ?? ref;
+		// NAMED's own names only: not toString or constructor, which every object has
+		if (name) return Object.hasOwn(NAMED, name) ? NAMED[name] : ref;
 		const code = dec ? Number.parseInt(dec, 10) : Number.parseInt(hex, 16);
 		return code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? '�' : String.fromCodePoint(code);
 	});
