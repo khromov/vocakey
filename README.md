@@ -541,6 +541,8 @@ components/core/   pure C, no esp_* headers, host-testable
   audiopath.c      whether the codec and I2S should be up: asleep under a dark screen
   resetwhy.c       why the device last restarted, in words for the log and for About
                    until a recording or a tone wants them
+  pmicirq.c        the power chip's interrupt sources nobody reads: switched off and
+                   cleared at every start, so its interrupt line is not held low
   dnsreply.c       captive-portal DNS; untrusted input, fuzzed
   wav.c  multipart.c  jsonesc.c
 

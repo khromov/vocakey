@@ -257,7 +257,8 @@ inside the ±3 mW those legs scatter by. Read back as `0x12` after each.
   the line low (`EXIO5 = 0`). Halo clears only the PWR key's four flags in `0x49`. Cleared by hand (write 1 to
   clear) the line went high, and was still high three hours later. Held low it carries 0.18-0.33 mA from the RTC
   LDO, about 0.8-1.5 mW at the meter [estimate]. The floor in this report has the line released; it could not be
-  put back without an interrupt event, so its cost was not measured.
+  put back without an interrupt event, so its cost was not measured. (Measured since, in #36: about 2 mW; section
+  5, item 4.)
 
 **Restored.** Every register written was read back as found after its leg: `0x80 = 0x01`, `0x81 = 0x00`,
 `0x82 = 0x12`, `0x90 = 0x01`. At the end, before the listening build went back on, 44 registers read through
@@ -311,8 +312,12 @@ By saving against cost and risk. "Owner's call" marks those that change what the
    Here 0 disconnections and 0 beacon timeouts in every leg at 5 and 10. **Owner's call**; 5 is the gentler step.
 4. **Clear the power chip's interrupt flags** that nothing reads (`0x48`, `0x4A`, and `0x49`'s upper bits), at
    start and when they set, or mask them in `0x40`-`0x42` (leaving `0x40` bit 0, `pmic.c`'s power-on mark, alone).
-   About **-1 mW** [estimate, not measured]. Cost: a few I²C writes; no behaviour change. Risk low, but measure it
-   first: it is the one item here without a reading.
+   About **-2 mW** [measured since, in #36; this survey had no reading for it and estimated -1 mW]. Cost: a few
+   I²C writes; no behaviour change. Risk low.
+   **#36** is this item: the unread sources masked and their flags cleared at every start (`core/pmicirq.c`). Its
+   reading, in the full firmware: the lowest 1 s average 1.8-3.2 mW lower with the line let go, in each of four
+   interleaved pairs of 240 s legs. On this board a source that is masked still sets its flag, and the flag does
+   not pull the line.
 5. **The panel in deep standby instead of Sleep In while dark.** **-1.2 mW** [measured]. Cost: a hardware reset and
    the whole set-up at every wake, about 300 ms more before the screen shows [estimate: Halo's reset path is 20 +
    20 + 150 + 120 ms plus the registers], and a full redraw. **Owner's call**; small.
@@ -334,7 +339,8 @@ beacon-lost option, the flash's deep power-down, ALDO1 off in the dark (0.9 mW a
 - **Anything on battery.** The meter is on the cable; the cell cannot be reached without opening the device, and
   the AXP2101 measures no current (section 1).
 - **The power chip's interrupt line held low**: cleared once, it stayed released, and setting it again needs an
-  interrupt event (a cable, a charge ending). Its cost is the estimate in 3.5.
+  interrupt event (a cable, a charge ending). Its cost is the estimate in 3.5. Measured since, in #36 (section 5,
+  item 4).
 - **Bluetooth's sleep clock from the 136 kHz RC**, and anything else that could drop the link or the pairing.
 - **The panel lit, and audio running**: this survey is of rest states.
 - **DCDC1 below 3.2 V, other rails' voltages, and the unconnected rails switched on** (3.5).

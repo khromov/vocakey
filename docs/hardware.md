@@ -151,8 +151,10 @@ Two more things live on this chip:
 
 - **The PWR key.** Halo enables its interrupt flags (`0x41`), and reads and
   clears them (`0x49`) every 100 ms, handing short and long presses and the
-  key's edges to `hw_button.c`. `pmic.c` never touches those registers: a
-  second reader would steal presses.
+  key's edges to `hw_button.c`. `pmic.c` never changes those four bits of
+  either register: a second reader would steal presses. Where it writes the
+  two registers (the interrupt line, below), the four enables go back as
+  read and the four flags are written 0, which leaves them.
 - **Powering off.** Holding PWR powers the board off, and that is the PMIC's
   own doing: no firmware takes part, and none can stop it. `pmic.c` only sets
   how long it takes, in register `0x27`: the hold is 4 s (`OFFLEVEL`; the chip
@@ -178,6 +180,49 @@ Two more things live on this chip:
   after the cable is pulled, so the USB icon follows the AXP2101's
   VBUS-good bit (`0x00` bit 5) instead, and `hid_kbd.c` believes "a host has
   enumerated us" only while that bit is set.
+- **The interrupt line.** The chip's IRQ pin is open-drain and ends at the IO
+  expander (P5), pulled up through 10 kΩ to the chip's RTC supply; nothing is
+  told when it goes low. The chip pulls it low when an event sets the flag
+  (`0x48`–`0x4A`, cleared by writing 1) of an enabled source
+  (`0x40`–`0x42`), and switches the board on with 20 of its 23 sources
+  enabled. Only the PWR key's four are ever read, so any other flag stayed
+  set, and one was enough: after its first cable the board had the line low
+  until the chip lost all power (read so on one board: flags `10 A0 30`, P5
+  low, and high once they were cleared). Held low it cost about 2 mW at the
+  cable (measured, below); the resistor alone carries 0.18–0.33 mA, which
+  comes to 0.8–1.5 mW there (from the schematic).
+
+  So at every start that finds the chip, `pmic_init()` switches the unread
+  sources off and then clears their flags, and reads each register back
+  (`core/pmicirq.c` has the steps). The key's four bits and the power-on
+  mark (`0x40` bit 0, `pmic.h`) are written back as read. The start's log
+  line has the six registers as found and as they read back. On a bring-up
+  console `ui pmic` prints them, and `power reg 20 00` the expander's inputs,
+  where bit 5 set is the line let go.
+
+  Measured on that board (PR #36): a USB power meter on its cable, the
+  charger idle, the screen dark, Battery saver on, a bring-up build, 240 s
+  windows with the line held low and let go in turn, four of each. The
+  lowest 1 s average was 1.8–3.2 mW lower with the line let go, in every
+  pair: about 2 mW. The lowest sample was 1.6–2.8 mW lower. (The windows'
+  averages move by more than that with the Bluetooth link.)
+
+  What a source that is off does, the datasheet does not say. On that board
+  it still sets its flag, and the flag no longer pulls the line: a cable
+  pulled and put back left the flags at `00 80 08` and the line high.
+  Switching the cable's two sources on again (`0x41` = `CF`) pulled it low,
+  and off again let it go, with no flag written, which is how the line was
+  held low for the windows above. So a flag that comes back between two
+  starts does not matter.
+
+  Not verified: `0x4A` bit 5 is reserved and read-only in the datasheet and
+  has no enable bit that can be written; it read 1 on that board, and
+  cleared when 1 was written. On a chip where it stays set and holds the
+  line by itself, none of this lets the line go. And with the board
+  switched off the line may be low all the same: the pull-up's supply stays
+  up, and the PWR key's sources are still enabled when the hold that
+  switches the board off ends, so the flag of the key being let go may be
+  left set until the next power-on.
 
 ## Audio
 

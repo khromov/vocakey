@@ -12,8 +12,16 @@
  *
  * Halo also owns the PWR key: it enables the key's interrupt flags (0x41),
  * reads and clears them (0x49) every 100 ms, and hands presses to the UI. This
- * file never touches those registers -- a second reader would steal presses.
- * What it does set is how long the key takes (0x27): see pmic_pwr_times(). */
+ * file never changes those four bits of either register -- a second reader
+ * would steal presses. Where it writes the two registers (below), the four
+ * enables go back as they were read, and the four flags are written 0, which
+ * leaves them. What it does set is how long the key takes (0x27): see
+ * pmic_pwr_times().
+ *
+ * The chip's other interrupt sources nobody reads, and one flag of theirs was
+ * enough to hold its interrupt line low, against a 10 kOhm pull-up, until the
+ * chip lost all power. pmic_init() switches them off and clears their flags
+ * at every start that finds the chip (core/pmicirq.h). */
 #pragma once
 
 #include <stdbool.h>
@@ -85,7 +93,9 @@ void pmic_log_registers(const char *when);
  * register, datasheet 6.5.4.5) and pmic_init() clears. Found clear, the rails
  * have stayed up since the last start. The interrupt itself is nobody's: Halo
  * polls register 0x49 for the key and has switched the temperature pin's
- * measuring off, so the bit does nothing either way.
+ * measuring off, so the bit does nothing either way. (Its flag, 0x48 bit 0,
+ * is cleared with the other unread ones, in case the source fired before the
+ * mark was cleared: core/pmicirq.h.)
  *
  * False (0, 0, and switched on) before pmic_init(), or if the chip did not
  * answer. */
