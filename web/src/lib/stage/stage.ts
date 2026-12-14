@@ -51,6 +51,12 @@ export interface StageOptions {
 	/** Called once, in the frame the canvas first shows a picture: the page's placeholder goes then. */
 	onShown?: () => void;
 	/**
+	 * Called once, if the WebGL context is gone and does not come back however often it is asked for (WAKE_TRIES): the
+	 * canvas shows nothing from then on, the stage stops asking, and a restore that comes later is given back. The page
+	 * can put something in its place (DeviceStage.svelte's flat device).
+	 */
+	onLost?: () => void;
+	/**
 	 * Only the captures that sway the device pass this: the share video (routes/og/ with ?video, for
 	 * scripts/og-video.mjs) and the promo video's end card (routes/promo/, for scripts/promo-video.mjs). A sway its
 	 * owner writes and the stage adds to the pose every frame, on top of everything else.
@@ -169,6 +175,14 @@ const GLOW_RATE = 10;
 const SLEEP_AFTER_MS = 15_000;
 /** How far off screen the stage counts as near: within it, it stays awake, and a sleeping one wakes. */
 const NEAR_MARGIN = '100% 0px';
+/**
+ * A wake waits this long for its context, ms, and then asks again: the browser ignores a restore asked for before the
+ * loss's event has gone out, and one can fail (the GPU process down, WebGL blocked for the page). A wait runs only while
+ * the stage is near and the page can be seen, and starts afresh when they are back. After WAKE_TRIES waits in vain the
+ * stage gives up (StageOptions.onLost).
+ */
+const WAKE_WAIT_MS = 2000;
+const WAKE_TRIES = 3;
 
 /** Where the laptop comes in from, relative to its place (pair.ts): lower, to the right, further back and turned a
  * little more. */
@@ -335,10 +349,24 @@ function startStage(
 	/** Within NEAR_MARGIN of the screen. */
 	let near = true;
 	let sleepTimer = 0;
-	/** The context was given back (sleep) and has not been restored yet: nothing renders. */
+	/**
+	 * The context was given back (sleep), or lost (onContextLost), and has not been restored yet: nothing renders, and
+	 * the loop does not run.
+	 */
 	let asleep = false;
-	/** Its restore has been asked for. */
+	/** Its restore has been asked for (or, after a loss the stage did not cause, is the browser's to make). */
 	let waking = false;
+	/** The waits for it that went unanswered, since it was last there. */
+	let wakeTries = 0;
+	/** The wait under way: only while near and in a page that can be seen. */
+	let wakeTimer = 0;
+	/** WAKE_TRIES waits went by in vain (StageOptions.onLost): for good, whatever comes after. */
+	let gaveUp = false;
+	/**
+	 * Taken while the context is live, and again after every restore: a lost one answers getExtension with null, and
+	 * WebKit hands out a new object after a restore, the old one no longer working. Without it the stage never sleeps.
+	 */
+	let loseContext = renderer.getContext().getExtension('WEBGL_lose_context');
 	/** The devicePixelRatio the canvas was last sized for. */
 	let ratio = 0;
 	const aim = new Vector3();
@@ -395,16 +423,43 @@ function startStage(
 	// ---- A lost context, restored: three.js rebuilds its own state (its listener was added first, so it has by now),
 	// but the reflections are a render target baked once, which it never uploads again. Bake them again.
 	const onRestored = (): void => {
+		if (destroyed) return;
+		loseContext = renderer.getContext().getExtension('WEBGL_lose_context') ?? loseContext;
+		// Given up, and the page may have put something else in its place: a restore that comes late is given back
+		if (gaveUp) {
+			loseContext?.loseContext();
+			return;
+		}
 		asleep = false;
 		waking = false;
+		wakeTries = 0;
+		clearTimeout(wakeTimer);
+		wakeTimer = 0;
 		envMap = studioEnvironment(renderer);
 		scene.environment = envMap;
 		device.setEnvironment(envMap);
+		// Restored after the stage went far again (its wait stops there, its restore may still come): it sleeps in time
+		if (!near && !sleepTimer) sleepTimer = window.setTimeout(sleep, SLEEP_AFTER_MS);
 		// A frame now, while the stage may still be off screen: the shaders compile and the textures upload here, not in
-		// the first frame the visitor sees. It also shows the canvas again (render), fading in as it did at first.
-		if (!destroyed) render();
+		// the first frame the visitor sees. It also shows the canvas again (render), fading in as it did at first. Only
+		// once it has shown one: before that, the device has not been posed, and the loop's first frame does it.
+		if (everShown) render();
+		schedule();
 	};
 	canvas.addEventListener('webglcontextrestored', onRestored);
+	// ---- A loss the stage did not cause (the GPU process restarted, the driver reset, the system took the memory back
+	// from a page in the background). three.js has asked to have it back (its listener calls preventDefault), and the
+	// browser restores it when it can: until then the stage is asleep, with a wake under way and the wake's net.
+	const onContextLost = (): void => {
+		if (asleep || destroyed) return; // its own sleep
+		asleep = true;
+		waking = true;
+		shown = false;
+		canvas.classList.remove('is-shown');
+		schedule();
+		wake();
+	};
+	canvas.addEventListener('webglcontextlost', onContextLost);
 
 	// ---- Pointer parallax, fine pointers only
 	const fine = matchMedia('(pointer: fine)');
@@ -428,6 +483,9 @@ function startStage(
 	const onVisibility = (): void => {
 		pageVisible = !document.hidden;
 		schedule();
+		// A browser may freeze a hidden page's timers: the wait stops there, and starts afresh when the page is seen
+		if (pageVisible) wake();
+		else pauseWake();
 	};
 	document.addEventListener('visibilitychange', onVisibility);
 
@@ -439,8 +497,9 @@ function startStage(
 				clearTimeout(sleepTimer);
 				sleepTimer = 0;
 				wake();
-			} else if (!asleep && !sleepTimer) {
-				sleepTimer = window.setTimeout(sleep, SLEEP_AFTER_MS);
+			} else {
+				pauseWake();
+				if (!asleep && !sleepTimer) sleepTimer = window.setTimeout(sleep, SLEEP_AFTER_MS);
 			}
 		},
 		{ rootMargin: NEAR_MARGIN }
@@ -450,24 +509,49 @@ function startStage(
 	/** Gives the context back. three.js keeps everything it needs to build its state again on restore. */
 	function sleep(): void {
 		sleepTimer = 0;
-		if (destroyed || near || asleep) return;
+		if (destroyed || near || asleep || !loseContext) return;
 		asleep = true;
 		// Hidden until the first frame after waking, which fades it back in
 		shown = false;
 		canvas.classList.remove('is-shown');
-		renderer.forceContextLoss();
+		loseContext.loseContext();
 	}
 
-	/** Asks for the context back; onRestored picks up from there. */
+	/**
+	 * Near and in a page that can be seen: asks for the context back, unless that is under way, and waits for it.
+	 * onRestored picks up from there.
+	 */
 	function wake(): void {
-		if (!asleep || waking || destroyed) return;
-		waking = true;
-		renderer.forceContextRestore();
+		if (!asleep || destroyed || gaveUp || !near || !pageVisible) return;
+		if (!waking) {
+			waking = true;
+			loseContext?.restoreContext();
+		}
+		if (!wakeTimer) wakeTimer = window.setTimeout(wakeTimedOut, WAKE_WAIT_MS);
+	}
+
+	/** Off screen, or the page hidden: the wait stops, and does not count. A restore asked for may still come. */
+	function pauseWake(): void {
+		clearTimeout(wakeTimer);
+		wakeTimer = 0;
+	}
+
+	/** The context has not come back within WAKE_WAIT_MS: ask again, or give up after WAKE_TRIES. */
+	function wakeTimedOut(): void {
+		wakeTimer = 0;
+		waking = false;
+		if (destroyed || gaveUp || !asleep) return;
+		if (++wakeTries >= WAKE_TRIES) {
+			gaveUp = true;
+			opts.onLost?.();
+			return;
+		}
+		wake();
 	}
 
 	function schedule(): void {
 		if (destroyed || opts.manual) return;
-		const run = startable && inView && pageVisible;
+		const run = startable && inView && pageVisible && !asleep;
 		if (run && !raf) {
 			last = performance.now();
 			raf = requestAnimationFrame(frame);
@@ -663,6 +747,9 @@ function startStage(
 			done();
 		});
 	player.ready.then(done, done);
+	// Lost while createStage waited a task: its event may have gone out before this stage listened, and three.js has
+	// asked to have it back. The stage takes it as any loss it did not cause.
+	if (renderer.getContext().isContextLost()) onContextLost();
 
 	return {
 		setReducedMotion(r: boolean) {
@@ -691,9 +778,11 @@ function startStage(
 			io.disconnect();
 			nearIo.disconnect();
 			clearTimeout(sleepTimer);
+			clearTimeout(wakeTimer);
 			window.removeEventListener('pointermove', onPointer);
 			document.removeEventListener('visibilitychange', onVisibility);
 			canvas.removeEventListener('webglcontextrestored', onRestored);
+			canvas.removeEventListener('webglcontextlost', onContextLost);
 			const materials = new Set<Material>();
 			const textures = new Set<Texture>([screenTexture, envMap]);
 			scene.traverse((o) => {
@@ -706,8 +795,15 @@ function startStage(
 			laptop.dispose();
 			shadow.dispose();
 			renderer.dispose();
-			// Browsers cap live contexts: give this one back now, not at GC (asleep, it is already given back)
-			if (!asleep) renderer.forceContextLoss();
+			// Browsers cap live contexts: give this one back now, not at GC. One that is lost may still be restored (a
+			// restore asked for, or the browser's own), so it is given back then too: with three.js's listener gone, that
+			// loss is not prevented, and the browser restores it no more.
+			const gl = renderer.getContext();
+			const giveBack = (): void => {
+				if (!gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext();
+			};
+			canvas.addEventListener('webglcontextrestored', giveBack);
+			giveBack();
 			canvas.remove();
 		}
 	};
