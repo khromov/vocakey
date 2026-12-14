@@ -76,8 +76,8 @@ menu "VocaKey"
 
     config VOCAKEY_QUIET_LISTEN_BEACONS
         int "Wi-Fi beacons from one that is listened to to the next, while the chip may sleep"
-        range 0 10
-        default 3
+        range 0 16
+        default 12
         help
             The access point sends a beacon about ten times a second, and the
             station wakes for each to hear whether anything is held for it.
@@ -89,19 +89,45 @@ menu "VocaKey"
             beacon again, and a dictation's upload has the radio awake
             throughout either way.
 
+            The number is 802.11's listen interval: the station tells it to
+            the access point when it joins, and the access point holds
+            traffic for it that long. Only while Battery saver is on: with
+            it off there is no such state, and the station says 3, which is
+            what ESP-IDF says by itself.
+
+            ESP-IDF sleeps by the same number, rounded to a multiple of the
+            access point's DTIM period. 12 stays 12 at a period of 1, 2, 3,
+            4 or 6 and is 10 at 5, so what is said and what is slept agree
+            on nearly every access point. At 7 and 8 it is 14 and 16, more
+            than the access point was told, which the firmware can neither
+            see nor correct (docs/hardware.md). 10 would be 12 at a period
+            of 4 or 6.
+
             What it costs, only in that state: the settings page on the
             network answers its first packet up to this many beacons late
-            (3: 0.3 s at most, 0.15 s on average; a request to the page then
-            has every beacon listened to for half a minute), and a
-            computer that has never talked to the device before can take a
-            second or two longer to find it, because the broadcast question
-            "who has this address?" is heard at one beacon in this many.
+            (12: 1.23 s at most, 0.61 s on average; a request to the page
+            then has every beacon listened to for half a minute). And a
+            computer that has no address entry for the device (it never
+            talked to it, or was asleep for a while) finds it less easily,
+            because the broadcast question "who has this address?" is heard
+            at one beacon in this many: at 3 within a second or two, at 12
+            in one attempt out of four to two out of five, and when the
+            device is woken, which announces its address. 10 is worse than
+            12 here: ten beacons are 1.024 s, in step with a computer's
+            tries a second apart (docs/hardware.md).
 
-            The number is told to the access point when the device joins, so
-            that it holds traffic that long. 3 is what ESP-IDF tells it
-            anyway. More than 3 saves little more and risks more: 10 is a
-            full second, at which some access points give up on a key
-            exchange. 0 or 1: every beacon, as before.
+            An access point may refuse a number it finds too large, or
+            handle a long one badly. After three attempts in a row that do
+            not get an address, the device tries 3, and keeps it if that
+            gets in; after three losses of the link while listening that
+            far apart, each within six hours of the last, it keeps 3 too:
+            on that network, until the next restart
+            (components/core/include/core/listen.h). 0 or 1: every beacon.
+
+            16 at most: 1.6 s, which the rounding takes to 2 s at worst,
+            and the driver gives a link up after 6 s without a beacon:
+            that leaves it three listened beacons, two at worst. More
+            would leave it one or two.
 
     config VOCAKEY_AUDIO_LEVEL
         bool "Level each dictation before it is uploaded"

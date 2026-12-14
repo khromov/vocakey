@@ -4,19 +4,32 @@
 #include <string.h>
 
 #include "app_sm.h"
+#include "core/listen.h"
 #include "core/sleepgate.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
+#include "esp_netif_net_stack.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "lwip/etharp.h"
+#include "lwip/netif.h"
 #include "nvs_flash.h"
 #include "ui.h"
 
 static const char *TAG = "net";
+
+/* core/listen.c names ESP-IDF's reasons by number (it has no ESP-IDF headers). */
+_Static_assert(WIFI_REASON_NO_AP_FOUND == 201 && WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY == 210 &&
+                   WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD == 211 &&
+                   WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD == 212 && WIFI_REASON_MIC_FAILURE == 14 &&
+                   WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT == 15 && WIFI_REASON_IE_IN_4WAY_DIFFERS == 17 &&
+                   WIFI_REASON_802_1X_AUTH_FAILED == 23 && WIFI_REASON_AUTH_FAIL == 202 &&
+                   WIFI_REASON_HANDSHAKE_TIMEOUT == 204,
+               "listen_why()'s numbers are not ESP-IDF's");
 
 /* Wi-Fi max TX power, in 0.25 dBm units. The default is 80 (20 dBm); at that
  * level a TX burst -- the AP handshake when a phone joins for setup, or the
@@ -85,6 +98,8 @@ static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static SemaphoreHandle_t s_ps_lock;
 static volatile bool s_ps_upload, s_ps_quiet;
 static int64_t s_ps_page_until_us; /* somebody is at the settings page until then; under s_mux */
+/* Beacons from one the quiet listens to to the next; under 2, the quiet
+ * changes nothing. Only a bring-up build ever writes it (`radio listen`). */
 static volatile uint8_t s_ps_listen = CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS;
 /* What the driver has, as far as it can be known (core/sleepgate.h has the
  * record's rule, with its tests): the type it last took, which is read back
@@ -107,6 +122,142 @@ static volatile bool s_ps_used; /* the driver has been asked for something since
  * before this (the record says how long). Under s_mux. */
 static int64_t s_ps_retry_us;
 
+/* The listen interval the access point is told when the station joins
+ * (core/listen.h has the rule, with its tests): the quiet's (s_ps_listen)
+ * while Battery saver is on, until this network shows it cannot take a number
+ * that long, and ESP-IDF's own 3 otherwise. The record is about one set of
+ * credentials (listen_credentials(), at every connect): setup opened and left
+ * keeps it.
+ *
+ * The driver has one number for both: the association request carries
+ * wifi_sta_config_t.listen_interval, and WIFI_PS_MAX_MODEM sleeps by the
+ * same field, whenever it is read. So the number is only ever set just
+ * before an association (listen_config()), and what the station sleeps by
+ * is what it last said: s_listen_said. (The driver rounds what it sleeps by
+ * to a multiple of the access point's DTIM period, which can be more than
+ * was said: docs/hardware.md.) WIFI_PS_MIN_MODEM does not look at the field
+ * (it sleeps by the DTIM period), so nothing changes outside the quiet.
+ *
+ * s_linked: the station has an address, so what ends next is a link, not an
+ * attempt. s_leave: the next disconnection is the station's own doing, and
+ * says nothing of the network (LEAVE_OWN), or a bring-up build's `radio
+ * drop`, which is counted as a link lost (LEAVE_AS_LOST). s_rejoined_for:
+ * the number the station last left the network to say, so that it leaves
+ * once for it and not again if the config would not take it. All under
+ * s_mux. */
+static listen_t s_listen;
+static bool s_linked;
+static volatile bool s_listen_saver;
+static uint8_t s_listen_said = LISTEN_SAFE, s_rejoined_for;
+static enum { LEAVE_NONE, LEAVE_OWN, LEAVE_AS_LOST } s_leave;
+#if !CONFIG_VOCAKEY_ENABLE_HID
+static volatile bool s_ps_every;    /* `radio ps 0`: the quiet at every beacon */
+static volatile bool s_ps_as_quiet; /* `radio quiet 1`: as in the quiet, whatever the gate says */
+#endif
+
+static bool ps_quiet(void)
+{
+#if !CONFIG_VOCAKEY_ENABLE_HID
+    if (s_ps_as_quiet) {
+        return true;
+    }
+#endif
+    return s_ps_quiet;
+}
+
+static unsigned ps_listen(void)
+{
+#if !CONFIG_VOCAKEY_ENABLE_HID
+    if (s_ps_every) {
+        return 0;
+    }
+#endif
+    return s_ps_listen;
+}
+
+/* What an association now would say. Takes s_mux. */
+static unsigned listen_now(void)
+{
+    portENTER_CRITICAL(&s_mux);
+    const unsigned beacons = listen_announce(&s_listen, s_ps_listen, s_listen_saver);
+    portEXIT_CRITICAL(&s_mux);
+    return beacons;
+}
+
+void net_wifi_listen_saver(bool on) { s_listen_saver = on; }
+
+/* Before an association, from a task whose stack is internal (the config is
+ * kept in NVS): the driver's config says the number this one is to say.
+ * `again`: set it even if it is the one it has, which empties the driver's
+ * blacklist (s_last_reason). */
+static void listen_config(bool again)
+{
+    const unsigned listen = listen_now();
+    wifi_config_t wc;
+    if (esp_wifi_get_config(WIFI_IF_STA, &wc) != ESP_OK || (!again && wc.sta.listen_interval == listen)) {
+        return;
+    }
+    const unsigned said    = wc.sta.listen_interval;
+    wc.sta.listen_interval = (uint16_t)listen;
+    if (esp_wifi_set_config(WIFI_IF_STA, &wc) != ESP_OK) {
+        return;
+    }
+    portENTER_CRITICAL(&s_mux);
+    s_listen_said = (uint8_t)listen;
+    portEXIT_CRITICAL(&s_mux);
+    if (said != listen) {
+        ESP_LOGI(TAG, "the access point is told a listen interval of %u beacons, not %u", listen, said);
+    }
+}
+
+/* Leaves the network, for the state machine to join it again (EV_WIFI_DOWN).
+ * `as`: what the disconnection is to count as. */
+static esp_err_t listen_leave(int as)
+{
+    portENTER_CRITICAL(&s_mux);
+    s_leave = as;
+    portEXIT_CRITICAL(&s_mux);
+    const esp_err_t err = esp_wifi_disconnect();
+    if (err != ESP_OK) {
+        portENTER_CRITICAL(&s_mux);
+        s_leave = LEAVE_NONE; /* no disconnection will come of it */
+        portEXIT_CRITICAL(&s_mux);
+    }
+    return err;
+}
+
+static void listen_log(listen_act_t act)
+{
+    static const char *const what[] = {
+        [LISTEN_TRY_SAFE] = "does not get in: the next attempt says",
+        [LISTEN_TRY_LONG] = "is not what keeps it out: no better with",
+        [LISTEN_GIVEN_UP] = "is given up on this network: from here on",
+    };
+    if (act != LISTEN_AS_BEFORE) {
+        ESP_LOGW(TAG, "a listen interval of %u beacons %s %d", (unsigned)s_ps_listen, what[act], LISTEN_SAFE);
+    }
+}
+
+/* The event task. An attempt to join ended without an address, or a link
+ * ended (`linked`), or went without a beacon for the driver's timeout
+ * (`timeout`): core/listen.h is told, with what it needs to judge it. A lost
+ * link counts only if the driver listened that far apart at the time (the
+ * quiet); `as_lost` says it did. */
+static void listen_event(bool linked, bool timeout, unsigned reason, bool as_lost)
+{
+    const uint32_t now_s = (uint32_t)(esp_timer_get_time() / 1000000);
+    listen_act_t act     = LISTEN_AS_BEFORE;
+    portENTER_CRITICAL(&s_mux);
+    const unsigned said = s_listen_said;
+    if (!linked) {
+        act = listen_failed(&s_listen, said, reason);
+    } else if (listen_lost(&s_listen, said, as_lost || s_ps_rec.told == SLEEPGATE_WIFI_LISTEN, timeout, now_s)) {
+        act = LISTEN_GIVEN_UP;
+    }
+    portEXIT_CRITICAL(&s_mux);
+    listen_log(act);
+}
+
 static bool ps_coex(bool on, bool again)
 {
 #if CONFIG_ESP_COEX_POWER_MANAGEMENT
@@ -126,6 +277,30 @@ static bool ps_coex(bool on, bool again)
     return true;
 }
 
+/* The tcpip task: a gratuitous ARP, "this address is at this station". */
+static esp_err_t announce_address_cb(void *ctx)
+{
+    struct netif *netif = esp_netif_get_netif_impl(ctx);
+    if (netif != NULL && netif_is_link_up(netif) && !ip4_addr_isany_val(*netif_ip4_addr(netif))) {
+        etharp_gratuitous(netif);
+    }
+    return ESP_OK;
+}
+
+/* The station has stopped listening to one beacon in several. Whoever on the
+ * network asked for its address meanwhile may have been heard by none of the
+ * beacons it listened to, and a computer gives up asking for a while after a
+ * few tries (macOS: five, then 20 s in which it does not ask at all). The
+ * station's own announcement ends that: a computer takes the address from
+ * any ARP packet that comes from it. */
+static void announce_address(void)
+{
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (netif != NULL) {
+        (void)esp_netif_tcpip_exec(announce_address_cb, netif);
+    }
+}
+
 /* What is wanted now, and what the record says to do about it. `patient`:
  * not before the wait that a failure left (the worker's passes; an upload
  * and the settings page do not wait). Takes s_mux. */
@@ -133,7 +308,7 @@ static sleepgate_wifi_act_t ps_look(bool again, bool patient, sleepgate_wifi_t *
 {
     portENTER_CRITICAL(&s_mux);
     const int64_t now = esp_timer_get_time();
-    *want = sleepgate_wifi(s_ps_upload, s_ps_quiet, now < s_ps_page_until_us, s_ps_listen);
+    *want = sleepgate_wifi(s_ps_upload, ps_quiet(), now < s_ps_page_until_us, ps_listen());
     const sleepgate_wifi_act_t act = sleepgate_wifi_act(&s_ps_rec, *want, again, !patient || now >= s_ps_retry_us);
     portEXIT_CRITICAL(&s_mux);
     return act;
@@ -151,6 +326,7 @@ static void ps_apply(bool again, bool patient)
         return;
     }
     sleepgate_wifi_t want;
+    bool woke = false;
     /* First without the lock, 200 times a second from the UI worker: nearly
      * always there is nothing to do. */
     if (ps_look(again, patient, &want) == SLEEPGATE_WIFI_KEEP) {
@@ -179,13 +355,41 @@ static void ps_apply(bool again, bool patient)
             ok = ps_coex(true, all);
         }
         portENTER_CRITICAL(&s_mux);
+        woke          = ok && s_ps_rec.told == SLEEPGATE_WIFI_LISTEN && want != SLEEPGATE_WIFI_LISTEN;
         s_ps_retry_us = esp_timer_get_time() + (int64_t)sleepgate_wifi_told(&s_ps_rec, want, ok) * 1000;
         portEXIT_CRITICAL(&s_mux);
     }
     xSemaphoreGive(s_ps_lock);
+    if (woke) {
+        announce_address();
+    }
 }
 
-void net_wifi_ps_sync(void) { ps_apply(false, true); }
+void net_wifi_ps_sync(void)
+{
+    ps_apply(false, true);
+    if (!ps_quiet()) {
+        return; /* nearly every pass */
+    }
+    /* Quiet, and the driver listens by the number the link said. If an
+     * association now would say another (Battery saver was switched on
+     * after it; the long number was given up on a link that holds), this is
+     * the moment to leave for it: core/listen.h says why. Once for a
+     * number, in case the config would not take it. */
+    portENTER_CRITICAL(&s_mux);
+    const unsigned to_say = listen_announce(&s_listen, s_ps_listen, s_listen_saver);
+    const bool leave      = s_rejoined_for != to_say && s_leave == LEAVE_NONE &&
+                            listen_rejoin(s_listen_said, to_say, s_linked,
+                                          s_ps_rec.told == SLEEPGATE_WIFI_LISTEN && !s_ps_rec.pending);
+    if (leave) {
+        s_rejoined_for = (uint8_t)to_say;
+    }
+    portEXIT_CRITICAL(&s_mux);
+    if (leave) {
+        ESP_LOGI(TAG, "leaving the network to join it again with a listen interval of %u beacons", to_say);
+        (void)listen_leave(LEAVE_OWN);
+    }
+}
 
 void net_wifi_ps_upload(bool on)
 {
@@ -208,21 +412,58 @@ void net_wifi_probe(net_wifi_probe_t *out)
 {
     wifi_ps_type_t ps;
     wifi_config_t wc;
+    portENTER_CRITICAL(&s_mux);
+    const listen_t l = s_listen;
+    portEXIT_CRITICAL(&s_mux);
     *out = (net_wifi_probe_t){
         .ps           = esp_wifi_get_ps(&ps) == ESP_OK ? (int)ps : -1,
         .upload       = s_ps_upload,
-        .quiet        = s_ps_quiet,
+        .quiet        = ps_quiet(),
         .page         = esp_timer_get_time() < s_ps_page_until_us,
         .coex         = s_ps_coex,
+        .every        = s_ps_every,
+        .gave_up      = l.safe,
+        .trying       = l.trying,
+        .saver        = s_listen_saver,
         .listen_assoc = esp_wifi_get_config(WIFI_IF_STA, &wc) == ESP_OK ? wc.sta.listen_interval : 0,
-        .listen_quiet = s_ps_listen >= 2 ? s_ps_listen : 0,
+        .listen_want  = s_ps_listen,
+        .fails        = l.fails,
+        .drops        = l.drops,
     };
 }
 
 void net_wifi_ps_listen(bool on)
 {
-    s_ps_listen = on ? CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS : 0;
+    s_ps_every = !on;
     ps_apply(false, false);
+}
+
+void net_wifi_ps_as_quiet(bool on)
+{
+    s_ps_as_quiet = on;
+    ps_apply(false, false);
+}
+
+esp_err_t net_wifi_listen_set(unsigned beacons)
+{
+    portENTER_CRITICAL(&s_mux);
+    s_ps_listen    = (uint8_t)beacons;
+    s_listen       = (listen_t){.key = s_listen.key}; /* another number: nothing is held against it yet */
+    s_rejoined_for = 0;
+    portEXIT_CRITICAL(&s_mux);
+    ps_apply(false, false); /* under 2 the quiet goes to every beacon now */
+    /* The number is told at an association: leave, and the state machine
+     * rejoins (EV_WIFI_DOWN), which sets it (net_wifi_sta_connect()). An
+     * attempt that is under way is given up for the same. */
+    return listen_leave(LEAVE_OWN);
+}
+
+esp_err_t net_wifi_listen_drop(void)
+{
+    portENTER_CRITICAL(&s_mux);
+    const bool linked = s_linked;
+    portEXIT_CRITICAL(&s_mux);
+    return linked ? listen_leave(LEAVE_AS_LOST) : ESP_ERR_INVALID_STATE;
 }
 #endif
 
@@ -238,12 +479,34 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
         if (s_want_connect) {
             esp_wifi_connect();
         }
+    } else if (id == WIFI_EVENT_STA_BEACON_TIMEOUT) {
+        /* No beacon for the driver's 6 s. It asks the access point whether
+         * it is still there, and the link holds if that is answered: nothing
+         * else tells of it. If this one gives the long listen interval up
+         * and the link holds, the UI worker's next pass leaves the network
+         * for the short one (net_wifi_ps_sync()). */
+        portENTER_CRITICAL(&s_mux);
+        const bool linked = s_linked && s_want_connect;
+        portEXIT_CRITICAL(&s_mux);
+        if (linked) {
+            listen_event(true, true, WIFI_REASON_BEACON_TIMEOUT, false);
+        }
     } else if (id == WIFI_EVENT_STA_DISCONNECTED) {
-        if (!s_want_connect) {
+        const wifi_event_sta_disconnected_t *d = data;
+        portENTER_CRITICAL(&s_mux);
+        const bool linked = s_linked;
+        const bool wanted = s_want_connect;
+        const int leave   = s_leave;
+        s_linked          = false;
+        s_leave           = LEAVE_NONE;
+        portEXIT_CRITICAL(&s_mux);
+        if (!wanted) {
             return; /* a scan ended, not a lost connection */
         }
-        const wifi_event_sta_disconnected_t *d = data;
         ESP_LOGW(TAG, "disconnected, reason %d", d->reason);
+        if (leave != LEAVE_OWN) {
+            listen_event(linked, false, d->reason, leave == LEAVE_AS_LOST);
+        }
         s_rejoining   = false;
         s_last_reason = d->reason;
         s_retries++;
@@ -265,6 +528,15 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
     s_retries     = 0;
     s_last_reason = 0;
     s_quick_spent = false;
+    portENTER_CRITICAL(&s_mux);
+    s_linked               = true;
+    s_leave                = LEAVE_NONE; /* a new link: no leaving of the last one is still to come */
+    const listen_act_t act = listen_joined(&s_listen);
+    if (s_listen_said == listen_announce(&s_listen, s_ps_listen, s_listen_saver)) {
+        s_rejoined_for = 0; /* it said what it was to say: the next change of the number may leave for it again */
+    }
+    portEXIT_CRITICAL(&s_mux);
+    listen_log(act);
     ui_set_wifi(true);
     app_sm_post(EV_WIFI_UP);
     /* The driver keeps the power saving it was told across a reconnect. But
@@ -321,6 +593,8 @@ void net_wifi_sta_forget(void)
     s_sta_started  = false;
     s_want_connect = false;
     s_rejoining    = false; /* the radio is stopped: no attempt is under way */
+    s_linked       = false;
+    s_leave        = LEAVE_NONE;
     portEXIT_CRITICAL(&s_mux);
     s_retries      = 0; /* what comes next is a new network's first try */
     s_last_reason  = 0;
@@ -332,6 +606,8 @@ void net_wifi_sta_stop(void)
     portENTER_CRITICAL(&s_mux);
     s_want_connect = false; /* the disconnect below is ours, not a dropped link */
     s_rejoining    = false;
+    s_linked       = false;
+    s_leave        = LEAVE_NONE;
     portEXIT_CRITICAL(&s_mux);
     esp_wifi_stop();
     s_sta_started = false;
@@ -386,11 +662,19 @@ void net_wifi_stay(void)
         return;
     }
     ESP_LOGI(TAG, "still on after all: rejoining");
-    const esp_err_t err = esp_wifi_connect();
+    /* Unless an association now would say another listen interval than the
+     * config has (Battery saver switched, or the long one given up, since
+     * the last one): the config is not set from this task, whose stack is
+     * in PSRAM (the driver keeps it in NVS). The state machine's retry sets
+     * it and joins (listen_config()). */
+    portENTER_CRITICAL(&s_mux);
+    const bool stale = s_listen_said != listen_announce(&s_listen, s_ps_listen, s_listen_saver);
+    portEXIT_CRITICAL(&s_mux);
+    const esp_err_t err = stale ? ESP_ERR_INVALID_STATE : esp_wifi_connect();
     if (err != ESP_OK) {
         /* As a failed attempt's disconnect would: the state machine's retries
          * take it from here. */
-        ESP_LOGW(TAG, "rejoining failed: %s", esp_err_to_name(err));
+        ESP_LOGW(TAG, "rejoining left to the state machine: %s", stale ? "another listen interval" : esp_err_to_name(err));
         s_rejoining = false;
         s_retries++;
         app_sm_post(EV_WIFI_DOWN);
@@ -448,6 +732,10 @@ esp_err_t net_wifi_sta_connect(const app_config_t *cfg)
     if (!s_leaving) {
         s_want_connect = true;
     }
+    /* What is known of the listen interval is known of these credentials. */
+    if (listen_credentials(&s_listen, cfg->wifi_ssid, cfg->wifi_pass)) {
+        s_rejoined_for = 0;
+    }
     portEXIT_CRITICAL(&s_mux);
 
     if (s_sta_started) {
@@ -456,14 +744,15 @@ esp_err_t net_wifi_sta_connect(const app_config_t *cfg)
         }
         /* A retry: the driver is already up, so just re-associate -- after an
          * association the AP refused, with the driver's blacklist emptied
-         * (s_last_reason), once. The same config again changes nothing else. */
-        if (net_wifi_refused()) {
+         * (s_last_reason), once. The same config again changes nothing else.
+         * And with the listen interval this association is to say, if it is
+         * not the one the last said (s_listen). */
+        const bool refused = net_wifi_refused();
+        if (refused) {
             s_quick_spent = true;
-            wifi_config_t wc;
-            if (esp_wifi_get_config(WIFI_IF_STA, &wc) == ESP_OK && esp_wifi_set_config(WIFI_IF_STA, &wc) == ESP_OK) {
-                ESP_LOGI(TAG, "the access point refused the association; asking again at once");
-            }
+            ESP_LOGI(TAG, "the access point refused the association; asking again at once");
         }
+        listen_config(refused);
         return esp_wifi_connect();
     }
 
@@ -478,15 +767,18 @@ esp_err_t net_wifi_sta_connect(const app_config_t *cfg)
     memcpy(wc.sta.password, cfg->wifi_pass, strnlen(cfg->wifi_pass, sizeof(wc.sta.password)));
     /* What the access point is told at the association: how many beacons
      * apart this station may fetch what is held for it, so for how long to
-     * hold it. The quiet listens that far apart (net_wifi.h), and must not
-     * listen further apart than was said here. 3 is also what ESP-IDF says
-     * when the field is left at 0, as it was. */
-#if CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS >= 2
-    wc.sta.listen_interval = CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS;
-#endif
+     * hold it. The quiet sleeps by the same field (s_listen says which
+     * number, and that the driver's rounding to the DTIM period can make it
+     * sleep longer than was said here). 3 is also what ESP-IDF says when the
+     * field is left at 0. */
+    const unsigned listen  = listen_now();
+    wc.sta.listen_interval = (uint16_t)listen;
 
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), TAG, "sta mode");
     ESP_RETURN_ON_ERROR(esp_wifi_set_config(WIFI_IF_STA, &wc), TAG, "sta config");
+    portENTER_CRITICAL(&s_mux);
+    s_listen_said = (uint8_t)listen;
+    portEXIT_CRITICAL(&s_mux);
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "wifi start");
     net_wifi_limit_tx_power();
 

@@ -248,7 +248,10 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
   cable (on the battery or a charger). Wi-Fi and Bluetooth stay connected,
   and BOOT, a touch or PWR wake the device as before (PWR within a fifth of a
   second). Wi-Fi then listens to the network less often, so the settings page
-  can take a moment longer to open while the screen is off. If something
+  can take a second or so longer to open while the screen is off, and a
+  computer or phone that has not opened it before on this network may not
+  find the device at all: wake the device (touch the screen), which
+  announces itself to the network, and load the page again. If something
   doesn't work as expected, turn it off: the device then works as it did
   before.
 - **Orientation:** upright by default, with both buttons under your right
@@ -536,6 +539,7 @@ components/core/   pure C, no esp_* headers, host-testable
   menukey.c        BOOT and PWR in a menu: which is on top, whose press it is, what it does
   sleepgate.c      when the chip may sleep: Battery saver on, the screen dark,
                    no computer on USB
+  listen.c         the Wi-Fi listen interval the access point is told, and when a long one is given up
   devname.c        the device's name, VocaKey-A1B2: the hotspot's and the Bluetooth keyboard's
   cfgread.c        stored settings too long to read (other firmware's): never a default in their place
   audiopath.c      whether the codec and I2S should be up: asleep under a dark screen

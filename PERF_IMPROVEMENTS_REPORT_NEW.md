@@ -304,7 +304,7 @@ By saving against cost and risk. "Owner's call" marks those that change what the
    change, but the owner's say all the same, because it touches the Bluetooth stack.
 3. **Wi-Fi listens to fewer beacons while quiet** (`CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS`, 3 today). **About -4 mW
    at 5, -7 mW at 10** in the full firmware [measured; 2 and 3 legs, each against the interval-3 legs at its own
-   Bluetooth rate]; -5 and -7 on the floor firmware [measured].
+   Bluetooth rate]; -5 and -7 on the floor firmware [measured]. Draft #38 does it at twelve (`docs/hardware.md`).
    Cost: no RAM; the access point holds a packet for the device up to 0.5 s (5) or 1 s (10) instead of 0.3 s, so the
    settings page's first answer and a ping come that much later while the device sleeps; and an access point may
    handle a long listen interval worse (`PERF_REPORT.md`: at 10 the beacon timeout has six chances, not twenty).

@@ -142,6 +142,7 @@ void sleep_gate_saver(bool on)
     const bool was = s.saver;
     s.saver        = on;
     portEXIT_CRITICAL(&s_mux);
+    net_wifi_listen_saver(on); /* only with it on is there a quiet for Wi-Fi's long listen interval (net_wifi.h) */
     if (was == on) {
         return; /* at every reload of the settings: nothing new */
     }

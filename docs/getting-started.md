@@ -165,6 +165,9 @@ Updates and About.
 3. Enter the PIN. Your browser remembers it for next time.
 4. Change what you want, and tap **Save**.
 
+If the page doesn't open while VocaKey's screen is off, tap the screen to wake
+it, then load the page again. This can happen when Battery saver is on.
+
 After five wrong PINs, the page locks. To unlock it, open that Wi-Fi screen on
 VocaKey again. **New PIN** on that screen gives you a new PIN.
 

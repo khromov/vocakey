@@ -21,18 +21,28 @@
  *     runs (radio_probe.c says how to read them), and the link's channel map;
  *   - packets from the Bluetooth host to the controller, each of which wakes
  *     it, and from the controller to the host;
- *   - Wi-Fi's power saving as the driver has it and as it was asked for, and
- *     the listen interval the access point was told (its beacon interval and
+ *   - Wi-Fi's power saving as the driver has it and as it was asked for, the
+ *     listen interval the access point was told (its beacon interval and
  *     DTIM period are in the driver's own line at each connect, `wifi:AP's
- *     beacon interval = ..., DTIM period = ...`);
+ *     beacon interval = ..., DTIM period = ...`), and whether that number
+ *     was given up on this network (core/listen.h);
  *   - lwIP's TCP connections by state: an active one or one in TIME_WAIT
  *     keeps its 250 ms timer running;
  *   - I2C transfers.
  * `radio ps 0|1`: the quiet's fewer beacons switched off (every beacon, as
  * when not quiet) or on again, until the next restart: for an A/B in one
- * boot. Another interval is another build
- * (CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS): it is told to the access point when
- * the device joins. */
+ * boot.
+ * `radio quiet 0|1`: Wi-Fi's power saving as in the quiet, with the chip
+ * awake and the console alive: for what the quiet's Wi-Fi does to a request
+ * from the network or to an upload, which a `sleep window` cannot show.
+ * `radio listen N`: another listen interval than the build's
+ * (CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS), 0 to 16, until the next restart. It
+ * is told to the access point when the device joins, so the device leaves
+ * the network and joins again: a few seconds without Wi-Fi. Said only while
+ * Battery saver is on (`sleep saver 1`), as in a shipping build.
+ * `radio drop`: the device leaves the network, counted as a link lost while
+ * it listened that far apart; the third gives the long interval up
+ * (core/listen.h), and `radio listen N` takes it up again. */
 #pragma once
 
 #include "sdkconfig.h"

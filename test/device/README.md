@@ -160,7 +160,7 @@ takes any cable with power for its console's computer, so by itself a board on t
 
 Every build's `diag` line ends with `asleep P% in N naps, S s in all`: the last 5 s, and the sum since the start.
 
-### `radio`, `radio ps 0|1` (bring-up builds)
+### `radio`, `radio ps 0|1`, `radio quiet 0|1`, `radio listen N`, `radio drop` (bring-up builds)
 
 What the radios and the network stack do to the chip's sleep, counted since the last `radio` (`main/radio_probe.h`).
 It stands in front of seven calls (`esp_phy_enable()` and `esp_phy_disable()`, `esp_vhci_host_send_packet()`,
@@ -171,7 +171,11 @@ once after:
 - **Each radio's wake-ups:** how often Wi-Fi and Bluetooth each switched the radio's front end on, per second, and the
   share of the time each held it. Under both, two rows of bands: how long after the wake-up before it each one came,
   and how long the radio then stayed on.
-  - Wi-Fi, a beacon every 102 ms: every beacon is the `<150 ms` band, one in three the `<400 ms` band.
+  - Wi-Fi, a beacon every 102 ms: every beacon is the `<150 ms` band, one in three the `<400 ms` band. One in
+    ten and one in twelve both fall in `<1100 ms` on the board, not in `longer` as twelve's 1.23 s would: other
+    wake-ups come between two listened beacons (about 280 gaps in 250 s, where twelve-beacon cycles alone are 203).
+    What shows the interval in force is the driver's `li:` line, `radio`'s "was told", and Wi-Fi's share of the time
+    with the radio (1.60 % at 12 against 1.97 % at 10, PR #38).
   - Bluetooth at 15 ms with latency 22: a wake-up at every 23rd event is the `<400 ms` band (345 ms). One in the
     `<20 ms` band came one connection interval after the last. A radio left on across two events shows in the "on
     for" row instead (`<25 ms` or longer, where one event is `<6 ms` or `<12 ms`).
@@ -194,6 +198,9 @@ once after:
   traffic (a read of an attribute, the Caps Lock LED).
 - **Wi-Fi's power saving:** as the driver has it, whether coexistence power management is on, who asked (upload,
   quiet, somebody at the settings page), the listen interval the access point was told and the one the quiet uses.
+  A second line: the interval wanted, whether Battery saver is on (off: 3 is said), and what is held against the
+  interval on this network (attempts failed in a row, losses while quiet), `trying 3 at the next attempt`, or
+  `GIVEN UP` (`components/core/include/core/listen.h`).
   Printed after a window it is the awake state again: `MIN_MODEM`, off. The driver logs each change itself
   (`wifi:Set ps type: 2, coexist: 1`), and the access point's beacon interval and DTIM period at each connect.
 - **TCP connections:** active, in TIME_WAIT, listening. An active one or one in TIME_WAIT keeps lwIP's 250 ms timer
@@ -203,8 +210,24 @@ once after:
 - **I²C transfers a second:** between 9 and 10 while quiet (5 for PWR, 2 for the cable's power, the battery's five
   registers every two seconds), 12.8 awake.
 
-`radio ps 0` leaves Wi-Fi at every beacon while quiet, as when not quiet, and `radio ps 1` goes back to one in
-`CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS`: an A/B in one boot, with no reflash between the legs. Until the next restart.
+`radio ps 0` leaves Wi-Fi at every beacon while quiet, as when not quiet, and `radio ps 1` goes back to one in as many
+as the access point was told: an A/B in one boot, with no reflash between the legs. Until the next restart.
+
+`radio quiet 1` puts Wi-Fi's power saving where the quiet puts it, with the chip awake and the console alive, and
+`radio quiet 0` gives it back to the gate. A `sleep window` is the real quiet, but nothing can be typed in one and its
+log is lost: this is for what the quiet's Wi-Fi does to a request from the network (the settings page, a computer's
+"who has this address?") and to an upload (`stt bench` straight after it). Not for power: the chip does not sleep.
+
+`radio listen N` (0 to 16) is another listen interval than the build's `CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS`, until the
+next restart: 3 against 12 in one boot. It is said only while Battery saver is on (`sleep saver 1` first), as in a
+shipping build; with it off the access point is told 3 whatever N is. The access point is told the number at an
+association, so the device leaves the network and the state machine rejoins it, a few seconds later: wait for
+`got ip`, and check the number in `radio`'s line and in the driver's (`wifi:dp: 1, bi: 102400, li: 12, scale listen
+interval from ... us to ... us`, whose `li` is what it sleeps by, after rounding to the DTIM period `dp`).
+
+`radio drop` makes the device leave the network and counts that as a link lost while it listened that far apart,
+which nothing else on a healthy network does. The third gives the long interval up: the log says so, the device
+rejoins telling the access point 3, and `radio` shows `GIVEN UP`. `radio listen N` takes the long interval up again.
 
 ### USB typing (T1): shipping builds, in the acceptance session
 
