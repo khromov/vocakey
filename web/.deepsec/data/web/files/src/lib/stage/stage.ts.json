@@ -1,0 +1,153 @@
+{
+  "filePath": "src/lib/stage/stage.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "insecure-crypto",
+      "lineNumbers": [
+        13,
+        85,
+        100,
+        115,
+        116,
+        309,
+        327,
+        384,
+        432,
+        434,
+        442,
+        448,
+        489,
+        555,
+        655,
+        659,
+        660
+      ],
+      "snippet": "// be able to come on (player.ready: the frames' manifest and one still). The first frame is then the intro's first\n// pose with the screen at Ready, which the page's placeholder (DevicePlaceholder.svelte) has shown meanwhile, so the 3D\n// takes over from it unseen: the canvas fades in over it as it fades out (+page.svelte), while the 3D holds that pose.\nimport {\n\tCanvasTexture,",
+      "matchedPattern": "weak cipher algorithm"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.220Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "a8694c04c76792c9455fe9db4a26163600392143c40b2a02b61669b4c64ceb60",
+  "findings": [
+    {
+      "findingId": "finding_f07ccdc60fd56cfe",
+      "severity": "BUG",
+      "vulnSlug": "other-logic-bug",
+      "title": "Wake path has no timeout fallback: a missed webglcontextrestored leaves the stage permanently blank",
+      "description": "sleep() deliberately gives the WebGL context back (renderer.forceContextLoss()), sets asleep = true, and hides the canvas (shown = false; classList.remove('is-shown') -> CSS opacity 0). Recovery depends entirely on a single 'webglcontextrestored' event: wake() sets waking = true and calls renderer.forceContextRestore(), and only onRestored() ever clears asleep/waking and re-renders. There is no timer, retry, or fallback on that path. wake()'s own guard (`if (!asleep || waking || destroyed) return`) means that once waking is latched true, no later nearIo intersection can retry, so a single failure to receive the event is permanent for the life of the page: render() early-returns on `asleep`, the canvas stays at opacity 0, and the flat-device fallback in DeviceStage.svelte is unreachable because it is only selected when createStage() returns null or throws at startup (DeviceStage.svelte:80-89), never after a successful start. The visitor scrolling back up to the story sees empty space where the device was, with the home page's DevicePlaceholder already removed after 600 ms. This is an asymmetry with the start path, which the same file guards carefully against exactly this class of failure: START_WAIT_MS (line 129) exists as a 3 s safety net for 'a driver that never answers' on compileAsync. Context restoration is at least as driver- and browser-policy-dependent (browsers cap context restores and can defer or refuse restoration for a backgrounded or budget-exceeded page), so the wake path warrants the same net. Not a security issue: no untrusted input is involved, the impact is a blank decorative canvas.",
+      "lineNumbers": [
+        430,
+        436,
+        437,
+        441,
+        442,
+        443,
+        444,
+        376,
+        377,
+        378,
+        607
+      ],
+      "recommendation": "Give wake() the same safety net as startLoop(): after calling forceContextRestore(), arm a timer (e.g. 2-3 s) that, if onRestored() has not fired, clears `waking` so a later nearIo intersection can retry, and after a bounded number of failed attempts tears the stage down and signals the host component to show the flat fallback (runFallback) instead of leaving an invisible canvas. Clear that timer in onRestored() and in destroy().",
+      "confidence": "medium",
+      "producedByRunId": "20261214131642-06229fb0126ddaf7",
+      "revalidation": {
+        "verdict": "true-positive",
+        "reasoning": "Every mechanical claim checks out against the current file (clean tree, on `main`, no fix applied). `sleep()` (L430-438) sets `asleep = true`, `shown = false`, strips `is-shown` (CSS `opacity: 0` in DeviceStage.svelte) and calls `renderer.forceContextLoss()`. `wake()` (L441-445) latches `waking = true` and calls `renderer.forceContextRestore()`; the guard `if (!asleep || waking || destroyed) return` means no later `nearIo` intersection can retry. The *only* code that ever clears `asleep`/`waking` is `onRestored()` (L376-385), bound solely to `webglcontextrestored`. `render()` early-returns on `asleep` (L607), so the canvas stays at opacity 0 forever, and `DeviceStage.svelte` only sets `fallback = true` when `createStage()` returns null or throws during `onMount` — never after a successful start — while `+page.svelte` destroys `DevicePlaceholder` via `setTimeout(() => (placeholderGone = true), 600)`. So the end state is exactly as described: permanent empty space where the device was. The trigger is genuinely possible, not hypothetical. In three.js 0.187 both `forceContextLoss()` and `forceContextRestore()` are no-ops when `WEBGL_lose_context` is absent, which alone would wedge the stage deterministically. More importantly, for a *synthetic* loss both Blink and WebKit explicitly refuse to retry: `MaybeRestoreContext()` retries on a 1 s timer only when `context_lost_mode_ == kRealLostContext`, and for a synthetic loss it just synthesizes `GL_INVALID_OPERATION` and gives up — so a GPU-process crash, driver TDR, GPU blocklisting or a GPU switch while the stage is asleep means no `webglcontextrestored` ever arrives and no browser-level retry either. This is the exact asymmetry the author already guarded on the start path with `START_WAIT_MS` (L129, 'a driver that never answers'); a real context loss while *awake* self-heals through the browser's own retry, so the asleep path is the one place with no net at either layer. The sleep/wake cycle is on a routine user path: the sticky 100svh stage goes more than a viewport above once the reader reaches `<InstallSection />`, `nearIo` (rootMargin `100% 0px`) reports not-near, and `SLEEP_AFTER_MS` fires after 15 s. Probability is low and the impact is a decorative canvas only (no untrusted input, no security surface), so BUG is the right severity, but it is a real unrecoverable defect, not a style preference. The recommended fix (arm a timer after `forceContextRestore()`, clear `waking` on timeout to allow a retry, clear it in `onRestored()`/`destroy()`, and fall back to `runFallback` after N failures) is sound.",
+        "revalidatedAt": "2026-12-14T13:55:54.734Z",
+        "runId": "20261214134742-0f571c2763391926",
+        "model": "claude-opus-5"
+      }
+    }
+  ],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:35:09.696Z",
+      "durationMs": 118005,
+      "durationApiMs": 116631.66666666667,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "a1627847-1429-4517-80da-577bce12d69e",
+      "findingCount": 1,
+      "numTurns": 6,
+      "phase": "process",
+      "costUsd": 0.7346724333333333,
+      "usage": {
+        "inputTokens": 9.333333333333334,
+        "outputTokens": 8242.333333333334,
+        "cacheReadInputTokens": 395999.6666666667,
+        "cacheCreationInputTokens": 33033.333333333336
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": []\n}\n```"
+      }
+    },
+    {
+      "runId": "20261214134742-0f571c2763391926",
+      "investigatedAt": "2026-12-14T13:55:54.734Z",
+      "durationMs": 240691.5,
+      "durationApiMs": 235722.5,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "fffa5b27-5365-461c-9035-58623563fa0f",
+      "findingCount": 1,
+      "numTurns": 15.5,
+      "phase": "revalidate",
+      "costUsd": 1.5327604999999997,
+      "usage": {
+        "inputTokens": 23,
+        "outputTokens": 16599.5,
+        "cacheReadInputTokens": 1014397.5,
+        "cacheCreationInputTokens": 61011.5
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [
+          {
+            "filePath": "node_modules/@sveltejs/kit/src/runtime/server/instance.js",
+            "reason": "Grepped and read only the init() function and its surrounding lines rather than the full runtime, to confirm the user init hook is awaited before serving. Sufficient for the F1 chain, but not an exhaustive read."
+          },
+          {
+            "filePath": "src/lib/server/front.ts",
+            "reason": "Scanned via grep for its routing/return structure to confirm it does not intercept POST /v1/** rather than reading the file end to end; it was not the subject of either finding."
+          },
+          {
+            "filePath": "web/e2e/server.test.ts and scripts/check-server.ts",
+            "reason": "Listed but not opened. I reasoned about shutdown reachability from the adapter and boot sources instead; these could in principle have shown an additional route-level test for the F1 branch."
+          },
+          {
+            "filePath": "(external) Chromium WebGLRenderingContextBase / WebKit equivalents",
+            "reason": "Browser-side restore semantics for synthetic context loss (restore_allowed_, no retry for non-RealLostContext) were argued from recollection of those implementations, not verified against source, since the code is not in this repo and the task was static analysis only. This is the one load-bearing claim in the F2 verdict I could not verify locally."
+          }
+        ],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": [\n    {\n      \"filePath\": \"node_modules/@sveltejs/kit/src/runtime/server/instance.js\",\n      \"reason\": \"Grepped and read only the init() function and its surrounding lines rather than the full runtime, to confirm the user init hook is awaited before serving. Sufficient for the F1 chain, but not an exhaustive read.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/front.ts\",\n      \"reason\": \"Scanned via grep for its routing/return structure to confirm it does not intercept POST /v1/** rather than reading the file end to end; it was not the subject of either finding.\"\n    },\n    {\n      \"filePath\": \"web/e2e/server.test.ts and scripts/check-server.ts\",\n      \"reason\": \"Listed but not opened. I reasoned about shutdown reachability from the adapter and boot sources instead; these could in principle have shown an additional route-level test for the F1 branch.\"\n    },\n    {\n      \"filePath\": \"(external) Chromium WebGLRenderingContextBase / WebKit equivalents\",\n      \"reason\": \"Browser-side restore semantics for synthetic context loss (restore_allowed_, no retry for non-RealLostContext) were argued from recollection of those implementations, not verified against source, since the code is not in this repo and the task was static analysis only. This is the one load-bearing claim in the F2 verdict I could not verify locally.\"\n    }\n  ]\n}\n```"
+      }
+    }
+  ],
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-11T02:45:49+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:55:54.817Z"
+  },
+  "status": "analyzed"
+}

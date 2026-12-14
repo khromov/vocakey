@@ -1,0 +1,60 @@
+{
+  "filePath": "scripts/stt-reference/make-fixtures.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "rce",
+      "lineNumbers": [
+        25
+      ],
+      "snippet": "\nfunction run(command: string, args: string[]): void {\n\tconst done = Bun.spawnSync([command, ...args], { stdout: 'inherit', stderr: 'inherit' });\n\tif (done.exitCode !== 0) throw new Error(`${command} failed (${done.exitCode})`);\n}",
+      "matchedPattern": "spawnSync"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.197Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "2a860dcb96e3b23d08a68e27d307cce910e3bfb797a8ebb72858138de13204a3",
+  "findings": [],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:28:53.793Z",
+      "durationMs": 49420.8,
+      "durationApiMs": 46670.2,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "c07571c1-6bfe-4ff4-925a-9205c3560a35",
+      "findingCount": 0,
+      "numTurns": 4,
+      "phase": "process",
+      "costUsd": 0.36180914,
+      "usage": {
+        "inputTokens": 4.8,
+        "outputTokens": 3227,
+        "cacheReadInputTokens": 181457,
+        "cacheCreationInputTokens": 19024
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": []\n}\n```"
+      }
+    }
+  ],
+  "status": "analyzed",
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T02:35:38+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:28:53.827Z"
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "filePath": "scripts/favicon.mjs",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "playwright-page-capture",
+      "lineNumbers": [
+        12
+      ],
+      "snippet": "//\n//   node scripts/favicon.mjs [out.ico]\nimport { chromium } from 'playwright';\nimport { readFile, writeFile } from 'node:fs/promises';\nimport { fileURLToPath } from 'node:url';",
+      "matchedPattern": "headless browser driver"
+    },
+    {
+      "vulnSlug": "playwright-page-capture",
+      "lineNumbers": [
+        23
+      ],
+      "snippet": "const src = `data:image/svg+xml;base64,${svg.toString('base64')}`;\n\nconst browser = await chromium.launch();\nconst pngs = [];\ntry {",
+      "matchedPattern": "browser launched by a build script"
+    },
+    {
+      "vulnSlug": "playwright-page-capture",
+      "lineNumbers": [
+        26
+      ],
+      "snippet": "const pngs = [];\ntry {\n\tconst page = await browser.newPage({ deviceScaleFactor: 1 });\n\tfor (const size of SIZES) {\n\t\tawait page.setViewportSize({ width: size, height: size });",
+      "matchedPattern": "page opened for capture"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.312Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "7e3ec6d2ea50f66223656cf38b69bcfd64bbd1493c82909850168d69fc7b4b12",
+  "findings": [],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:21:02.349Z",
+      "durationMs": 63839,
+      "durationApiMs": 59335.75,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "d92aac45-ad54-42d9-a832-b0fd3fc09e07",
+      "findingCount": 0,
+      "numTurns": 3.75,
+      "phase": "process",
+      "costUsd": 0.38059552500000005,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 4249.5,
+        "cacheReadInputTokens": 129984.25,
+        "cacheCreationInputTokens": 20916.75
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"skipped\": []\n}\n```"
+      }
+    }
+  ],
+  "status": "analyzed",
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T02:39:45+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:21:02.365Z"
+  }
+}

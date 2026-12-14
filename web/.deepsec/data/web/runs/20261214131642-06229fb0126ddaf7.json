@@ -1,0 +1,29 @@
+{
+  "runId": "20261214131642-06229fb0126ddaf7",
+  "projectId": "web",
+  "rootPath": "/Users/k/Documents/GitHub/taptalk-keyboard/web",
+  "createdAt": "2026-12-14T13:16:42.348Z",
+  "type": "process",
+  "phase": "done",
+  "pid": 71486,
+  "hostname": "Stanislavs-MacBook-Air.local",
+  "processorConfig": {
+    "agentType": "claude-agent-sdk",
+    "model": "claude-opus-5",
+    "modelConfig": {
+      "model": "claude-opus-5",
+      "thinkingLevel": "xhigh",
+      "reasoningEffort": "xhigh"
+    },
+    "invocationMode": "scan"
+  },
+  "stats": {
+    "filesProcessed": 55,
+    "findingsCount": 22,
+    "totalCostUsd": 56.183226649999995,
+    "totalInputTokens": 386,
+    "totalOutputTokens": 425137,
+    "totalDurationMs": 8402431
+  },
+  "completedAt": "2026-12-14T13:45:19.495Z"
+}

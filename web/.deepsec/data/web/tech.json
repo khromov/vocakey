@@ -1,0 +1,15 @@
+{
+  "tags": [
+    "bun",
+    "docker",
+    "node",
+    "sveltekit"
+  ],
+  "sentinels": [
+    "Dockerfile",
+    "bun.lock",
+    "package.json"
+  ],
+  "detectedAt": "2026-12-14T13:16:41.902Z",
+  "rootPath": "/Users/k/Documents/GitHub/taptalk-keyboard/web"
+}

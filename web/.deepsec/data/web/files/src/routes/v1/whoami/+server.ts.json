@@ -1,0 +1,36 @@
+{
+  "filePath": "src/routes/v1/whoami/+server.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "js-sveltekit-route",
+      "lineNumbers": [
+        13
+      ],
+      "snippet": "export const prerender = false;\n\nexport const GET: RequestHandler = ({ request, getClientAddress }) => {\n\tconst { address } = clientAddress(getClientAddress);\n\treturn Response.json(",
+      "matchedPattern": "+server method handler"
+    },
+    {
+      "vulnSlug": "js-bun-serve",
+      "lineNumbers": [
+        16
+      ],
+      "snippet": "\tconst { address } = clientAddress(getClientAddress);\n\treturn Response.json(\n\t\t{ address, forwarded_for: request.headers.get('x-forwarded-for') },\n\t\t{ headers: { 'cache-control': 'no-store' } }\n\t);",
+      "matchedPattern": "request.* accessor"
+    },
+    {
+      "vulnSlug": "sveltekit-page-options",
+      "lineNumbers": [
+        11
+      ],
+      "snippet": "import type { RequestHandler } from './$types';\n\nexport const prerender = false;\n\nexport const GET: RequestHandler = ({ request, getClientAddress }) => {",
+      "matchedPattern": "prerender flag"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.305Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "3d4d0d0cff2cd236ae4d0b5f6442b6adf6b692bbcafd69eb64830ef8bd919fa4",
+  "findings": [],
+  "analysisHistory": [],
+  "status": "error"
+}

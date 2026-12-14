@@ -1,0 +1,172 @@
+{
+  "filePath": "scripts/check-links.mjs",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "docs-link-scheme-policy",
+      "lineNumbers": [
+        122,
+        136
+      ],
+      "snippet": "\t\tconst scheme = schemeOf(ref);\n\t\t// Addresses that are not pages: an email, a phone number, an image inline\n\t\tif (scheme === 'mailto:' || scheme === 'tel:' || (scheme === 'data:' && attr !== 'href')) continue;\n\t\tchecked++;\n\t\ttry {",
+      "matchedPattern": "dangerous scheme refused"
+    },
+    {
+      "vulnSlug": "docs-link-scheme-policy",
+      "lineNumbers": [
+        84
+      ],
+      "snippet": "function schemeOf(ref) {\n\ttry {\n\t\treturn new URL(ref).protocol;\n\t} catch {\n\t\treturn '';",
+      "matchedPattern": "link scheme taken from the address"
+    },
+    {
+      "vulnSlug": "docs-link-scheme-policy",
+      "lineNumbers": [
+        74
+      ],
+      "snippet": "const mdAnchors = new Map();\nconst anchorsOf = (file) => {\n\tif (!mdAnchors.has(file)) mdAnchors.set(file, anchorsIn(fs.readFileSync(path.join(ROOT, file), 'utf8')));\n\treturn mdAnchors.get(file);\n};",
+      "matchedPattern": "heading ids and entity decoding"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.313Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "1ea23a3263aec063639ec399adae0f1e9b581d7a5a32fe448ec0190052397f16",
+  "findings": [
+    {
+      "findingId": "finding_d156485b0d8f90b2",
+      "severity": "BUG",
+      "vulnSlug": "other-link-validation-bypass",
+      "title": "Off-site links pass the link check: resolved host is never compared, only the pathname",
+      "description": "In check(), a reference with no parseable scheme falls to `url = new URL(ref, pageUrl)` (L155) and is then judged purely by `url.pathname` (L157-L161). The host of the resolved URL is never compared with the page's host. A protocol-relative reference such as href=\"//evil.com/\" throws in schemeOf() (no base), so scheme is '', it is not counted as external, and `new URL('//evil.com/', 'http://site/')` resolves to `http://evil.com/` with pathname '/'. fileFor('/') maps that to build/prerendered/index.html, which exists, so check() returns undefined and the link is reported as resolving. The same holds for the backslash form href=\"/\\evil.com\" (WHATWG treats `/\\` as `//` for special schemes, so it resolves to http://evil.com/) and for any off-site host whose path happens to match a built file, e.g. //evil.com/favicon.ico or //evil.com/docs/hardware/. Browsers follow both forms off-site, so the guard that is supposed to prove 'every link either stays on the site and names a real file, or is an external link' silently blesses links that do neither — and they are not even counted in the `external` tally. scripts/check-server.ts performs exactly this host check for redirects (`if (target.host !== 'site')`, L232), which shows the intended pattern; it is simply absent here.",
+      "lineNumbers": [
+        155,
+        158,
+        161
+      ],
+      "recommendation": "After `url = new URL(ref, pageUrl)`, reject anything whose host differs from pageUrl.host (and whose protocol differs), e.g. `if (url.host !== pageUrl.host || url.protocol !== pageUrl.protocol) return `${ref}: leaves the site (${url.origin})`;` before the fileFor() lookup. Mirror the check used in check-server.ts L232.",
+      "confidence": "high",
+      "producedByRunId": "20261214131642-06229fb0126ddaf7",
+      "revalidation": {
+        "verdict": "true-positive",
+        "reasoning": "Confirmed mechanically. I ran Node's URL parser on the exact inputs: `new URL('//evil.com/')` with no base throws, so `schemeOf()` (L82-88) returns '' and the reference is never counted as external; `new URL('//evil.com/', 'http://site/')` resolves to `http://evil.com/` with host `evil.com` and pathname `/`; the backslash form `/\\evil.com` resolves to `http://evil.com/` too, exactly as claimed. In `check()` the `onSite()` test fails (SITE is `https://vocakey.dev/`), `scheme` is falsy so the external branch at L142 is skipped, and control reaches `url = new URL(ref, pageUrl)` at L155. From there only `url.pathname` is used (L157-161): `fileFor('/')` prepends BASE, maps '' to `index.html`, finds it under `build/prerendered`, and `check()` returns undefined. The host of the resolved URL is compared with nothing. So an off-site reference is reported as resolving, is excluded from the `external` tally, and the script's closing line still claims every link resolves. The same holds for `//evil.com/favicon.ico` (pathname `/favicon.ico`, which exists in `build/client`). The intended pattern is present elsewhere in the repo — `check-server.ts` L232 does `target.host !== 'site'` for redirects — and is simply missing here. On exploitability: this is a build-time guard over repo-owned HTML, and I verified the docs pipeline independently rejects such links (`docs.ts` `link()` falls through to the repo-path branch, `fromDocs('//evil.com/')` yields `/evil.com`, `path.posix.isAbsolute` is true, and the build fails with 'points outside the repository'). Nothing in the current build emits a protocol-relative reference. So this is a latent gap that would only bite hand-authored Svelte markup — a genuine defect in the guard's contract, correctly rated BUG rather than a live vulnerability.",
+        "revalidatedAt": "2026-12-14T13:54:11.245Z",
+        "runId": "20261214134742-0f571c2763391926",
+        "model": "claude-opus-5"
+      }
+    },
+    {
+      "findingId": "finding_627a74977256eb86",
+      "severity": "BUG",
+      "vulnSlug": "other-policy-mismatch",
+      "title": "data: URLs are skipped unchecked in src/poster/manifest/srcset/content, contradicting the file's stated policy",
+      "description": "The header comment states the policy as 'An empty address fails, as does a javascript: or vbscript: one anywhere, or a data: link' (L9). The implementation only enforces that for href: L122 skips the reference entirely when `scheme === 'data:' && attr !== 'href'`, before `checked++` and before check() is ever called. The inline justification is 'an image inline', but the attribute set that gets the exemption is much broader than images — the scan at L110 matches `src` on any element, so `<script src=\"data:text/javascript,...\">` and `<iframe src=\"data:text/html,...\">` would pass the check unexamined, as would `manifest` and `poster`. Related coverage gaps in the same scan: it only matches double-quoted attributes (`=\"...\"`), so single-quoted or unquoted attributes in built HTML are invisible to it, and it does not look at `xlink:href`, `action`, `formaction`, `data` or `ping` at all. Today nothing in the repo emits these (docs.ts restricts images to the IMAGES allowlist and link schemes to http/https/mailto), so this is a defence-in-depth gap rather than a live vulnerability — but the guard does not enforce what it documents.",
+      "lineNumbers": [
+        9,
+        110,
+        122
+      ],
+      "recommendation": "Either narrow the exemption to the attributes that genuinely carry inline images (srcset, and src on <img> only, by matching the tag rather than the bare attribute), or drop the exemption and allowlist the specific data: URLs in use. Extend the attribute scan to single-quoted values and to xlink:href/action/formaction/ping, or parse the HTML instead of regex-scanning it.",
+      "confidence": "medium",
+      "producedByRunId": "20261214131642-06229fb0126ddaf7",
+      "revalidation": {
+        "verdict": "false-positive",
+        "reasoning": "The headline claim — that the implementation contradicts the stated policy — does not survive a careful read of the policy. L9 says 'a javascript: or vbscript: one anywhere, or a data: link'. The word 'anywhere' is attached deliberately to javascript:/vbscript: and is pointedly absent from 'a data: link', where 'link' means an href. That is precisely what the code does: L122 skips data: only when `attr !== 'href'`, and a data: href falls through to L136 and fails. The inline comment on L121 ('Addresses that are not pages: an email, a phone number, an image inline') documents the exemption as intentional. So doc and code agree. The residual claims are factually true about the regex but carry no consequence I could substantiate. I grepped both the source tree and the built output for `src=\"data:`, `poster=\"data:`, `srcset=\"data:`, `manifest=\"data:` — zero hits; likewise zero for single-quoted `href='`/`src='` and zero for `xlink:href`, `action`, `formaction`, `ping`, `data=` attributes. The generators foreclose them: `docs.ts` emits images only from the `IMAGES` build-time allowlist, restricts link schemes to http/https/mailto (`SCHEMES`, L49), escapes raw HTML to text (L210-213), and Svelte SSR and `marked` both emit double-quoted attributes. The one data URL on the site is Vite's inlined `intro.webp` inside a CSS `background: url(...)` rule (`vite.config.ts` L153, `DevicePlaceholder.svelte` L57), which is in CSS, not an HTML attribute, and check-links does not scan CSS in any case. check-links.mjs is a link-resolution checker over content this repository authors, not a content-security scanner; the finding itself concedes 'defence-in-depth gap rather than a live vulnerability'. With the policy-mismatch premise refuted and no emitting code path, there is nothing here to fix.",
+        "revalidatedAt": "2026-12-14T13:54:11.245Z",
+        "runId": "20261214134742-0f571c2763391926",
+        "model": "claude-opus-5"
+      }
+    },
+    {
+      "findingId": "finding_62674d93e1978e7c",
+      "severity": "BUG",
+      "vulnSlug": "path-traversal",
+      "title": "fileFor() can validate a link against a file outside the build directory",
+      "description": "fileFor() percent-decodes the pathname (`decodeURIComponent(pathname.slice(BASE.length))`, L93) and hands the result straight to onDisk(), which does `path.join(dir, rel)` with no containment check (L58). The WHATWG URL parser already collapses literal `..` and whole-segment `%2e%2e`, but it does not decode `%2f`, so a reference containing encoded slashes survives: from a page at /docs/hardware/, href=\"%2e%2e%2f%2e%2e%2f%2e%2e%2f%2e%2e%2f%2e%2e%2fpackage.json\" yields url.pathname '/docs/hardware/%2e%2e%2f.../package.json', which decodeURIComponent turns into '../../../../../package.json' and path.join resolves to web/package.json — outside build/. existsSync() succeeds, so the checker reports the link as resolving, while the real server would 404 it. The effect is a false pass in the link check (and existence-probing of paths outside the build), not a server-side read, since only existsSync/statSync are called. Input is repo-owned build output, so this is a robustness bug in the guard rather than an attacker-reachable traversal.",
+      "lineNumbers": [
+        58,
+        93
+      ],
+      "recommendation": "After resolving, assert containment: compute `const full = path.resolve(dir, rel)` and require `full === dir || full.startsWith(dir + path.sep)` before existsSync; alternatively reject any decoded rel whose normalized form starts with '..' or is absolute, as the GitHub branch already does at L150.",
+      "confidence": "medium",
+      "producedByRunId": "20261214131642-06229fb0126ddaf7",
+      "revalidation": {
+        "verdict": "true-positive",
+        "reasoning": "Confirmed mechanically, and the subtle part of the reasoning holds up. I ran the WHATWG parser on both forms: `new URL('%2e%2e/%2e%2e/package.json', 'http://site/docs/hardware/')` IS collapsed to `/package.json`, because whole-segment `%2e%2e` is treated as a double-dot segment — but `new URL('%2e%2e%2f%2e%2e%2f%2e%2e%2f%2e%2e%2fpackage.json', 'http://site/docs/hardware/')` is not, because `%2f` is never decoded to a separator, so the whole thing stays one opaque segment and `url.pathname` is `/docs/hardware/%2e%2e%2f...%2fpackage.json`. `fileFor()` then does `decodeURIComponent(pathname.slice(BASE.length))` (L93), which yields `docs/hardware/../../../../package.json`, and hands it to `onDisk()` (L58), which does a bare `path.join(dir, rel)` with no containment assertion and an `existsSync`/`statSync` on the result — resolving outside `build/`. The consequence is as stated: a false pass (the real server would 404 that path, since Bun/SvelteKit do not decode `%2f` into a separator either) plus existence probing outside the build tree; only `existsSync`/`statSync` are called, so there is no read. This is a different location and a different mechanism from F2 (percent-decoding plus unguarded join in `fileFor`/`onDisk`, versus the missing host comparison in `check()`), with a different fix, so I am not treating it as a duplicate. Attacker reachability is nil today: input is repo-owned build output, and I verified `docs.ts` independently rejects the encoded form — `decodeURI` leaves `%2f` encoded, so `fromDocs()` produces the literal `docs/..%2f..%2fpackage.json`, `fs.existsSync` fails and the build errors with 'does not exist'. Correctly rated BUG: a robustness hole in a guard, not a traversal in the product.",
+        "revalidatedAt": "2026-12-14T13:54:11.245Z",
+        "runId": "20261214134742-0f571c2763391926",
+        "model": "claude-opus-5"
+      }
+    }
+  ],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:23:54.037Z",
+      "durationMs": 82973.6,
+      "durationApiMs": 82035,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "655b0c69-bd5b-47ca-865d-17878f96d24c",
+      "findingCount": 3,
+      "numTurns": 3,
+      "phase": "process",
+      "costUsd": 0.38522729999999994,
+      "usage": {
+        "inputTokens": 2.8,
+        "outputTokens": 5755,
+        "cacheReadInputTokens": 101147,
+        "cacheCreationInputTokens": 19061.2
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": []\n}\n```"
+      }
+    },
+    {
+      "runId": "20261214134742-0f571c2763391926",
+      "investigatedAt": "2026-12-14T13:54:11.246Z",
+      "durationMs": 95944.5,
+      "durationApiMs": 89627,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "d0edc62f-faf1-4db6-9bef-756e631a9ae0",
+      "findingCount": 3,
+      "numTurns": 5.5,
+      "phase": "revalidate",
+      "costUsd": 0.553083125,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 6443.25,
+        "cacheReadInputTokens": 254089.5,
+        "cacheCreationInputTokens": 26467.25
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"skipped\": []\n}\n```"
+      }
+    }
+  ],
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T02:39:45+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:54:11.305Z"
+  },
+  "status": "analyzed"
+}

@@ -1,0 +1,60 @@
+{
+  "filePath": "scripts/stt-compare.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "insecure-crypto",
+      "lineNumbers": [
+        7
+      ],
+      "snippet": "//\n// --fixtures takes the committed test clips and the transcripts in tests/stt/fixtures/reference.json, in both\n// transcript modes, with each clip's language and with the language detected. --reference takes a file that\n// scripts/stt-reference/reference.py's `transcribe` wrote, and transcribes the same clips in the same language and\n// mode. For each set it prints how many transcripts are the reference's to the letter, the word error rate against",
+      "matchedPattern": "weak cipher algorithm"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.217Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "4bda04b8f1b81861d0ae0c176c92a32d8adf66c187e41508ed3668c4a9d8f58f",
+  "findings": [],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:21:02.382Z",
+      "durationMs": 63839,
+      "durationApiMs": 59335.75,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "d92aac45-ad54-42d9-a832-b0fd3fc09e07",
+      "findingCount": 0,
+      "numTurns": 3.75,
+      "phase": "process",
+      "costUsd": 0.38059552500000005,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 4249.5,
+        "cacheReadInputTokens": 129984.25,
+        "cacheCreationInputTokens": 20916.75
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"skipped\": []\n}\n```"
+      }
+    }
+  ],
+  "status": "analyzed",
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T03:11:00+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:21:02.400Z"
+  }
+}

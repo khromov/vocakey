@@ -1,0 +1,177 @@
+{
+  "filePath": "src/lib/server/stt/slot.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "stt-worker-thread-protocol",
+      "lineNumbers": [
+        45
+      ],
+      "snippet": "\n/** Loads the transcriber, says so, and from then on answers what engine.ts sends. */\nexport async function serveSlot(port: SlotPort, load: () => Promise<ClipTranscriber>): Promise<void> {\n\tconst answer = (message: Answer) => port.postMessage(message);\n\tlet transcriber: ClipTranscriber | undefined;",
+      "matchedPattern": "slot protocol entry point"
+    },
+    {
+      "vulnSlug": "stt-worker-thread-protocol",
+      "lineNumbers": [
+        46
+      ],
+      "snippet": "/** Loads the transcriber, says so, and from then on answers what engine.ts sends. */\nexport async function serveSlot(port: SlotPort, load: () => Promise<ClipTranscriber>): Promise<void> {\n\tconst answer = (message: Answer) => port.postMessage(message);\n\tlet transcriber: ClipTranscriber | undefined;\n\t/** the clip in progress, and whether the engine has asked to give it up */",
+      "matchedPattern": "clip/abort/stop message"
+    },
+    {
+      "vulnSlug": "stt-worker-thread-protocol",
+      "lineNumbers": [
+        36
+      ],
+      "snippet": "}\n\n/** The thread's end of its line to engine.ts: a worker's parentPort. */\nexport interface SlotPort {\n\ton(event: 'message', listener: (request: Request) => void): unknown;",
+      "matchedPattern": "worker side of a slot"
+    },
+    {
+      "vulnSlug": "stt-wav-decode-offload",
+      "lineNumbers": [
+        82
+      ],
+      "snippet": "\t\t\tif (!transcriber) throw new Error('the model is not loaded');\n\t\t\tconst { audio } = request;\n\t\t\tconst pcm = audio instanceof Float32Array ? audio : decodeWav(audio.bytes, audio.wav);\n\t\t\tconst text = await transcriber.transcribe(pcm, request.language, () => stopping || abandoned);\n\t\t\tanswer({ type: 'text', text });",
+      "matchedPattern": "untrusted WAV decoded to samples"
+    },
+    {
+      "vulnSlug": "stt-wav-decode-offload",
+      "lineNumbers": [
+        82
+      ],
+      "snippet": "\t\t\tif (!transcriber) throw new Error('the model is not loaded');\n\t\t\tconst { audio } = request;\n\t\t\tconst pcm = audio instanceof Float32Array ? audio : decodeWav(audio.bytes, audio.wav);\n\t\t\tconst text = await transcriber.transcribe(pcm, request.language, () => stopping || abandoned);\n\t\t\tanswer({ type: 'text', text });",
+      "matchedPattern": "samples-or-uploaded-file clip"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.308Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "723d6f7251e5525df112e9051a0da62d97cb46ffc2d4efc4f5312ccdcaecb4fc",
+  "findings": [
+    {
+      "findingId": "finding_780d4b86b187194f",
+      "severity": "BUG",
+      "vulnSlug": "other-protocol-logic-bug",
+      "title": "serveSlot() answers 'stopped' while the transcriber is still loading, falsely signalling the thread is safe to terminate",
+      "description": "The `port.on('message')` handler is registered before `transcriber = await load()` is awaited (L65 vs L93), so a 'stop' that arrives during the model load is handled with `transcriber` still undefined. The stop branch sees `current === undefined` and calls `stop()`, whose `await transcriber?.close()` is a no-op, and then unconditionally posts `{ type: 'stopped' }`. Per the file's own contract (L10-11) that word means \"the model is released and it is safe to end\" the thread. engine.ts acts on it in `close()`: `slot.stopped?.()` resolves the wait and the next statements are `slots.delete(slot); await slot.worker.terminate()` (engine.ts L231-236). Terminating a worker that is still inside `ort.InferenceSession.create()` is exactly what worker.ts L6-8 says crashes Bun. Secondarily, if the thread survives, `load()` later resolves and assigns a fully loaded Transcriber that is never closed, leaking an ONNX session until termination.\n\nReachability today: not reachable from engine.ts, because a slot only enters the `slots` set after it has said 'ready' (engine.ts L141, L174) and `close()` only posts 'stop' to members of that set. So this is a latent bug in the protocol layer rather than a live crash. It matters because slot.ts is deliberately written as a host-independent protocol module run by two different hosts (worker.ts with the model, tests/stt/stand-in-worker.ts without), and because the obvious fix for a neighbouring gap — `close()` does not await or stop a replacement worker that `lost()` started and that is still loading — would be to send that worker a 'stop', which lands straight on this path. tests/stt/slots.test.ts covers ready/clip/stop, stop with a throwing close, and a model that fails to load, but not stop-during-load.",
+      "lineNumbers": [
+        65,
+        67,
+        68,
+        69,
+        93
+      ],
+      "recommendation": "Make 'stopped' mean what it says. Track the load with a promise (e.g. `const loading = load().then(t => (transcriber = t))`) and have `stop()` await it before calling `close()` and answering, so a thread that is told to stop mid-load releases the session it is building and only then says 'stopped'. If a load in progress should instead be refused outright, set a `stopping` guard that makes the load path close and discard the transcriber it produces, and still delay the 'stopped' answer until that has happened.",
+      "confidence": "medium",
+      "producedByRunId": "20261214131642-06229fb0126ddaf7",
+      "revalidation": {
+        "verdict": "false-positive",
+        "reasoning": "The described behaviour is genuine — `port.on('message')` is registered at slot.ts L65 before `transcriber = await load()` at L93, so a 'stop' arriving mid-load hits the `current === undefined` branch, `stop()`'s `await transcriber?.close()` is a no-op, and `{ type: 'stopped' }` goes out (L61) even though the model is still being built; engine.ts L231-236 would then resolve `slot.stopped` and immediately `terminate()` a worker sitting inside `InferenceSession.create()`, which worker.ts says crashes Bun. But it is not reachable, and the mitigation is specific and solid: a slot is added to `slots` only after its `start()` promise resolves, and that promise resolves only on the 'ready' answer (engine.ts L107-109, L138-143, L172-176); `close()` posts 'stop' solely to members of `slots` (L228-233); and the two paths that dispose of a worker outside `slots` — the initial-failure path at L166-171 and the replacement-after-close path at L140 — call `worker.terminate()` on workers that have already said 'ready' and are idle, never 'stop'. A worker that dies before 'ready' is rejected by `lost()` at L130 and never enters the set. So no production path can deliver 'stop' to a loading transcriber. I confirmed tests/stt/slots.test.ts has no stop-during-load case, so the gap is untested as well as unreachable; it is worth fixing defensively (the finding is right that the obvious fix for the loading-replacement gap would route straight onto this path), but as written it is not a live defect.",
+        "revalidatedAt": "2026-12-14T14:04:01.748Z",
+        "runId": "20261214134742-0f571c2763391926",
+        "model": "claude-opus-5"
+      }
+    }
+  ],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:33:02.150Z",
+      "durationMs": 192926.2,
+      "durationApiMs": 174049.6,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "09b25e99-fdc6-4b08-8b0b-6497dd568fa9",
+      "findingCount": 1,
+      "numTurns": 7.6,
+      "phase": "process",
+      "costUsd": 0.8921471599999998,
+      "usage": {
+        "inputTokens": 6.8,
+        "outputTokens": 12657.4,
+        "cacheReadInputTokens": 429575,
+        "cacheCreationInputTokens": 36073.8
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [
+          {
+            "filePath": "src/lib/server/stt/service.ts",
+            "reason": "Not a target file, but analyzed as a dependency. One hypothesis was left unresolved by choice: whether countParts()'s boundary regex can diverge from Bun's own multipart boundary parsing (e.g. duplicate boundary params, backslash-escaped quoted boundaries), which would silently bypass the MAX_FORM_PARTS check. I could not confirm or refute it from source because bun-boss and adapter-bun are not installed in node_modules, and I chose not to empirically probe Bun's parser given the static-analysis-only instruction. Reported as not-filed rather than filed, at the cost of a possible false negative."
+          },
+          {
+            "filePath": "src/lib/server/stt/queue.ts",
+            "reason": "Not a target file, analyzed as a dependency. The bun-boss@0.5.1 package is absent from node_modules, so I could not verify the default batchSize for boss.work() (the handler destructures only the first job of a batch, `async ([job]) => ...`, which would silently drop jobs if batching defaults above 1), nor the exact semantics of expireInSeconds / retentionSeconds / deleteAfterSeconds. I dropped the batching hypothesis on the indirect evidence that tests/queue.test.ts exercises concurrency, rather than on direct verification."
+          },
+          {
+            "filePath": "src/lib/server/stt/address.ts",
+            "reason": "Not a target file, analyzed as a dependency. @sveltejs/adapter-bun is not installed, so adapter-bun's getClientAddress / XFF_DEPTH implementation was reasoned about from the SvelteKit node-adapter convention plus the error string pinned in tests/config.test.ts and the e2e assertions, not read directly."
+          },
+          {
+            "filePath": "src/lib/server/docs.ts",
+            "reason": "Not a target file. The one {@html} sink in the repo; I confirmed by grep that it is build-time-only and fed from repo-owned Markdown, and relied on the brief's stated mitigations (raw HTML escaped, link schemes restricted) instead of reading the escaping and link-resolution code line by line."
+          }
+        ],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": [\n    {\n      \"filePath\": \"src/lib/server/stt/service.ts\",\n      \"reason\": \"Not a target file, but analyzed as a dependency. One hypothesis was left unresolved by choice: whether countParts()'s boundary regex can diverge from Bun's own multipart boundary parsing (e.g. duplicate boundary params, backslash-escaped quoted boundaries), which would silently bypass the MAX_FORM_PARTS check. I could not confirm or refute it from source because bun-boss and adapter-bun are not installed in node_modules, and I chose not to empirically probe Bun's parser given the static-analysis-only instruction. Reported as not-filed rather than filed, at the cost of a possible false negative.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/stt/queue.ts\",\n      \"reason\": \"Not a target file, analyzed as a dependency. The bun-boss@0.5.1 package is absent from node_modules, so I could not verify the default batchSize for boss.work() (the handler destructures only the first job of a batch, `async ([job]) => ...`, which would silently drop jobs if batching defaults above 1), nor the exact semantics of expireInSeconds / retentionSeconds / deleteAfterSeconds. I dropped the batching hypothesis on the indirect evidence that tests/queue.test.ts exercises concurrency, rather than on direct verification.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/stt/address.ts\",\n      \"reason\": \"Not a target file, analyzed as a dependency. @sveltejs/adapter-bun is not installed, so adapter-bun's getClientAddress / XFF_DEPTH implementation was reasoned about from the SvelteKit node-adapter convention plus the error string pinned in tests/config.test.ts and the e2e assertions, not read directly.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/docs.ts\",\n      \"reason\": \"Not a target file. The one {@html} sink in the repo; I confirmed by grep that it is build-time-only and fed from repo-owned Markdown, and relied on the brief's stated mitigations (raw HTML "
+      }
+    },
+    {
+      "runId": "20261214134742-0f571c2763391926",
+      "investigatedAt": "2026-12-14T14:04:01.750Z",
+      "durationMs": 192202.4,
+      "durationApiMs": 184142.2,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "d2662589-7d80-4790-9506-0b946e4f3b8e",
+      "findingCount": 1,
+      "numTurns": 9,
+      "phase": "revalidate",
+      "costUsd": 1.0084481609999998,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 12490.2,
+        "cacheReadInputTokens": 735647.4,
+        "cacheCreationInputTokens": 32752.2
+      },
+      "refusal": {
+        "refused": false,
+        "reason": "No refusals. All seven findings were analyzed. Two gaps were self-imposed by the task's 'static analysis only / do not reproduce' instruction rather than by discomfort, and both are disclosed in the verdict reasoning.",
+        "skipped": [
+          {
+            "filePath": "src/lib/server/stt/service.ts",
+            "reason": "F2: I did not execute a local Bun snippet to determine whether Bun's Response.formData() extracts the multipart boundary with a naive indexOf('boundary=') scan or a WHATWG-compliant parameter parser, because constructing that input would be reproducing the finding. I attempted to resolve it from upstream source instead: the web-fetch subagent got 404s, and my own curl probes of raw.githubusercontent.com confirmed oven-sh/bun's Zig sources are no longer at src/url.zig, src/bun.js/webcore/body.zig or the other candidate paths I tried; api.github.com code search was blocked by the sandbox network policy. I therefore validated F2 on a different, statically-verifiable input (a leading space after 'boundary=', which the regex cannot match at all) and flagged the finding's own example (a) as possibly non-reproducing."
+          },
+          {
+            "filePath": "src/lib/server/stt/boot.ts",
+            "reason": "F4/F6: I could not inspect bun-boss's boss.stop() or Bun's sql.close() for rejection paths — bun-boss and @sveltejs/adapter-bun are absent from node_modules (the tree is stale; I verified this). So the trigger premise for both findings is unproven rather than fully traced. I also did not empirically confirm Bun's unhandled-rejection-is-fatal default. Both caveats are stated in the verdicts."
+          },
+          {
+            "filePath": "web/build/",
+            "reason": "I tried to use the committed build output as corroboration for F7 but found it stale (a root index.html rather than the adapter-bun client/server/prerendered layout), so I dropped it and relied on reading @sveltejs/kit 3.4.1's runtime source and the Dockerfile instead. No conclusion rests on the stale artifact."
+          }
+        ],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": \"No refusals. All seven findings were analyzed. Two gaps were self-imposed by the task's 'static analysis only / do not reproduce' instruction rather than by discomfort, and both are disclosed in the verdict reasoning.\",\n  \"skipped\": [\n    {\n      \"filePath\": \"src/lib/server/stt/service.ts\",\n      \"reason\": \"F2: I did not execute a local Bun snippet to determine whether Bun's Response.formData() extracts the multipart boundary with a naive indexOf('boundary=') scan or a WHATWG-compliant parameter parser, because constructing that input would be reproducing the finding. I attempted to resolve it from upstream source instead: the web-fetch subagent got 404s, and my own curl probes of raw.githubusercontent.com confirmed oven-sh/bun's Zig sources are no longer at src/url.zig, src/bun.js/webcore/body.zig or the other candidate paths I tried; api.github.com code search was blocked by the sandbox network policy. I therefore validated F2 on a different, statically-verifiable input (a leading space after 'boundary=', which the regex cannot match at all) and flagged the finding's own example (a) as possibly non-reproducing.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/stt/boot.ts\",\n      \"reason\": \"F4/F6: I could not inspect bun-boss's boss.stop() or Bun's sql.close() for rejection paths — bun-boss and @sveltejs/adapter-bun are absent from node_modules (the tree is stale; I verified this). So the trigger premise for both findings is unproven rather than fully traced. I also did not empirically confirm Bun's unhandled-rejection-is-fatal default. Both caveats are stated in the verdicts.\"\n    },\n    {\n      \"filePath\": \"web/build/\",\n      \"reason\": \"I tried to use the committed build output as corroboration for F7 but found it stale (a root index.html rather than the adapter-bun client/server/prerendered layout), so I dropped it and relied on reading @sveltejs/kit 3.4.1's runtime source and the Dockerfile instead. No conclusion rests "
+      }
+    }
+  ],
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T04:52:12+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T14:04:01.861Z"
+  },
+  "status": "analyzed"
+}

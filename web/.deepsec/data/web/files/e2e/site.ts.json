@@ -1,0 +1,28 @@
+{
+  "filePath": "e2e/site.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "rce",
+      "lineNumbers": [
+        24
+      ],
+      "snippet": "export async function serve(env: Record<string, string> = {}, startMs = 20_000): Promise<Site> {\n\tif (!fs.existsSync(path.join(BUILD, 'index.js'))) throw new Error('no build/index.js: run bun run build first');\n\tconst child = Bun.spawn(['bun', path.join(BUILD, 'index.js')], {\n\t\tenv: { ...process.env, STT_ENGINE: 'mock', STT_MOCK_COST: '0', PORT: '0', HOST: '127.0.0.1', ...env },\n\t\tstdout: 'pipe',",
+      "matchedPattern": "spawn"
+    },
+    {
+      "vulnSlug": "ssrf",
+      "lineNumbers": [
+        63
+      ],
+      "snippet": "\nexport const health = async (site: Site): Promise<{ ready: boolean; running: number; waiting: number }> =>\n\t(await fetch(`${site.origin}/v1/health`)).json() as Promise<{ ready: boolean; running: number; waiting: number }>;\n",
+      "matchedPattern": "fetch with interpolated URL (non-constant base)"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.204Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "22eb292fd89598753d04c47d67df51fa33ae485a303d0319c7d788e39f24da83",
+  "findings": [],
+  "analysisHistory": [],
+  "status": "error"
+}

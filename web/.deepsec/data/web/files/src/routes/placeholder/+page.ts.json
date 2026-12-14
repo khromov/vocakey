@@ -1,0 +1,60 @@
+{
+  "filePath": "src/routes/placeholder/+page.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "sveltekit-page-options",
+      "lineNumbers": [
+        4
+      ],
+      "snippet": "// Nothing links to it and its robots meta keeps it out of search, but it is prerendered with the rest, so a preview\n// server can serve it as well as the dev server.\nexport const prerender = true;\n",
+      "matchedPattern": "prerender flag"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.305Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "8113275e2ddca8f55ed86e08e4a478393b3e4bf9c8cc6bde46b5b237fc43b406",
+  "findings": [],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:28:53.869Z",
+      "durationMs": 49420.8,
+      "durationApiMs": 46670.2,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "c07571c1-6bfe-4ff4-925a-9205c3560a35",
+      "findingCount": 0,
+      "numTurns": 4,
+      "phase": "process",
+      "costUsd": 0.36180914,
+      "usage": {
+        "inputTokens": 4.8,
+        "outputTokens": 3227,
+        "cacheReadInputTokens": 181457,
+        "cacheCreationInputTokens": 19024
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": []\n}\n```"
+      }
+    }
+  ],
+  "status": "analyzed",
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-09T06:36:21+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:28:53.882Z"
+  }
+}

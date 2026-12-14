@@ -1,0 +1,61 @@
+{
+  "filePath": "src/lib/screen/player.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "insecure-crypto",
+      "lineNumbers": [
+        32,
+        89
+      ],
+      "snippet": "const OUT_H = PANEL_H * SCALE;\n\n/** A scene that starts on a different picture from the one on screen fades into it. */\nconst FADE_S = 0.12;\n/** With reduced motion every change is a cross-fade between resting pictures, a little slower. */",
+      "matchedPattern": "weak cipher algorithm"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.219Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "267dc957d66f3daa20ed87dd73edc32afc4bc31524ee50a25087e9b976bc5e94",
+  "findings": [],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:33:13.150Z",
+      "durationMs": 106050.5,
+      "durationApiMs": 105074.5,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "8ff8a825-f63b-4693-a28c-2b47f78ea8eb",
+      "findingCount": 0,
+      "numTurns": 9.5,
+      "phase": "process",
+      "costUsd": 0.74075655,
+      "usage": {
+        "inputTokens": 9,
+        "outputTokens": 7399.5,
+        "cacheReadInputTokens": 296319.5,
+        "cacheCreationInputTokens": 40722
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": []\n}\n```"
+      }
+    }
+  ],
+  "status": "analyzed",
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-09T17:47:02+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:33:13.191Z"
+  }
+}

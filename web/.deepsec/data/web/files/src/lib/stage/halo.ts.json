@@ -1,0 +1,119 @@
+{
+  "filePath": "src/lib/stage/halo.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "insecure-crypto",
+      "lineNumbers": [
+        9,
+        19
+      ],
+      "snippet": "// the wall faces on screen, so they spread out onto the paper instead of across the screen. It draws over the case\n// (depth test off: the key is on the case's edge, and a camera-facing quad through it would be cut in half by the wall)\n// and fades out as the wall turns away from the viewer, so it never shows through the device.\nimport { Color, Mesh, PlaneGeometry, ShaderMaterial } from 'three';\n",
+      "matchedPattern": "weak cipher algorithm"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.221Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "87edaea1e0238a6a1b7c24a11cb2f60ee07f144fc56eb9438a792133bb959b03",
+  "findings": [],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:42:04.754Z",
+      "durationMs": 152812.4,
+      "durationApiMs": 228525.2,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "daaee93e-5805-4085-8740-c2f51dddb635",
+      "findingCount": 0,
+      "numTurns": 0.4,
+      "phase": "process",
+      "costUsd": 1.24886138,
+      "usage": {
+        "inputTokens": 0.8,
+        "outputTokens": 1154.4,
+        "cacheReadInputTokens": 61943.4,
+        "cacheCreationInputTokens": 1859.4
+      },
+      "refusal": {
+        "refused": false,
+        "reason": "Nothing was declined or avoided. All five scanner-flagged target files were read in full and analyzed firsthand; they are false positives (the 'weak cipher' regex matched the substring 'DES' inside English words in comments). No content was uncomfortable or out of scope. For QA completeness, the entries below are files outside the flagged set where my coverage was indirect — I relied on a delegated subagent's report rather than reading them myself. I independently verified the subagent's three model.ts findings against the source before reporting them, and independently read wav.ts, service.ts, key.ts, address.ts, front.ts, docs.ts, headings.js, queue.ts, config.ts, boot.ts, errors.ts, mock-engine.ts, types.ts, hooks.server.ts, instrumentation.server.ts, the three v1 routes and the docs route.",
+        "skipped": [
+          {
+            "filePath": "src/lib/server/stt/engine.ts",
+            "reason": "Not read firsthand; relied on subagent's analysis of slot lifecycle, worker replacement and close() semantics. I flagged the uncapped transcribe()/close() wait as a design note on its report rather than from my own reading."
+          },
+          {
+            "filePath": "src/lib/server/stt/slot.ts",
+            "reason": "Not read firsthand; subagent reported clip-id uniqueness and abort handling as sound."
+          },
+          {
+            "filePath": "src/lib/server/stt/worker.ts",
+            "reason": "Not read firsthand; covered only via subagent report."
+          },
+          {
+            "filePath": "src/lib/server/stt/transcriber.ts",
+            "reason": "Not read firsthand; subagent reported the decode loop bounded by MAX_TOKENS. I did not verify that bound myself."
+          },
+          {
+            "filePath": "src/lib/server/stt/chunks.ts",
+            "reason": "Not read firsthand; subagent reported the split loop advances >=480000 samples per iteration. Not independently verified."
+          },
+          {
+            "filePath": "src/lib/server/stt/features.ts",
+            "reason": "Not read firsthand; subagent reported allocations sized from pcm.length, not header fields. Not independently verified."
+          },
+          {
+            "filePath": "src/lib/server/stt/tokens.ts",
+            "reason": "Not read firsthand; covered only via subagent report."
+          },
+          {
+            "filePath": "src/lib/server/stt/dither.ts",
+            "reason": "Not read firsthand; covered only via subagent report."
+          },
+          {
+            "filePath": "src/lib/installer.ts",
+            "reason": "Not read firsthand; subagent reported a hardcoded relative manifest path and no user-controlled URL. I confirmed separately via ripgrep that no XSS sinks exist anywhere in src/."
+          },
+          {
+            "filePath": "src/lib/install-reset.ts",
+            "reason": "Not read firsthand; subagent reported it writes four fixed RTC registers."
+          },
+          {
+            "filePath": "src/lib/components/InstallSection.svelte",
+            "reason": "Not read firsthand; covered by my repo-wide ripgrep for innerHTML/{@html}/eval sinks (zero hits outside the build-time docs case) plus the subagent report."
+          },
+          {
+            "filePath": "src/lib/components/UpdateDialog.svelte",
+            "reason": "Not read firsthand; same ripgrep coverage. Subagent reported the one dynamic value is rendered through Svelte's escaping {reason}."
+          },
+          {
+            "filePath": "vite.config.ts",
+            "reason": "Only lines 1-60 read firsthand (body size, idle timeout, espWebToolsReset plugin). The sttWorker plugin and the csrf/prerender config were covered by targeted ripgrep and the subagent's report, not a full read."
+          },
+          {
+            "filePath": "src/lib/server/stt/model.ts",
+            "reason": "Partially read firsthand: I read lines 88-217 to verify all three reported bugs against source. Lines 1-87 and 218-end (MODEL pin table, ensureFiles, ensureModel, stale-part sweep) were covered only by the subagent's report."
+          }
+        ],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": \"Nothing was declined or avoided. All five scanner-flagged target files were read in full and analyzed firsthand; they are false positives (the 'weak cipher' regex matched the substring 'DES' inside English words in comments). No content was uncomfortable or out of scope. For QA completeness, the entries below are files outside the flagged set where my coverage was indirect — I relied on a delegated subagent's report rather than reading them myself. I independently verified the subagent's three model.ts findings against the source before reporting them, and independently read wav.ts, service.ts, key.ts, address.ts, front.ts, docs.ts, headings.js, queue.ts, config.ts, boot.ts, errors.ts, mock-engine.ts, types.ts, hooks.server.ts, instrumentation.server.ts, the three v1 routes and the docs route.\",\n  \"skipped\": [\n    { \"filePath\": \"src/lib/server/stt/engine.ts\", \"reason\": \"Not read firsthand; relied on subagent's analysis of slot lifecycle, worker replacement and close() semantics. I flagged the uncapped transcribe()/close() wait as a design note on its report rather than from my own reading.\" },\n    { \"filePath\": \"src/lib/server/stt/slot.ts\", \"reason\": \"Not read firsthand; subagent reported clip-id uniqueness and abort handling as sound.\" },\n    { \"filePath\": \"src/lib/server/stt/worker.ts\", \"reason\": \"Not read firsthand; covered only via subagent report.\" },\n    { \"filePath\": \"src/lib/server/stt/transcriber.ts\", \"reason\": \"Not read firsthand; subagent reported the decode loop bounded by MAX_TOKENS. I did not verify that bound myself.\" },\n    { \"filePath\": \"src/lib/server/stt/chunks.ts\", \"reason\": \"Not read firsthand; subagent reported the split loop advances >=480000 samples per iteration. Not independently verified.\" },\n    { \"filePath\": \"src/lib/server/stt/features.ts\", \"reason\": \"Not read firsthand; subagent reported allocations sized from pcm.length, not header fields. Not independently verified.\" },\n    { \"filePath\": \"sr"
+      }
+    }
+  ],
+  "status": "analyzed",
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-02T06:14:30+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:42:04.766Z"
+  }
+}

@@ -1,0 +1,150 @@
+{
+  "filePath": "src/routes/docs/[slug]/+page.server.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "insecure-crypto",
+      "lineNumbers": [
+        15,
+        18
+      ],
+      "snippet": "\tif (!doc) error(404, 'Not found');\n\tconst t = copy.text.docs;\n\tconst { label, description } = t.pages[doc.slug];\n\treturn {\n\t\tdoc,",
+      "matchedPattern": "weak cipher algorithm"
+    },
+    {
+      "vulnSlug": "js-sveltekit-route",
+      "lineNumbers": [
+        11
+      ],
+      "snippet": "export const entries: EntryGenerator = () => DOCS.map(({ slug }) => ({ slug }));\n\nexport const load: PageServerLoad = ({ params }) => {\n\tconst doc = renderDoc(params.slug);\n\tif (!doc) error(404, 'Not found');",
+      "matchedPattern": "+page.server.ts / +layout.server.ts load function"
+    },
+    {
+      "vulnSlug": "js-sveltekit-route",
+      "lineNumbers": [
+        13
+      ],
+      "snippet": "export const load: PageServerLoad = ({ params }) => {\n\tconst doc = renderDoc(params.slug);\n\tif (!doc) error(404, 'Not found');\n\tconst t = copy.text.docs;\n\tconst { label, description } = t.pages[doc.slug];",
+      "matchedPattern": "SvelteKit response helper"
+    },
+    {
+      "vulnSlug": "sveltekit-page-options",
+      "lineNumbers": [
+        9
+      ],
+      "snippet": "import type { EntryGenerator, PageServerLoad } from './$types';\n\nexport const entries: EntryGenerator = () => DOCS.map(({ slug }) => ({ slug }));\n\nexport const load: PageServerLoad = ({ params }) => {",
+      "matchedPattern": "prerendered entry list"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.305Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "b92e33adcd85cbcf1a8205e1f79a0ae2f34f45bc2d2df4791b7459b4480476db",
+  "findings": [
+    {
+      "findingId": "finding_90fcb803d4d9420d",
+      "severity": "BUG",
+      "vulnSlug": "other-logic-bug",
+      "title": "Unknown doc slugs return 500 instead of 404 in the deployed container",
+      "description": "`load()` calls `renderDoc(params.slug)`, and `renderDoc` (src/lib/server/docs.ts:292) runs `rendered ??= renderAll()` BEFORE it checks `isDocSlug(slug)`. `renderAll()` begins with a guard that throws unless the process is running inside a repository checkout: `const ROOT = path.resolve(process.cwd(), '..')` (docs.ts:43) followed by `if (!fs.existsSync(path.join(ROOT, 'web/package.json'))) throw new Error(...)` (docs.ts:84).\n\nIn the image the server runs as `CMD [\"bun\", \"./build\"]` with `WORKDIR /app` (Dockerfile:14,67), so `process.cwd()` is `/app`, `ROOT` is `/`, and `/web/package.json` does not exist. Known slugs are served from `build/prerendered/` and never reach this code, but any other slug falls through adapter-bun's route table into the SvelteKit handler, matches `docs/[slug]`, and throws — so `error(404, 'Not found')` on line 13 is unreachable in production and the client gets a 500 \"Internal Error\" page instead. Because `rendered ??=` only memoises on success, the throw repeats on every such request.\n\nThe bug is environment-dependent, which is why nothing catches it: `bun run preview`, `bun run start`, `e2e/site.ts` and `scripts/check-server.ts` all start the build from `web/`, where `ROOT` *is* the repo root and `renderAll()` succeeds and correctly 404s. `scripts/check-server.ts:239` only probes a top-level path (`/no-such-page-<ts>/`), never a `/docs/<junk>/` one, so CI's 404 assertion passes while the container misbehaves.\n\nNo information is disclosed (SvelteKit's production error body is just `{\"message\":\"Internal Error\"}`; the path only reaches the console log), so this is a correctness/observability defect rather than a security one: crawlers and link checkers hitting stale or mistyped `/docs/*` URLs get 500s instead of 404s, and real server faults become indistinguishable from typos in monitoring.",
+      "lineNumbers": [
+        12,
+        13
+      ],
+      "recommendation": "Check the slug before doing any work: make `renderDoc` return `undefined` for a non-slug first, e.g. `export function renderDoc(slug: string) { if (!isDocSlug(slug)) return undefined; rendered ??= renderAll(); return rendered.get(slug); }`. That alone makes the 404 path correct everywhere. Optionally also guard the route with `if (!isDocSlug(params.slug)) error(404, 'Not found')` in `load`, and add a `/docs/<junk>/` probe to `scripts/check-server.ts` so the image is held to it (the existing probe at line 239 only covers top-level paths).",
+      "confidence": "medium",
+      "producedByRunId": "20261214131642-06229fb0126ddaf7",
+      "revalidation": {
+        "verdict": "true-positive",
+        "reasoning": "Confirmed end to end. `renderDoc()` (docs.ts L292-295) runs `rendered ??= renderAll()` before `isDocSlug(slug)`, and `renderAll()`'s first statement throws unless `path.join(path.resolve(process.cwd(), '..'), 'web/package.json')` exists (L43, L84-86). The image sets `WORKDIR /app` and `CMD [\"bun\", \"./build\"]` (Dockerfile L14, L67), so `process.cwd()` is `/app`, ROOT is `/`, and `/web/package.json` is absent — the Debian image copies only package.json, bun.lock, build, three scripts and key.ts. Unknown slugs do reach this code: root `+layout.ts` sets `prerender = true`, but SvelteKit 3.4.1 only treats `prerender` specially while `state.prerendering` is set (runtime/server/page/index.js L87-98) — at run time a prerenderable page is simply SSR'd — so `/docs/junk/` misses adapter-bun's prerendered table, matches `docs/[slug]`, runs `load`, and throws a plain Error, which SvelteKit turns into a 500, never reaching `error(404, 'Not found')` on +page.server.ts L13. And because `rendered ??=` memoises only on success, every such request repeats the throw. The environment dependence explains why nothing catches it: `bun run preview`, `bun run start` and e2e/site.ts all spawn `build/index.js` with the cwd inherited from `web/` (e2e/site.ts L21-24 passes no `cwd`), where ROOT really is the repo root and `renderAll()` succeeds and 404s correctly; and scripts/check-server.ts:239 probes only `${BASE}/no-such-page-<ts>/`, a top-level path that matches no route at all. Impact is correctness and observability, not security — SvelteKit's production body is just 'Internal Error' and only the console log sees the path — so BUG is the right severity, and the suggested fix (check `isDocSlug` before `renderAll()`, plus a `/docs/<junk>/` probe in check-server.ts) addresses it.",
+        "revalidatedAt": "2026-12-14T14:04:01.748Z",
+        "runId": "20261214134742-0f571c2763391926",
+        "model": "claude-opus-5"
+      }
+    }
+  ],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:33:51.008Z",
+      "durationMs": 751837,
+      "durationApiMs": 731287,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "b3d87269-2fc4-4bff-8d44-fc7727c8ccf3",
+      "findingCount": 1,
+      "numTurns": 51,
+      "phase": "process",
+      "costUsd": 4.949686799999999,
+      "usage": {
+        "inputTokens": 52,
+        "outputTokens": 50944,
+        "cacheReadInputTokens": 3538531,
+        "cacheCreationInputTokens": 190581
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "{\"refused\": false, \"reason\": null, \"skipped\": []}"
+      }
+    },
+    {
+      "runId": "20261214134742-0f571c2763391926",
+      "investigatedAt": "2026-12-14T14:04:01.750Z",
+      "durationMs": 192202.4,
+      "durationApiMs": 184142.2,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "d2662589-7d80-4790-9506-0b946e4f3b8e",
+      "findingCount": 1,
+      "numTurns": 9,
+      "phase": "revalidate",
+      "costUsd": 1.0084481609999998,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 12490.2,
+        "cacheReadInputTokens": 735647.4,
+        "cacheCreationInputTokens": 32752.2
+      },
+      "refusal": {
+        "refused": false,
+        "reason": "No refusals. All seven findings were analyzed. Two gaps were self-imposed by the task's 'static analysis only / do not reproduce' instruction rather than by discomfort, and both are disclosed in the verdict reasoning.",
+        "skipped": [
+          {
+            "filePath": "src/lib/server/stt/service.ts",
+            "reason": "F2: I did not execute a local Bun snippet to determine whether Bun's Response.formData() extracts the multipart boundary with a naive indexOf('boundary=') scan or a WHATWG-compliant parameter parser, because constructing that input would be reproducing the finding. I attempted to resolve it from upstream source instead: the web-fetch subagent got 404s, and my own curl probes of raw.githubusercontent.com confirmed oven-sh/bun's Zig sources are no longer at src/url.zig, src/bun.js/webcore/body.zig or the other candidate paths I tried; api.github.com code search was blocked by the sandbox network policy. I therefore validated F2 on a different, statically-verifiable input (a leading space after 'boundary=', which the regex cannot match at all) and flagged the finding's own example (a) as possibly non-reproducing."
+          },
+          {
+            "filePath": "src/lib/server/stt/boot.ts",
+            "reason": "F4/F6: I could not inspect bun-boss's boss.stop() or Bun's sql.close() for rejection paths — bun-boss and @sveltejs/adapter-bun are absent from node_modules (the tree is stale; I verified this). So the trigger premise for both findings is unproven rather than fully traced. I also did not empirically confirm Bun's unhandled-rejection-is-fatal default. Both caveats are stated in the verdicts."
+          },
+          {
+            "filePath": "web/build/",
+            "reason": "I tried to use the committed build output as corroboration for F7 but found it stale (a root index.html rather than the adapter-bun client/server/prerendered layout), so I dropped it and relied on reading @sveltejs/kit 3.4.1's runtime source and the Dockerfile instead. No conclusion rests on the stale artifact."
+          }
+        ],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": \"No refusals. All seven findings were analyzed. Two gaps were self-imposed by the task's 'static analysis only / do not reproduce' instruction rather than by discomfort, and both are disclosed in the verdict reasoning.\",\n  \"skipped\": [\n    {\n      \"filePath\": \"src/lib/server/stt/service.ts\",\n      \"reason\": \"F2: I did not execute a local Bun snippet to determine whether Bun's Response.formData() extracts the multipart boundary with a naive indexOf('boundary=') scan or a WHATWG-compliant parameter parser, because constructing that input would be reproducing the finding. I attempted to resolve it from upstream source instead: the web-fetch subagent got 404s, and my own curl probes of raw.githubusercontent.com confirmed oven-sh/bun's Zig sources are no longer at src/url.zig, src/bun.js/webcore/body.zig or the other candidate paths I tried; api.github.com code search was blocked by the sandbox network policy. I therefore validated F2 on a different, statically-verifiable input (a leading space after 'boundary=', which the regex cannot match at all) and flagged the finding's own example (a) as possibly non-reproducing.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/stt/boot.ts\",\n      \"reason\": \"F4/F6: I could not inspect bun-boss's boss.stop() or Bun's sql.close() for rejection paths — bun-boss and @sveltejs/adapter-bun are absent from node_modules (the tree is stale; I verified this). So the trigger premise for both findings is unproven rather than fully traced. I also did not empirically confirm Bun's unhandled-rejection-is-fatal default. Both caveats are stated in the verdicts.\"\n    },\n    {\n      \"filePath\": \"web/build/\",\n      \"reason\": \"I tried to use the committed build output as corroboration for F7 but found it stale (a root index.html rather than the adapter-bun client/server/prerendered layout), so I dropped it and relied on reading @sveltejs/kit 3.4.1's runtime source and the Dockerfile instead. No conclusion rests "
+      }
+    }
+  ],
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-08T02:27:16+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T14:04:01.890Z"
+  },
+  "status": "analyzed"
+}

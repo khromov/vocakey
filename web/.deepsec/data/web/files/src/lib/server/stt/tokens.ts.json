@@ -1,0 +1,60 @@
+{
+  "filePath": "src/lib/server/stt/tokens.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "secret-in-log",
+      "lineNumbers": [
+        54
+      ],
+      "snippet": "\t\tconst id = this.ids.get(token);\n\t\tif (id === undefined) throw new Error(`tokenizer.json has no token ${token}`);\n\t\treturn id;",
+      "matchedPattern": "Secret variable in log statement"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.233Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "2a2428a04a8f9b8c160c52f32d46574a141b1f1c27594afc2c6f2a5ce5be6603",
+  "findings": [],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:29:36.558Z",
+      "durationMs": 154084.2,
+      "durationApiMs": 149948.8,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "411b899c-d069-4cf4-a1f0-0737fa28e3c7",
+      "findingCount": 0,
+      "numTurns": 6,
+      "phase": "process",
+      "costUsd": 0.76375362,
+      "usage": {
+        "inputTokens": 7.6,
+        "outputTokens": 10688.6,
+        "cacheReadInputTokens": 413736,
+        "cacheCreationInputTokens": 28948.8
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": []\n}\n```"
+      }
+    }
+  ],
+  "status": "analyzed",
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T02:35:38+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:29:36.573Z"
+  }
+}

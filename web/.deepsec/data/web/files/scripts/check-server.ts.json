@@ -1,0 +1,205 @@
+{
+  "filePath": "scripts/check-server.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "rce",
+      "lineNumbers": [
+        75
+      ],
+      "snippet": "let child: ReturnType<typeof Bun.spawn> | undefined;\nif (!origin) {\n\tchild = Bun.spawn(['bun', path.join(BUILD, 'index.js')], {\n\t\tenv: { ...process.env, STT_ENGINE: 'mock', STT_MOCK_COST: '0', PORT: '0', HOST: '127.0.0.1' },\n\t\tstdout: 'pipe',",
+      "matchedPattern": "spawn"
+    },
+    {
+      "vulnSlug": "ssrf",
+      "lineNumbers": [
+        100
+      ],
+      "snippet": "for (let tries = 0; ; tries++) {\n\ttry {\n\t\tawait fetch(`${origin}${BASE}/`, { redirect: 'manual' });\n\t\tbreak;\n\t} catch (error) {",
+      "matchedPattern": "fetch with interpolated URL (non-constant base)"
+    },
+    {
+      "vulnSlug": "ssrf",
+      "lineNumbers": [
+        231
+      ],
+      "snippet": "\t\t\t}\n\t\t\tif (/^[a-z][a-z0-9+.-]*:|^\\/\\//i.test(location)) fail(`${bare}: redirects to \"${location}\", which names a scheme or a host`);\n\t\t\tconst target = new URL(location, `http://site${bare}`);\n\t\t\tif (target.host !== 'site' || target.pathname !== page || target.search !== query) {\n\t\t\t\tfail(`${bare}${query}: redirects to \"${location}\", not ${page}${query}`);",
+      "matchedPattern": "string-built URL via template interpolation"
+    },
+    {
+      "vulnSlug": "insecure-crypto",
+      "lineNumbers": [
+        30,
+        31,
+        135,
+        206,
+        226,
+        252,
+        315
+      ],
+      "snippet": "\nconst args = process.argv.slice(2);\nconst flag = (name: string): boolean => args.includes(name);\nconst option = (name: string): string | undefined => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);\n",
+      "matchedPattern": "weak cipher algorithm"
+    },
+    {
+      "vulnSlug": "cache-key-poisoning",
+      "lineNumbers": [
+        13,
+        170
+      ],
+      "snippet": "//   about again; \"public, max-age=31536000, immutable\" on /_app/immutable/ alone.\n// - The .br and .gz copies: every file of a kind the build compresses has both, each is sent to a client that takes\n//   it, as it is on disk, with Vary: Accept-Encoding and an ETag of its own; a client that takes neither gets the file.\n// - charset=utf-8 on every text type. No Server and no X-Powered-By header on anything.\n// - A page without its closing slash goes to the one with it, by a path alone: no scheme, no host.",
+      "matchedPattern": "Vary header includes client-controlled values"
+    },
+    {
+      "vulnSlug": "env-var-as-bool",
+      "lineNumbers": [
+        316
+      ],
+      "snippet": "\tconst api = `${BASE}/v1/audio/transcriptions`;\n\t// The key, decoded here as the firmware decodes it\n\tconst key = Buffer.from(process.env.VOCAKEY_KEYS?.split(',')[0]?.trim() || VOCAKEY_KEY_B64, 'base64').toString('latin1');\n\tconst auth = { authorization: `Bearer ${key}` };\n\t// No Origin header",
+      "matchedPattern": "Secret env var used as boolean"
+    },
+    {
+      "vulnSlug": "response-header-leak",
+      "lineNumbers": [
+        14,
+        121
+      ],
+      "snippet": "// - The .br and .gz copies: every file of a kind the build compresses has both, each is sent to a client that takes\n//   it, as it is on disk, with Vary: Accept-Encoding and an ETag of its own; a client that takes neither gets the file.\n// - charset=utf-8 on every text type. No Server and no X-Powered-By header on anything.\n// - A page without its closing slash goes to the one with it, by a path alone: no scheme, no host.\n// - A page answers 304 to its own ETag, and HEAD without a body. A path that is nothing answers 404.",
+      "matchedPattern": "X-Powered-By header"
+    },
+    {
+      "vulnSlug": "process-env-access",
+      "lineNumbers": [
+        35
+      ],
+      "snippet": "const BUILD = path.join(WEB, 'build');\nconst BASE = process.env.BASE_PATH ?? '';\nconst NEED_FIRMWARE = flag('--firmware');",
+      "matchedPattern": "process.env.BASE_PATH"
+    },
+    {
+      "vulnSlug": "process-env-access",
+      "lineNumbers": [
+        316
+      ],
+      "snippet": "\t// The key, decoded here as the firmware decodes it\n\tconst key = Buffer.from(process.env.VOCAKEY_KEYS?.split(',')[0]?.trim() || VOCAKEY_KEY_B64, 'base64').toString('latin1');\n\tconst auth = { authorization: `Bearer ${key}` };",
+      "matchedPattern": "process.env.VOCAKEY_KEYS"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.262Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "0900946261e6aeb712552240dd5cdf647bb6ae6a1aa272bbd3c9ef56a7bab8ab",
+  "findings": [
+    {
+      "findingId": "finding_2d8bbe9a1d4cfbe9",
+      "severity": "BUG",
+      "vulnSlug": "other-logic-bug",
+      "title": "The 20 s server-start deadline cannot fire: the loop blocks in an untimed reader.read()",
+      "description": "The startup loop is `while (!origin && Date.now() < deadline) { const { value, done } = await reader.read(); ... }` (L82-L88). The deadline is only evaluated between reads, and `reader.read()` on the child's stdout has no timeout, so it stays pending for as long as the child neither writes to stdout nor exits. A child that starts and then hangs before printing 'Listening on' (a wedged import, a blocking native load, an adapter change that writes the banner to stderr instead of stdout) leaves the script blocked forever: the `deadline` never takes effect, the 'the server did not start' branch at L90 is never reached, and the finally block never runs so the child is never killed. In CI this turns a clear failure into a job that hangs until the runner's global timeout, and the same script gates publishing the image (deploy.yml runs it via `docker exec site`), so the hang happens with a container left running. Note the failure modes that *do* work — a crash closes stdout and `done` ends the loop — which is probably why this has not been noticed.",
+      "lineNumbers": [
+        82,
+        84,
+        88
+      ],
+      "recommendation": "Race the read against the deadline, e.g. `const next = await Promise.race([reader.read(), Bun.sleep(deadline - Date.now()).then(() => null)]); if (next === null) break;`, or wrap the whole startup block in an AbortSignal.timeout and cancel the reader when it fires. Kill the child on that path before exiting.",
+      "confidence": "high",
+      "producedByRunId": "20261214131642-06229fb0126ddaf7",
+      "revalidation": {
+        "verdict": "true-positive",
+        "reasoning": "This is a straightforward and real control-flow bug, confirmed by reading L74-95 in full. The loop is `while (!origin && Date.now() < deadline) { const { value, done } = await reader.read(); ... }`. `deadline` is evaluated only at the top of each iteration, and `reader.read()` on the child's piped stdout has no timeout, no AbortSignal and no race — it stays pending indefinitely while the child is alive and silent. So the 20 s budget bounds nothing: a child that starts and then wedges before printing the banner (a hung import, a blocking native load such as onnxruntime, or an adapter change that writes 'Listening on' to stderr — note stderr is `'inherit'`, not piped, so it would never be matched) blocks forever. The error branch at L90-94 is unreachable in that state, and crucially the whole startup block sits *outside* the `try { ... } finally { child?.kill(); }` that begins at L178, so the spawned server is never killed either. The failure modes that do terminate — a crash or a clean exit closing stdout, giving `done: true` and the `break` at L85 — are presumably why this has gone unnoticed. The path is live in CI: `.github/workflows/deploy.yml` L258 runs `bun run check:server` with no `--url` in the `site` job, so it takes the spawn branch (the in-image run at L399 passes `--url` and is unaffected), and the `assemble`/image job declares `needs: [firmware, site]`, so a hang there stalls the pipeline until the runner's global timeout rather than failing fast. Not a security issue — correctly filed as BUG — but a genuine defect with the fix the finding gives (race the read against the deadline, or an AbortSignal.timeout, and kill the child on that path).",
+        "revalidatedAt": "2026-12-14T13:54:11.245Z",
+        "runId": "20261214134742-0f571c2763391926",
+        "model": "claude-opus-5"
+      }
+    },
+    {
+      "findingId": "finding_9011e8edd81cd629",
+      "severity": "BUG",
+      "vulnSlug": "test-coverage",
+      "title": "The API key check is only exercised with a missing key, never a wrong one",
+      "description": "This script is the gate that decides whether the built image is published (deploy.yml: 'Check what the image serves', `exit $status`). Its only assertion about the bearer key is the absent-header case: `const keyless = await ask(api, {}, { method: 'POST', body: form(wav) }); if (keyless.status !== 401) fail(...)` (L334-L335). Keys.accepts() in src/lib/server/stt/key.ts already returns false for a null/empty Authorization header before any comparison happens, so this test passes as long as that early return survives — it says nothing about the comparison itself. A regression that made accepts() permissive for any non-empty token (a prefix or substring match, a swapped timingSafeEqual argument, a VOCAKEY_KEYS parse that produced an empty digest list, or dropping the match loop) would keep returning 401 for the keyless request and 200 for the valid one, so this check, and therefore CI, would still pass and the image would publish. The key is public by design, so an accepts()-always-true regression is not a confidentiality breach, but it removes the one control that keeps non-VocaKey clients off a free CPU-bound service.",
+      "lineNumbers": [
+        334,
+        335
+      ],
+      "recommendation": "Add a wrong-key case beside the keyless one: POST with `Authorization: Bearer <key + 'x'>` and with a truncated prefix of the key, asserting 401 for both. A prefix and a suffix variant together catch the common comparison regressions.",
+      "confidence": "medium",
+      "producedByRunId": "20261214131642-06229fb0126ddaf7",
+      "revalidation": {
+        "verdict": "false-positive",
+        "reasoning": "The observation about check-server.ts is factually correct — L334-335 test only the absent-header case, and `Keys.accepts()` (key.ts L50-52) returns false on a null/empty token before any comparison — but the risk the finding builds on it is refuted by the surrounding test suite, which I read. `tests/service.test.ts` L906 is literally `test('a wrong key, in any form: 401', ...)` and covers `Bearer sk-not-the-key`, `Bearer ${KEY}x` (suffix), `Bearer ${KEY.slice(0, -1)}` (the truncated-prefix case the recommendation asks for), the uppercased key, the base64 form, `Basic`, bare `Bearer` and `Bearer ` — exactly the comparison regressions named (prefix/substring match, swapped timingSafeEqual argument, dropped match loop). L928 covers `VOCAKEY_KEYS` with two keys and asserts the built-in key stops being accepted, which catches an empty-or-wrong digest list. `e2e/server.test.ts` L104 repeats wrong-key 401s against the *built server over HTTP* (`Bearer sk-some-other-key`, the base64 form, `Basic`), and L348 covers `VOCAKEY_KEYS` end to end. Both run in CI before anything is published: `deploy.yml` L241 `bun run test` and L264 `bun test e2e` are steps of the `site` job, and the image job declares `needs: [firmware, site]` (L330), so a permissive `accepts()` fails the build long before `docker build`/push. check-server.ts is therefore not 'the gate' for the key comparison; its job is that the *image* serves correctly (routing, env, headers), and a wrong-key case there would duplicate e2e/server.test.ts, which already exercises the same built server. No coverage gap with the claimed consequence exists.",
+        "revalidatedAt": "2026-12-14T13:54:11.245Z",
+        "runId": "20261214134742-0f571c2763391926",
+        "model": "claude-opus-5"
+      }
+    }
+  ],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:23:54.324Z",
+      "durationMs": 82973.6,
+      "durationApiMs": 82035,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "655b0c69-bd5b-47ca-865d-17878f96d24c",
+      "findingCount": 2,
+      "numTurns": 3,
+      "phase": "process",
+      "costUsd": 0.38522729999999994,
+      "usage": {
+        "inputTokens": 2.8,
+        "outputTokens": 5755,
+        "cacheReadInputTokens": 101147,
+        "cacheCreationInputTokens": 19061.2
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": []\n}\n```"
+      }
+    },
+    {
+      "runId": "20261214134742-0f571c2763391926",
+      "investigatedAt": "2026-12-14T13:54:11.246Z",
+      "durationMs": 95944.5,
+      "durationApiMs": 89627,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "d0edc62f-faf1-4db6-9bef-756e631a9ae0",
+      "findingCount": 2,
+      "numTurns": 5.5,
+      "phase": "revalidate",
+      "costUsd": 0.553083125,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 6443.25,
+        "cacheReadInputTokens": 254089.5,
+        "cacheCreationInputTokens": 26467.25
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"skipped\": []\n}\n```"
+      }
+    }
+  ],
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T13:45:20+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:54:11.322Z"
+  },
+  "status": "analyzed"
+}
