@@ -62,6 +62,13 @@ stt: timing: connect 1343 ms, waited for levelling 2 ms, body 1122 ms (142 KB/s)
 Compare builds with different send buffers by `total` or end to end (the bench's T), not by KB/s or body: a larger
 buffer moves time from body to answer.
 
+An upload that goes as FLAC (`core/sttfmt.h`: to the VocaKey server and the services that take it) says so on its `POST` line
+(`(as FLAC, chunked)` in place of the total, which is not known before the end), and its timing line ends
+`, FLAC N of M bytes (P %), encoded in E ms`: N is the FLAC (KB/s is of those bytes), M the WAV it stands for, E the
+time spent encoding, which is part of body (each frame is encoded just before it is written). `stt format wav` makes
+the bench's uploads go as WAV wherever they go, to compare the two on one build; `stt format auto` puts them back.
+Dictations are never touched.
+
 The level stage logs its own line between the request's `POST` line and the timing line:
 `audio: levelled in N ms: speech …; limiter on M samples …`. N is the part the release runs: the level, the gain,
 the limiter and the fades. The high-pass and the frame energies ran on the capture task as the clip was recorded
@@ -115,6 +122,11 @@ the samples are limited; from 34, 80% and more.
   the audio is checked with it on the board), and the transcript is in the log so that a run that changes what the
   server hears shows.
   `bench: stt: done, K of N ok` closes the set.
+
+### `stt format wav|auto` (bring-up builds)
+
+The bench's uploads as WAV everywhere (`wav`), or as a dictation's go (`auto`, the default: FLAC to the services
+that take it). Kept until the next restart. See the timing line above.
 
 ### `stt level [RUNS [SECONDS [DB]]]` (bring-up builds)
 

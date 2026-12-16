@@ -44,7 +44,7 @@ int main(int argc, char **argv)
      * above, then the epilogue. */
     multipart_t mp;
     if (!multipart_build(&mp, "----vocakeyBOUNDARY", "gpt-transcribe", "json", "en",
-                         "audio.wav", sizeof(buf))) {
+                         "audio.wav", "audio/wav", sizeof(buf))) {
         return 1;
     }
     f = fopen(argv[2], "wb");

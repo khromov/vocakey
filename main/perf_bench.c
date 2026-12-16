@@ -332,9 +332,15 @@ void perf_stt_command(const char *args)
     int runs = 1, secs = 5, gap = 3, db = 0;
     const bool bench = strncmp(args, "bench", 5) == 0 && (args[5] == '\0' || args[5] == ' ');
     const bool level = strncmp(args, "level", 5) == 0 && (args[5] == '\0' || args[5] == ' ');
+    if (strcmp(args, "format wav") == 0 || strcmp(args, "format auto") == 0) {
+        stt_bench_force_wav(args[7] == 'w');
+        ESP_LOGI(TAG, "stt format: the bench uploads %s", args[7] == 'w' ? "WAV everywhere" : "as a dictation does");
+        return;
+    }
     if (!bench && !level) {
         ESP_LOGI(TAG, "stt bench [RUNS [SECONDS [GAP [DB]]]] -- uploads the canned dictation; never types");
         ESP_LOGI(TAG, "stt level [RUNS [SECONDS [DB]]] -- levels it, uploads nothing");
+        ESP_LOGI(TAG, "stt format wav|auto -- the bench's uploads as WAV everywhere, or as a dictation's");
         return;
     }
     if (bench) {

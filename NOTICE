@@ -49,6 +49,11 @@ Redistributing a binary requires retaining the following attributions.
     Apache License 2.0
     https://github.com/waveshareteam/Waveshare-ESP32-components
 
+  micro-flac (its FLAC encoder, for the upload)
+    Copyright 2026 Kevin Ahrendt
+    Apache License 2.0
+    https://github.com/esphome-libs/micro-flac
+
   HaloWatch: the Halo display, touch and UI library
   (third_party/HaloWatch, a git submodule, compiled with the patches above)
     Copyright (c) 2026 PopaSpinka

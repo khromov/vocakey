@@ -8,7 +8,10 @@ OpenAI's. Each of the four profiles makes that choice for itself.
 VocaKey sends a `multipart/form-data` request compatible with OpenAI's
 `POST /v1/audio/transcriptions` endpoint. The form contains:
 
-- `file`: a 16 kHz, 16-bit mono WAV named `audio.wav`
+- `file`: a 16 kHz, 16-bit mono WAV named `audio.wav`. To OpenAI, Groq,
+  Together AI and Lemonfox the same recording goes as FLAC, named
+  `audio.flac`: the same sound in a little over half the data, so it uploads
+  faster
 - `model`: the model name configured in setup
 - `response_format`: `json`. VocaKey takes the transcript from the `text`
   member of the answer. A server that ignores the format and answers with the

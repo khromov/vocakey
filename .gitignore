@@ -31,6 +31,10 @@ test/host/test_devname
 test/host/test_sttprof
 test/host/test_vkserver
 test/host/test_seed
+test/host/test_flacup
+test/host/.micro-flac/
+test/host/test_sttfmt
+test/host/flac_encode
 test/host/test_audiopath
 test/host/test_sleepgate
 test/host/test_resetwhy

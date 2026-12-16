@@ -359,7 +359,7 @@ FPS_IDLE = re.compile(r"^vocakey: idle \((\d+) ticks/s\), update ([\d.]+) ms")
 DIAG = re.compile(r"diag: (\S+) \| ui (\d+)/5s audio (\d+)/5s sm (\d+) \| heap (\d+)K \(blk (\d+)K\) dma (\d+)K "
                   r"\(blk (\d+)K\) psram (\d+)K \| host (\S+), ble (\S+)")
 TIMING = re.compile(r"timing: connect (\d+) ms, waited for levelling (\d+) ms, body (\d+) ms \((\d+) KB/s\), "
-                    r"answer (\d+) ms, total (\d+) ms")
+                    r"answer (\d+) ms, total (\d+) ms(?:, FLAC (\d+) of (\d+) bytes \(\d+ %\), encoded in (\d+) ms)?")
 LEVEL = re.compile(r"levelled in (\d+) ms: speech (-?[\d.]+) dBFS, floor (-?[\d.]+) dBFS, ([+-]?[\d.]+) dB(.*?); "
                    r"limiter on (\d+) samples, at most ([\d.]+) dB")
 BENCH = re.compile(r"bench: stt (\d+)/(\d+) (\d+) s: (OK|EMPTY|FAIL|NO ANSWER)(?: to start)?(?: in (\d+) ms)?:? ?(.*)$")
@@ -502,10 +502,12 @@ def parse_stt(lines):
         if m:
             cur.update(level_ms=int(m.group(1)), speech_dbfs=float(m.group(2)), floor_dbfs=float(m.group(3)),
                        gain_db=float(m.group(4)), limited=int(m.group(6)), max_reduction_db=float(m.group(7)))
-        m = re.search(r"stt: POST (\d+) bytes of audio to (\S+) using (\S+) \((\d+) total\)", t)
+        m = re.search(r"stt: POST (\d+) bytes of audio to (\S+) using (\S+) \((?:(\d+) total|as (FLAC), chunked)\)", t)
         if m:
             cur.update(wav_bytes=int(m.group(1)), host=urlparse(m.group(2)).hostname, model=m.group(3),
-                       body_bytes=int(m.group(4)))
+                       format="flac" if m.group(5) else "wav")
+            if m.group(4):
+                cur["body_bytes"] = int(m.group(4))
         m = re.search(r"bench: stt \d+/\d+: levelled clip crc32 ([0-9a-f]{8})", t)
         if m:
             cur["clip_crc"] = m.group(1)
@@ -513,6 +515,8 @@ def parse_stt(lines):
         if m:
             cur.update(connect_ms=int(m.group(1)), waited_ms=int(m.group(2)), body_ms=int(m.group(3)),
                        kbps=int(m.group(4)), answer_ms=int(m.group(5)), total_ms=int(m.group(6)))
+            if m.group(7):
+                cur.update(flac_bytes=int(m.group(7)), encode_ms=int(m.group(9)))
         if re.search(r"bench: stt \d+/\d+: .*not a measurement", t):
             cur["void"] = True  # a press came while the run levelled: its recording went over the upload
         m = BENCH.search(t)

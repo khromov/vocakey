@@ -7,10 +7,10 @@
  * "--" prefix, and the final delimiter carries a "--" suffix as well. */
 bool multipart_build(multipart_t *mp, const char *boundary, const char *model,
                      const char *response_format, const char *language, const char *filename,
-                     size_t file_len)
+                     const char *file_type, size_t file_len)
 {
     if (mp == NULL || boundary == NULL || model == NULL || response_format == NULL ||
-        filename == NULL || file_len == 0) {
+        filename == NULL || file_type == NULL || file_len == 0) {
         return false;
     }
 
@@ -42,11 +42,11 @@ bool multipart_build(multipart_t *mp, const char *boundary, const char *model,
         APPEND("--%s\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n%s\r\n", boundary,
                language);
     }
-    /* The server sniffs the container from the filename extension, so the
-     * ".wav" here is load-bearing, not decorative. */
+    /* OpenAI's API wants the format named: an extension in the filename and
+     * a type that goes with it. They are load-bearing, not decorative. */
     APPEND("--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"%s\"\r\n"
-           "Content-Type: audio/wav\r\n\r\n",
-           boundary, filename);
+           "Content-Type: %s\r\n\r\n",
+           boundary, filename, file_type);
 
 #undef APPEND
 

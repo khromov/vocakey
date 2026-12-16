@@ -23,3 +23,8 @@ dependencies:
 
   # The Wi-Fi QR code on the setup screen.
   espressif/qrcode: "^0.1.0"
+
+  # FLAC for the upload to the services that take it (main/flac_upload.cpp,
+  # core/sttfmt.h). Apache-2.0, by ESPHome (the Open Home Foundation). Only
+  # its encoder is linked.
+  esphome/micro-flac: "^0.4.1"

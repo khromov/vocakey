@@ -184,8 +184,13 @@ root. A patch that stops applying fails the build and names itself.
    5 ms, on the beeper's or the capture task, never on Halo's frame task. Whether the path should be up is
    `core/audiopath.c`'s answer. `docs/hardware.md` has what stays on and why, measured.
 2. `stt_client.c` streams a multipart body (`core/wav.c`, `core/multipart.c`) straight from PSRAM without copying.
-   It asks for `response_format=json` (OpenAI's gpt-4o transcribe models accept nothing else), and
-   `core/sttresp.c` takes the `text` member out of the answer; a plain-text answer is taken as is.
+   To the VocaKey server and the services whose documentation lists FLAC (OpenAI, Groq, Together AI, Lemonfox: by
+   their hosts, `core/sttfmt.h`) the clip goes as FLAC, lossless, about 58 % of the bytes: encoded frame by frame as
+   it is sent, in HTTP chunks, by the library esphome/micro-flac behind `main/flac_upload.cpp`
+   (`test/host/test_flacup.c` decodes what it writes). Every other endpoint gets the WAV with its Content-Length, as
+   some local servers take nothing else, and a server cannot be asked (`CONFIG_VOCAKEY_UPLOAD_FLAC` turns FLAC off).
+   It asks for `response_format=json` (OpenAI's gpt-4o transcribe models accept nothing else), and `core/sttresp.c`
+   takes the `text` member out of the answer; a plain-text answer is taken as is.
 3. `hid_kbd_type()` runs `core/textnorm.c`, then `core/keymap*.c` (codepoint to HID step sequence; dead keys take
    two steps), then `core/typeplan.c` (press/release framing). `test_typesnap` freezes the exact reports this path
    produces for every layout and a fixed corpus, as hashes, so any change to what is typed fails it. Regenerate the

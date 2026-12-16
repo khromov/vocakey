@@ -1,4 +1,14 @@
 dependencies:
+  esphome/micro-flac:
+    component_hash: 938da2e895da380dd1fd9027f047e8c78ec7eff011ae414b565c8e465aa96f4d
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.4'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 0.4.1
   espressif/esp_codec_dev:
     component_hash: df70f10af8d7b922add7b9d07372c9c97ab356e58d72b7a892050227c2d44348
     dependencies:
@@ -47,11 +57,12 @@ dependencies:
       type: service
     version: 2.0.2
 direct_dependencies:
+- esphome/micro-flac
 - espressif/esp_codec_dev
 - espressif/esp_tinyusb
 - espressif/qrcode
 - idf
 - waveshare/qmi8658
-manifest_hash: 15f730bb65e7337761800c450d83352ed39d10ddd40d3af182fbf1b4f2fab3aa
+manifest_hash: 14d61318d4462f21af2680a921edd0555e6a686a148c1a69c6c71a2608c1db45
 target: esp32s3
 version: 3.0.0

@@ -48,6 +48,10 @@ bool vkserver_is(const char *url);
  * vkserver_is() on purpose: a profile's key must not reach that host by a slip in the path either. */
 bool vkserver_host(const char *url);
 
+/* Whether an endpoint is at `host` (lower case, no dot at its end), as vkserver_host() tells it for the VocaKey
+ * server's: what other rules about a service by its host go by (core/sttfmt.h). */
+bool vkserver_host_is(const char *url, const char *host);
+
 /* Whether "Accept any certificate" holds for a profile: `on`, what the profile has, but never for an endpoint at
  * the VocaKey server's host. What is stored, what is read back and shown, and the request itself each go through
  * this (main/config_store.c, main/stt_client.c): a switch left on beside that endpoint, by whatever wrote it, would

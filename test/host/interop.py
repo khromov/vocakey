@@ -2,13 +2,16 @@
 
 The point is to be judged by code that did not write the bytes: Python's `wave`
 module for the RIFF header, and `email` (an RFC 2046 parser) for the multipart
-framing. Both are stdlib, so this needs no install.
+framing. Both are stdlib, so this needs no install. The FLAC the device can
+send instead (main/flac_upload.cpp, over esphome/micro-flac) is decoded by ffmpeg, with every check it has,
+when ffmpeg is installed; without it that part is skipped, and said so.
 
 A field-by-field unit test cannot catch a wrong `data` chunk offset — the
 header still reads back correctly to the code that wrote it, while a real
 decoder hands you silence.
 """
 import email
+import shutil
 import struct
 import subprocess
 import sys
@@ -96,6 +99,30 @@ def check_multipart(path: Path, content_type: str, content_length: int) -> list:
     return names
 
 
+def check_flac(tmp: Path, wav_path: Path) -> str:
+    """The tone and the canned dictation, FLAC-encoded as the device does, back
+    out of ffmpeg sample for sample."""
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        return "flac skipped (no ffmpeg)"
+    speech = Path(__file__).resolve().parent.parent / "device" / "bench_speech.wav"
+    sizes = []
+    for src in (wav_path, speech):
+        flac = tmp / (src.stem + ".flac")
+        out = subprocess.run(["./flac_encode", str(src), str(flac)], check=True, capture_output=True,
+                             text=True).stdout.split()
+        sizes.append(int(out[1]) / int(out[0]))
+        decoded = subprocess.run([ffmpeg, "-v", "error", "-err_detect", "crccheck+bitstream+buffer+explode",
+                                  "-i", str(flac), "-f", "s16le", "-ac", "1", "-"],
+                                 capture_output=True)
+        check(decoded.returncode == 0 and decoded.stderr == b"",
+              f"ffmpeg on {flac.name}: {decoded.stderr.decode(errors='replace').strip()}")
+        with wave.open(str(src), "rb") as w:
+            want = w.readframes(w.getnframes())
+        check(decoded.stdout == want, f"{flac.name} decodes to other samples ({len(decoded.stdout)} bytes, want {len(want)})")
+    return "flac decoded by ffmpeg ({})".format(", ".join(f"{100 * r:.0f} %" for r in sizes))
+
+
 def main() -> int:
     tmp = Path(tempfile.mkdtemp())
     wav_path, mp_path = tmp / "t.wav", tmp / "t.multipart"
@@ -106,6 +133,7 @@ def main() -> int:
 
     check_wav(wav_path)
     names = check_multipart(mp_path, content_type, content_length)
+    flac = check_flac(tmp, wav_path)
 
     if failures:
         print("FAIL interop")
@@ -113,7 +141,7 @@ def main() -> int:
             print(f"  - {f}")
         return 1
     print(f"PASS interop        wav decoded by stdlib, {len(names)} multipart fields parsed, "
-          f"Content-Length exact")
+          f"Content-Length exact; {flac}")
     return 0
 
 

@@ -249,3 +249,11 @@ CONFIG_ESP_COEX_POWER_MANAGEMENT=y
 # both back on if an SPI peripheral (an SD card, say) is ever added.
 CONFIG_SPI_MASTER_ISR_IN_IRAM=n
 CONFIG_SPI_SLAVE_ISR_IN_IRAM=n
+
+# esphome/micro-flac, the FLAC encoder of the upload (main/flac_upload.cpp).
+# Only its encoder is linked, with its fixed predictors and Rice partitions:
+# LPC made the owner's dictations 2.2 points smaller for two and a half times
+# the encoding (flac_upload.h), and compiled in it is about 21 KB of the
+# image. The decoder's Ogg container is never used.
+CONFIG_MICRO_FLAC_ENCODER_ENABLE_LPC=n
+CONFIG_MICRO_FLAC_ENABLE_OGG=n

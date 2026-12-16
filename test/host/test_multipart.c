@@ -4,7 +4,7 @@
 TEST_MAIN("multipart", {
     multipart_t mp;
 
-    CHECK(multipart_build(&mp, "BND", "gpt-4o-mini-transcribe", "text", NULL, "audio.wav", 1000));
+    CHECK(multipart_build(&mp, "BND", "gpt-4o-mini-transcribe", "text", NULL, "audio.wav", "audio/wav", 1000));
 
     CHECK_EQ_STR(mp.content_type, "multipart/form-data; boundary=BND");
 
@@ -29,13 +29,13 @@ TEST_MAIN("multipart", {
 
     /* Optional language field is inserted before the file part when present. */
     multipart_t ml;
-    CHECK(multipart_build(&ml, "BND", "m", "text", "pt", "a.wav", 10));
+    CHECK(multipart_build(&ml, "BND", "m", "text", "pt", "a.wav", "audio/wav", 10));
     CHECK(strstr(ml.preamble, "name=\"language\"\r\n\r\npt\r\n") != NULL);
     CHECK(ml.preamble_len > mp.preamble_len - 40); /* grew, roughly */
 
     /* Empty language string is treated as absent. */
     multipart_t me;
-    CHECK(multipart_build(&me, "BND", "m", "text", "", "a.wav", 10));
+    CHECK(multipart_build(&me, "BND", "m", "text", "", "a.wav", "audio/wav", 10));
     CHECK(strstr(me.preamble, "language") == NULL);
 
     /* The file part must come last: the server streams it, and any field
@@ -45,19 +45,26 @@ TEST_MAIN("multipart", {
     CHECK(file_at != NULL && model_at != NULL && model_at < file_at);
 
     /* Rejects rather than truncates. */
-    CHECK(!multipart_build(&mp, "BND", "m", "text", NULL, "a.wav", 0)); /* empty file */
-    CHECK(!multipart_build(&mp, NULL, "m", "text", NULL, "a.wav", 10));
-    CHECK(!multipart_build(NULL, "BND", "m", "text", NULL, "a.wav", 10));
+    CHECK(!multipart_build(&mp, "BND", "m", "text", NULL, "a.wav", "audio/wav", 0)); /* empty file */
+    CHECK(!multipart_build(&mp, NULL, "m", "text", NULL, "a.wav", "audio/wav", 10));
+    CHECK(!multipart_build(NULL, "BND", "m", "text", NULL, "a.wav", "audio/wav", 10));
 
     char huge[600];
     memset(huge, 'x', sizeof(huge) - 1);
     huge[sizeof(huge) - 1] = '\0';
-    CHECK(!multipart_build(&mp, huge, "m", "text", NULL, "a.wav", 10)); /* overflows preamble */
+    CHECK(!multipart_build(&mp, huge, "m", "text", NULL, "a.wav", "audio/wav", 10)); /* overflows preamble */
 
     /* A realistic 30 s clip: 44-byte header + 960000 PCM bytes. */
     multipart_t big;
     CHECK(multipart_build(&big, "----vocakey0000", "gpt-4o-mini-transcribe", "text", NULL,
-                          "audio.wav", 44 + 960000));
+                          "audio.wav", "audio/wav", 44 + 960000));
     CHECK_EQ_INT(big.content_length, big.preamble_len + 960044 + big.epilogue_len);
     CHECK_EQ_STR(big.content_type, "multipart/form-data; boundary=----vocakey0000");
+
+    /* A FLAC file part names its own type, and nothing is left of the WAV's */
+    multipart_t fl;
+    CHECK(multipart_build(&fl, "BND", "vocakey", "json", NULL, "audio.flac", "audio/flac", 100));
+    CHECK(strstr(fl.preamble, "filename=\"audio.flac\"\r\nContent-Type: audio/flac\r\n\r\n") != NULL);
+    CHECK(strstr(fl.preamble, "wav") == NULL);
+    CHECK(!multipart_build(&fl, "BND", "m", "text", NULL, "a.flac", NULL, 10)); /* no type */
 })

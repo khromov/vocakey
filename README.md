@@ -396,7 +396,7 @@ cd test/host && make test        # 19,738 checks across 10 suites
 `components/core/` deliberately includes no `esp_*` headers, which is what lets
 the same sources compile natively. `interop.py` re-checks the generated WAV and
 multipart body with Python's `wave` and `email` modules — parsers that did not
-write the bytes.
+write the bytes — and the FLAC with ffmpeg, when it is installed.
 
 ### Flash
 
@@ -568,6 +568,7 @@ components/core/   pure C, no esp_* headers, host-testable
   resetwhy.c       why the device last restarted, in words for the log and for About
                    until a recording or a tone wants them
   dnsreply.c       captive-portal DNS; untrusted input, fuzzed
+  sttfmt.c         which services get FLAC (by their host), which the WAV
   wav.c  multipart.c  jsonesc.c
 
 main/              hardware. app_sm.c runs the actions sm.c returns.
@@ -600,7 +601,9 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
                    recorded; levelled at the release (core/cleanup.c). Decides
                    when the audio path sleeps (a dark screen) and wakes
   stt_client.c     streams multipart straight out of PSRAM; never copies the WAV;
+                   FLAC frame by frame where the service takes it (chunked);
                    resumes the last upload's TLS session
+  flac_upload.cpp  the FLAC encoder for that: esphome/micro-flac, behind a C face
   hid_kbd.c        composite CDC + HID, so installing HID does not blind the console
   ble_kbd.c        Bluetooth LE keyboard (NimBLE), with a gated pairing window;
                    named after the device (net_wifi.c's net_device_name())

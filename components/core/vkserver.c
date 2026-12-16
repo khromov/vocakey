@@ -16,6 +16,11 @@ static char lower(char c)
 
 bool vkserver_host(const char *url)
 {
+    return vkserver_host_is(url, VKSERVER_HOST);
+}
+
+bool vkserver_host_is(const char *url, const char *host)
+{
     /* The authority: after the scheme, if there is one, up to the path, the query or the fragment. A "://" further
      * on (in a query, say) is no scheme. */
     const char *s = url;
@@ -36,15 +41,15 @@ bool vkserver_host(const char *url)
     while (h < n && s[h] != ':') {
         h++;
     }
-    /* "vocakey.dev." is the same host, spelled in full */
+    /* "vocakey.dev." is the same host as "vocakey.dev", spelled in full */
     if (h > 0 && s[h - 1] == '.') {
         h--;
     }
-    if (h != sizeof(VKSERVER_HOST) - 1) {
+    if (h != strlen(host)) {
         return false;
     }
     for (size_t i = 0; i < h; i++) {
-        if (lower(s[i]) != VKSERVER_HOST[i]) {
+        if (lower(s[i]) != host[i]) {
             return false;
         }
     }

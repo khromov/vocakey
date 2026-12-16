@@ -1,9 +1,11 @@
 /* multipart/form-data framing for OpenAI /v1/audio/transcriptions.
  *
- * The endpoint rejects a raw audio body; the WAV must be one part of a
- * multipart form alongside a `model` field. We build only the small preamble
- * and epilogue here and compute the exact Content-Length, so the ~1 MB of
- * audio can be streamed straight out of PSRAM without a second copy. */
+ * The endpoint rejects a raw audio body; the recording (a WAV or a FLAC file,
+ * core/sttfmt.h) must be one part of a multipart form alongside a `model`
+ * field. We build only the small preamble and epilogue here and compute the
+ * exact Content-Length, so the ~1 MB of audio can be streamed straight out of
+ * PSRAM without a second copy. A FLAC upload goes out chunked, as it is
+ * encoded, and has no use for the length. */
 #pragma once
 
 #include <stdbool.h>
@@ -19,14 +21,15 @@ typedef struct {
     char epilogue[MULTIPART_EPILOGUE_CAP];
     size_t epilogue_len;
     char content_type[MULTIPART_CTYPE_CAP]; /* value for the Content-Type header */
-    size_t content_length;                  /* preamble + file_len + epilogue */
+    size_t content_length;                  /* preamble + file_len + epilogue: for a body sent with its length */
 } multipart_t;
 
-/* Build the framing around a file part of exactly `file_len` bytes.
+/* Build the framing around a file part of exactly `file_len` bytes, named
+ * `filename`, of type `file_type` ("audio/wav", "audio/flac").
  * `boundary` is the bare token (no leading dashes); delimiter lines get the
  * "--" prefix that RFC 7578 requires.
  * `language` may be NULL to omit the field.
  * Returns false if anything would overflow a fixed buffer. */
 bool multipart_build(multipart_t *mp, const char *boundary, const char *model,
                      const char *response_format, const char *language, const char *filename,
-                     size_t file_len);
+                     const char *file_type, size_t file_len);

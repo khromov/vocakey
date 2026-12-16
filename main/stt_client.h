@@ -70,4 +70,9 @@ bool stt_busy(void);
 /* What the bench's request came to: EV_STT_OK (stt_transcript()),
  * EV_STT_EMPTY or EV_STT_FAIL (stt_error()); EV_NONE while it runs. */
 app_event_t stt_bench_result(void);
+
+/* `stt format wav`: the bench's uploads go as WAV wherever they go, to be
+ * compared with FLAC (core/sttfmt.h) on one build; `stt format auto` undoes
+ * it. Dictations are never touched. */
+void stt_bench_force_wav(bool on);
 #endif

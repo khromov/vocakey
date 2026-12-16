@@ -31,6 +31,7 @@ idf_component_register(
         "diagnostics.c"
         "net_wifi.c"
         "stt_client.c"
+        "flac_upload.cpp"
         "hid_kbd.c"
         "hw_button.c"
         "ble_kbd.c"

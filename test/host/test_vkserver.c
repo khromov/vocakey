@@ -56,6 +56,13 @@ TEST_MAIN("vkserver", {
     CHECK(!vkserver_host("https://./"));
     CHECK(!vkserver_host(""));
 
+    /* --- another service by its host, as the same test tells it (core/sttfmt.h) --- */
+    CHECK(vkserver_host_is("https://api.openai.com/v1/audio/transcriptions", "api.openai.com"));
+    CHECK(vkserver_host_is("HTTPS://API.OPENAI.COM.:443/x", "api.openai.com"));
+    CHECK(!vkserver_host_is("https://api.openai.com.example.com/", "api.openai.com"));
+    CHECK(!vkserver_host_is(VKSERVER_URL, "api.openai.com"));
+    CHECK(vkserver_host_is(VKSERVER_URL, VKSERVER_HOST));
+
     /* --- its certificate is always checked: "Accept any certificate", stored on beside an endpoint at its host,
      * is off, however that endpoint is spelled; anywhere else it is what the profile has --- */
     CHECK(!vkserver_any_cert(VKSERVER_URL, true));
