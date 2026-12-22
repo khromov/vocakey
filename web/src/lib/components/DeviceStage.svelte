@@ -1,7 +1,8 @@
 <!--
 	The 3D device for the scroll story. Fills its positioned parent (the sticky, full-viewport stage) with a transparent
-	canvas; the device sits where the shared layout rule says (stage/framing.ts). Without WebGL it falls back to a flat
-	CSS device at the same place, with the player's canvas as its screen. Decorative: hidden from assistive tech.
+	canvas; the device sits where the shared layout rule says (stage/framing.ts). Without WebGL, or once the stage's
+	context is gone for good, it falls back to a flat CSS device at the same place, with the player's canvas as its
+	screen. Decorative: hidden from assistive tech.
 
 	The stage, and three.js with it (~150 kB gzipped), is not one of the page's own modules but loaded on its own, so
 	the page hydrates without waiting for it: on a slow connection it was the last thing the page waited for, by more
@@ -52,6 +53,15 @@
 		let gone = false;
 		let stop: (() => void) | undefined;
 
+		/** The flat device, in place of a stage that did not start or whose context did not come back. */
+		async function flat(): Promise<void> {
+			fallback = true;
+			onsettled?.();
+			onshown?.();
+			await tick();
+			if (!gone && screenSlot) stop = runFallback(screenSlot, player, getChapter);
+		}
+
 		void (async () => {
 			// A stage that fails to load or to start (createStage has given its context back) costs only the 3D: the
 			// flat device stands in. Thrown out of here, the error would only be logged as unhandled.
@@ -67,6 +77,12 @@
 					reducedMotion,
 					onSettled: () => onsettled?.(),
 					onShown: () => onshown?.(),
+					// Its context is gone for good: the flat device stands in for the rest of the visit
+					onLost: () => {
+						stage?.destroy();
+						stage = null;
+						void flat();
+					},
 					sway,
 					placeholder
 				});
@@ -81,12 +97,7 @@
 				stage = started;
 				return;
 			}
-
-			fallback = true;
-			onsettled?.();
-			onshown?.();
-			await tick();
-			if (!gone && screenSlot) stop = runFallback(screenSlot, player, getChapter);
+			await flat();
 		})();
 
 		return () => {
