@@ -3,11 +3,15 @@
 // The Bun server's build has the pages in build/prerendered/ and everything else it serves as a file in build/client/
 // (adapter-bun), each with its .br and .gz copies, which are not files of the site. For every page: each href, src,
 // srcset, poster and manifest, and each share tag's address (content=SITE…), that stays on the site must name a file
-// in one of the two (a folder: its index.html), and an anchor must be an id on the page it names. A link into the repository on GitHub (REPO/blob/main/…, REPO/tree/main/…) must name a
-// file or folder that exists in this checkout, outside its submodules (GitHub shows those as links to their own
-// repositories), and an anchor into a Markdown file must be one of its headings' (the docs' own ids:
-// src/lib/server/headings.js). Other sites are not fetched. An empty address fails, as does a javascript: or vbscript:
-// one anywhere, or a data: link. The firmware is CI's to add, after the build, so firmware/ is not checked.
+// in one of the two (a folder: its index.html), and an anchor must be an id on the page it names. A path the built
+// server answers 404 names none: one with an encoded slash (%2f) or an empty segment (//), or a page's own name
+// (docs/hardware/index.html: a page is served at its folder's path alone). A link into the repository on GitHub
+// (REPO/blob/main/…, REPO/tree/main/…) must name a file or folder that exists in this checkout, outside its
+// submodules (GitHub shows those as links to their own repositories), and an anchor into a Markdown file must be one
+// of its headings' (the docs' own ids: src/lib/server/headings.js). Other sites are not fetched, and a link to one
+// starts with its scheme: one with none that starts with // (or /\, \\, \/) fails, whatever its host. An empty
+// address fails, as does a javascript: or vbscript: one anywhere, or a data: link. The firmware is CI's to add, after
+// the build, so a link into firmware/ is not looked for, but must have a name the server would serve there.
 //
 // The docs' own links are checked as the docs are rendered (src/lib/server/docs.ts); this checks what came out.
 
@@ -54,12 +58,26 @@ function walk(dir, rel = '') {
 	});
 }
 
-/** The file on disk for a path from the site's root, or undefined. */
-const onDisk = (rel) => SERVED.map((dir) => path.join(dir, rel)).find((f) => fs.existsSync(f) && fs.statSync(f).isFile());
+/** The file on disk for a path from the site's root, or undefined. Never one outside the two folders. */
+function onDisk(rel) {
+	for (const dir of SERVED) {
+		const file = path.join(dir, rel);
+		// A backstop, which matters only where \ is a path separator (a %5c decoded): elsewhere no path from fileFor()
+		// gets out, as the URL parser removes the dot segments, and %2f names no file
+		if (file.startsWith(`${dir}${path.sep}`) && fs.existsSync(file) && fs.statSync(file).isFile()) return file;
+	}
+	return undefined;
+}
 
 const pages = [...new Set(SERVED.flatMap((dir) => walk(dir)))].filter((f) => f.endsWith('.html'));
 const html = new Map(pages.map((f) => [f, fs.readFileSync(onDisk(f), 'utf8')]));
 const ids = new Map([...html].map(([f, s]) => [f, new Set([...s.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]))]));
+
+/**
+ * The names src/lib/server/front.ts serves from firmware/ (none of the .gz and .br copies): its FIRMWARE_NAME, copied
+ * because front.ts is TypeScript and this imports plain JavaScript only. tests/check-links.test.ts holds the two equal.
+ */
+const FIRMWARE_NAME = /^[\w+-][\w.+-]*$/;
 
 /** An attribute's value as the browser reads it: its character references decoded. */
 const decode = decodeEntities;
@@ -87,14 +105,30 @@ function schemeOf(ref) {
 	}
 }
 
-/** The page file a site path names, or undefined. */
+/**
+ * Whether an address with no scheme starts with a host (//host/…), as the URL parser reads it: past the C0 controls and
+ * spaces it strips from the start, without the tabs and newlines it drops anywhere, and with \ for either slash.
+ */
+function hostFirst(ref) {
+	return /^[/\\]{2}/.test(ref.replace(/^[\u0000-\u0020]+/, '').replace(/[\t\n\r]/g, ''));
+}
+
+/** The page file a site path names, or undefined for one the built server answers 404. */
 function fileFor(pathname) {
 	if (!pathname.startsWith(BASE)) return undefined;
-	let rel = decodeURIComponent(pathname.slice(BASE.length));
-	if (rel === '' || rel.endsWith('/')) rel += 'index.html';
+	const written = pathname.slice(BASE.length);
+	// An encoded slash, which the server never takes for a folder's end (and no name has a slash), and an empty
+	// segment (docs//hardware/)
+	if (/%2f/i.test(written) || pathname.includes('//')) return undefined;
+	const named = decodeURIComponent(written);
+	const folder = named === '' || named.endsWith('/');
+	const rel = folder ? `${named}index.html` : named;
 	// The compressed copies are how a file is sent, not files to link to
 	if (/\.(br|gz)$/.test(rel)) return undefined;
-	return onDisk(rel) ? rel : undefined;
+	const file = onDisk(rel);
+	// A page is served at its folder's path alone (adapter-bun): docs/hardware/index.html is no address of it
+	if (!file || (!folder && rel.endsWith('.html') && file.startsWith(`${SERVED[0]}${path.sep}`))) return undefined;
+	return rel;
 }
 
 const errors = [];
@@ -152,9 +186,27 @@ function check(attr, ref, scheme, pageUrl) {
 			return `${ref}: no heading "${hash}" in ${file}`;
 		}
 		return undefined;
-	} else url = new URL(ref, pageUrl);
+	} else {
+		// A browser takes //host/… (/\host/…) for a link to that host, whatever it is: another site, or this one's name
+		if (hostFirst(ref)) {
+			return `${ref}: no link may start with // and no scheme; one to another site starts with https://`;
+		}
+		url = new URL(ref, pageUrl);
+	}
 
-	if (url.pathname.startsWith(`${BASE}firmware/`)) return undefined;
+	const firmware = `${BASE}firmware/`;
+	if (url.pathname.startsWith(firmware)) {
+		// CI adds the firmware after the build, so it is not looked for, but front.ts must be able to serve its name:
+		// decoded (or as written, if it cannot be), a plain one
+		let name = url.pathname.slice(firmware.length);
+		try {
+			name = decodeURIComponent(name);
+		} catch {
+			// as written, as front.ts looks it up
+		}
+		if (FIRMWARE_NAME.test(name) && !/\.(br|gz)$/.test(name)) return undefined;
+		return `${ref}: not a name the server serves from firmware/ (${url.pathname})`;
+	}
 	const target = fileFor(url.pathname);
 	if (!target) return `${ref}: no such file (${url.pathname})`;
 	const hash = decodeURIComponent(url.hash.slice(1));
