@@ -1,0 +1,115 @@
+{
+  "filePath": "src/lib/server/stt/model.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "ssrf",
+      "lineNumbers": [
+        83
+      ],
+      "snippet": "/** Where a file is downloaded from: Hugging Face, at the pinned commit. */\nconst onHuggingFace = (file: ModelFile) =>\n\t`https://huggingface.co/${file.repo ?? MODEL.repo}/resolve/${file.commit ?? MODEL.commit}/${file.name}`;\n\nasync function sha256Of(file: string, signal?: AbortSignal): Promise<string> {",
+      "matchedPattern": "string-built URL via template interpolation"
+    },
+    {
+      "vulnSlug": "secrets-exposure",
+      "lineNumbers": [
+        35,
+        40,
+        45,
+        50,
+        55
+      ],
+      "snippet": "\t\t\tname: 'encoder.onnx',\n\t\t\tsize: 863923,\n\t\t\tsha256: '54c4b2730e5ab9d4aa07fe8fe5f2c12d6119be672cfe2fab8a3dab5e4caff162'\n\t\t},\n\t\t{",
+      "matchedPattern": "potential 256-bit hex secret"
+    },
+    {
+      "vulnSlug": "insecure-crypto",
+      "lineNumbers": [
+        122
+      ],
+      "snippet": "async function download(file: ModelFile, url: string, dir: string, signal?: AbortSignal): Promise<string> {\n\tsignal?.throwIfAborted();\n\tconst temporary = path.join(dir, `${file.name}.part-${process.pid}-${Math.random().toString(36).slice(2, 10)}`);\n\tconst stalled = new AbortController();\n\tlet timer = setTimeout(() => stalled.abort(), STALL_MS);",
+      "matchedPattern": "Math.random in security context"
+    },
+    {
+      "vulnSlug": "crypto-usage",
+      "lineNumbers": [
+        12,
+        86,
+        132
+      ],
+      "snippet": "// which a transcription for typing does not need).\n\nimport { createHash } from 'node:crypto';\nimport fs from 'node:fs';\nimport path from 'node:path';",
+      "matchedPattern": "Node crypto import, Node crypto.create*"
+    },
+    {
+      "vulnSlug": "untrusted-redirect-following",
+      "lineNumbers": [
+        130
+      ],
+      "snippet": "\t\t// stay for the rest of 295 MB, nor leave what it has of them on the disk\n\t\tconst ended = signal ? AbortSignal.any([stalled.signal, signal]) : stalled.signal;\n\t\tconst response = await fetch(url, { signal: ended, redirect: 'follow' });\n\t\tif (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);\n\t\tconst hash = createHash('sha256');",
+      "matchedPattern": "explicit redirect: 'follow' — verify URL is allowlisted"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.291Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "912796c5393976ac6f2bbc0f3ad41fccdcf0392429cac059411c9b9351b8277c",
+  "findings": [],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:33:02.230Z",
+      "durationMs": 192926.2,
+      "durationApiMs": 174049.6,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "09b25e99-fdc6-4b08-8b0b-6497dd568fa9",
+      "findingCount": 0,
+      "numTurns": 7.6,
+      "phase": "process",
+      "costUsd": 0.8921471599999998,
+      "usage": {
+        "inputTokens": 6.8,
+        "outputTokens": 12657.4,
+        "cacheReadInputTokens": 429575,
+        "cacheCreationInputTokens": 36073.8
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [
+          {
+            "filePath": "src/lib/server/stt/service.ts",
+            "reason": "Not a target file, but analyzed as a dependency. One hypothesis was left unresolved by choice: whether countParts()'s boundary regex can diverge from Bun's own multipart boundary parsing (e.g. duplicate boundary params, backslash-escaped quoted boundaries), which would silently bypass the MAX_FORM_PARTS check. I could not confirm or refute it from source because bun-boss and adapter-bun are not installed in node_modules, and I chose not to empirically probe Bun's parser given the static-analysis-only instruction. Reported as not-filed rather than filed, at the cost of a possible false negative."
+          },
+          {
+            "filePath": "src/lib/server/stt/queue.ts",
+            "reason": "Not a target file, analyzed as a dependency. The bun-boss@0.5.1 package is absent from node_modules, so I could not verify the default batchSize for boss.work() (the handler destructures only the first job of a batch, `async ([job]) => ...`, which would silently drop jobs if batching defaults above 1), nor the exact semantics of expireInSeconds / retentionSeconds / deleteAfterSeconds. I dropped the batching hypothesis on the indirect evidence that tests/queue.test.ts exercises concurrency, rather than on direct verification."
+          },
+          {
+            "filePath": "src/lib/server/stt/address.ts",
+            "reason": "Not a target file, analyzed as a dependency. @sveltejs/adapter-bun is not installed, so adapter-bun's getClientAddress / XFF_DEPTH implementation was reasoned about from the SvelteKit node-adapter convention plus the error string pinned in tests/config.test.ts and the e2e assertions, not read directly."
+          },
+          {
+            "filePath": "src/lib/server/docs.ts",
+            "reason": "Not a target file. The one {@html} sink in the repo; I confirmed by grep that it is build-time-only and fed from repo-owned Markdown, and relied on the brief's stated mitigations (raw HTML escaped, link schemes restricted) instead of reading the escaping and link-resolution code line by line."
+          }
+        ],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": [\n    {\n      \"filePath\": \"src/lib/server/stt/service.ts\",\n      \"reason\": \"Not a target file, but analyzed as a dependency. One hypothesis was left unresolved by choice: whether countParts()'s boundary regex can diverge from Bun's own multipart boundary parsing (e.g. duplicate boundary params, backslash-escaped quoted boundaries), which would silently bypass the MAX_FORM_PARTS check. I could not confirm or refute it from source because bun-boss and adapter-bun are not installed in node_modules, and I chose not to empirically probe Bun's parser given the static-analysis-only instruction. Reported as not-filed rather than filed, at the cost of a possible false negative.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/stt/queue.ts\",\n      \"reason\": \"Not a target file, analyzed as a dependency. The bun-boss@0.5.1 package is absent from node_modules, so I could not verify the default batchSize for boss.work() (the handler destructures only the first job of a batch, `async ([job]) => ...`, which would silently drop jobs if batching defaults above 1), nor the exact semantics of expireInSeconds / retentionSeconds / deleteAfterSeconds. I dropped the batching hypothesis on the indirect evidence that tests/queue.test.ts exercises concurrency, rather than on direct verification.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/stt/address.ts\",\n      \"reason\": \"Not a target file, analyzed as a dependency. @sveltejs/adapter-bun is not installed, so adapter-bun's getClientAddress / XFF_DEPTH implementation was reasoned about from the SvelteKit node-adapter convention plus the error string pinned in tests/config.test.ts and the e2e assertions, not read directly.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/docs.ts\",\n      \"reason\": \"Not a target file. The one {@html} sink in the repo; I confirmed by grep that it is build-time-only and fed from repo-owned Markdown, and relied on the brief's stated mitigations (raw HTML "
+      }
+    }
+  ],
+  "status": "analyzed",
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T04:44:18+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:33:02.267Z"
+  }
+}

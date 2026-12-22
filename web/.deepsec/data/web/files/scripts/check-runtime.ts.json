@@ -1,0 +1,76 @@
+{
+  "filePath": "scripts/check-runtime.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "onnx-inference-session",
+      "lineNumbers": [
+        50
+      ],
+      "snippet": " */\nasync function run(): Promise<string> {\n\tconst ort = await import('onnxruntime-node');\n\tconst session = await ort.InferenceSession.create(MODEL, { executionProviders: ['cpu'], logSeverityLevel: 3 });\n\ttry {",
+      "matchedPattern": "ONNX Runtime loaded at run time"
+    },
+    {
+      "vulnSlug": "onnx-inference-session",
+      "lineNumbers": [
+        51
+      ],
+      "snippet": "async function run(): Promise<string> {\n\tconst ort = await import('onnxruntime-node');\n\tconst session = await ort.InferenceSession.create(MODEL, { executionProviders: ['cpu'], logSeverityLevel: 3 });\n\ttry {\n\t\tconst { y } = await session.run({ x: new ort.Tensor('float32', Float32Array.of(1.5, -2), [2]) });",
+      "matchedPattern": "model session created"
+    },
+    {
+      "vulnSlug": "onnx-inference-session",
+      "lineNumbers": [
+        53
+      ],
+      "snippet": "\tconst session = await ort.InferenceSession.create(MODEL, { executionProviders: ['cpu'], logSeverityLevel: 3 });\n\ttry {\n\t\tconst { y } = await session.run({ x: new ort.Tensor('float32', Float32Array.of(1.5, -2), [2]) });\n\t\tconst answer = Array.from(y.data as Float32Array);\n\t\tif (answer.length !== 2 || answer[0] !== 3 || answer[1] !== -4) {",
+      "matchedPattern": "tensor fed to the model"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.313Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "9192cd4e9800805d47edff04ccd7dfafa5e7e879f93238b564e41cacd6c845da",
+  "findings": [],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:23:54.524Z",
+      "durationMs": 82973.6,
+      "durationApiMs": 82035,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "655b0c69-bd5b-47ca-865d-17878f96d24c",
+      "findingCount": 0,
+      "numTurns": 3,
+      "phase": "process",
+      "costUsd": 0.38522729999999994,
+      "usage": {
+        "inputTokens": 2.8,
+        "outputTokens": 5755,
+        "cacheReadInputTokens": 101147,
+        "cacheCreationInputTokens": 19061.2
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": []\n}\n```"
+      }
+    }
+  ],
+  "status": "analyzed",
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T05:23:58+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:23:54.662Z"
+  }
+}

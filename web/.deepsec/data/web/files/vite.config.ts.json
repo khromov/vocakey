@@ -1,0 +1,49 @@
+{
+  "filePath": "vite.config.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "insecure-crypto",
+      "lineNumbers": [
+        102,
+        121,
+        139
+      ],
+      "snippet": "\t\t},\n\t\trenderChunk(code, chunk) {\n\t\t\tif (!worker || !code.includes(WORKER_PATH)) return null;\n\t\t\tconst from = path.posix.dirname(chunk.fileName);\n\t\t\tconst to = path.posix.relative(from, this.getFileName(worker));",
+      "matchedPattern": "weak cipher algorithm"
+    },
+    {
+      "vulnSlug": "process-env-access",
+      "lineNumbers": [
+        11
+      ],
+      "snippet": "// BASE_PATH (/prefix) builds it for a host that serves it under a path instead.\nconst base = (process.env.BASE_PATH ?? '') as '' | `/${string}`;\n",
+      "matchedPattern": "process.env.BASE_PATH"
+    },
+    {
+      "vulnSlug": "crypto-usage",
+      "lineNumbers": [
+        1,
+        44
+      ],
+      "snippet": "import { createHash } from 'node:crypto';\nimport { readFileSync } from 'node:fs';\nimport path from 'node:path';",
+      "matchedPattern": "Node crypto import, Node crypto.create*"
+    },
+    {
+      "vulnSlug": "esp-serial-watchdog-reset",
+      "lineNumbers": [
+        35,
+        57,
+        58
+      ],
+      "snippet": "const FLASH_JS = /[\\\\/]esp-web-tools[\\\\/]dist[\\\\/]flash\\.js$/;\nconst INSTALL_RESET = fileURLToPath(new URL('./src/lib/install-reset.ts', import.meta.url));\nconst SUCCESS_RESET = `    await hardResetDevice(transport, esploader);\n    console.log(\"DISCONNECT\");`;\n",
+      "matchedPattern": "post-install reset swap"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.312Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "0e54e120a832ebff1ecabb811a9930738276f268ab8945182e76177d8bb0e039",
+  "findings": [],
+  "analysisHistory": [],
+  "status": "error"
+}

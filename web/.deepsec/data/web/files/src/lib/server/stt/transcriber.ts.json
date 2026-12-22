@@ -1,0 +1,107 @@
+{
+  "filePath": "src/lib/server/stt/transcriber.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "insecure-crypto",
+      "lineNumbers": [
+        22,
+        83
+      ],
+      "snippet": " * The style asked of the model. Its default, \"verbatim\", writes fillers and repeated words as they were spoken\n * (\"uh\", \"or, or\"); \"clean\" leaves them out, and Cohere's model card recommends it for dictation, which is what a\n * VocaKey does: the text is typed. On twenty recordings from a device the two modes differed on six, each time by\n * such words alone.\n */",
+      "matchedPattern": "weak cipher algorithm"
+    },
+    {
+      "vulnSlug": "onnx-inference-session",
+      "lineNumbers": [
+        13
+      ],
+      "snippet": "import fs from 'node:fs';\nimport path from 'node:path';\nimport * as ort from 'onnxruntime-node';\nimport { joinTexts, splitAudio } from './chunks.ts';\nimport { logMel, MELS } from './features.ts';",
+      "matchedPattern": "ONNX Runtime import"
+    },
+    {
+      "vulnSlug": "onnx-inference-session",
+      "lineNumbers": [
+        77,
+        78
+      ],
+      "snippet": "\t\tconst vocabulary = new Vocabulary(fs.readFileSync(path.join(modelDir, 'tokenizer.json'), 'utf8'));\n\t\t// From a path, so that ONNX Runtime finds each graph's weights beside it (<name>.data).\n\t\tconst encoder = await ort.InferenceSession.create(path.join(modelDir, 'encoder.onnx'), session);\n\t\tconst decoder = await ort.InferenceSession.create(path.join(modelDir, 'decoder.onnx'), session);\n\t\treturn new Transcriber(encoder, decoder, vocabulary, mode);",
+      "matchedPattern": "model session created"
+    },
+    {
+      "vulnSlug": "onnx-inference-session",
+      "lineNumbers": [
+        107,
+        112,
+        126,
+        128,
+        129
+      ],
+      "snippet": "\t\tgiveUp();\n\t\tconst { data, frames } = logMel(pcm);\n\t\tconst encoded = await this.encoder.run({ features: new ort.Tensor('float32', data, [1, frames, MELS]) }, [\n\t\t\t'cross_k',\n\t\t\t'cross_v'",
+      "matchedPattern": "tensor fed to the model"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.313Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "aa4b4902a829bb9047bd83e2ddef91e1c63fdf92b19f92cdced7c685f0bfc686",
+  "findings": [],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:33:02.269Z",
+      "durationMs": 192926.2,
+      "durationApiMs": 174049.6,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "09b25e99-fdc6-4b08-8b0b-6497dd568fa9",
+      "findingCount": 0,
+      "numTurns": 7.6,
+      "phase": "process",
+      "costUsd": 0.8921471599999998,
+      "usage": {
+        "inputTokens": 6.8,
+        "outputTokens": 12657.4,
+        "cacheReadInputTokens": 429575,
+        "cacheCreationInputTokens": 36073.8
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [
+          {
+            "filePath": "src/lib/server/stt/service.ts",
+            "reason": "Not a target file, but analyzed as a dependency. One hypothesis was left unresolved by choice: whether countParts()'s boundary regex can diverge from Bun's own multipart boundary parsing (e.g. duplicate boundary params, backslash-escaped quoted boundaries), which would silently bypass the MAX_FORM_PARTS check. I could not confirm or refute it from source because bun-boss and adapter-bun are not installed in node_modules, and I chose not to empirically probe Bun's parser given the static-analysis-only instruction. Reported as not-filed rather than filed, at the cost of a possible false negative."
+          },
+          {
+            "filePath": "src/lib/server/stt/queue.ts",
+            "reason": "Not a target file, analyzed as a dependency. The bun-boss@0.5.1 package is absent from node_modules, so I could not verify the default batchSize for boss.work() (the handler destructures only the first job of a batch, `async ([job]) => ...`, which would silently drop jobs if batching defaults above 1), nor the exact semantics of expireInSeconds / retentionSeconds / deleteAfterSeconds. I dropped the batching hypothesis on the indirect evidence that tests/queue.test.ts exercises concurrency, rather than on direct verification."
+          },
+          {
+            "filePath": "src/lib/server/stt/address.ts",
+            "reason": "Not a target file, analyzed as a dependency. @sveltejs/adapter-bun is not installed, so adapter-bun's getClientAddress / XFF_DEPTH implementation was reasoned about from the SvelteKit node-adapter convention plus the error string pinned in tests/config.test.ts and the e2e assertions, not read directly."
+          },
+          {
+            "filePath": "src/lib/server/docs.ts",
+            "reason": "Not a target file. The one {@html} sink in the repo; I confirmed by grep that it is build-time-only and fed from repo-owned Markdown, and relied on the brief's stated mitigations (raw HTML escaped, link schemes restricted) instead of reading the escaping and link-resolution code line by line."
+          }
+        ],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": [\n    {\n      \"filePath\": \"src/lib/server/stt/service.ts\",\n      \"reason\": \"Not a target file, but analyzed as a dependency. One hypothesis was left unresolved by choice: whether countParts()'s boundary regex can diverge from Bun's own multipart boundary parsing (e.g. duplicate boundary params, backslash-escaped quoted boundaries), which would silently bypass the MAX_FORM_PARTS check. I could not confirm or refute it from source because bun-boss and adapter-bun are not installed in node_modules, and I chose not to empirically probe Bun's parser given the static-analysis-only instruction. Reported as not-filed rather than filed, at the cost of a possible false negative.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/stt/queue.ts\",\n      \"reason\": \"Not a target file, analyzed as a dependency. The bun-boss@0.5.1 package is absent from node_modules, so I could not verify the default batchSize for boss.work() (the handler destructures only the first job of a batch, `async ([job]) => ...`, which would silently drop jobs if batching defaults above 1), nor the exact semantics of expireInSeconds / retentionSeconds / deleteAfterSeconds. I dropped the batching hypothesis on the indirect evidence that tests/queue.test.ts exercises concurrency, rather than on direct verification.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/stt/address.ts\",\n      \"reason\": \"Not a target file, analyzed as a dependency. @sveltejs/adapter-bun is not installed, so adapter-bun's getClientAddress / XFF_DEPTH implementation was reasoned about from the SvelteKit node-adapter convention plus the error string pinned in tests/config.test.ts and the e2e assertions, not read directly.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/docs.ts\",\n      \"reason\": \"Not a target file. The one {@html} sink in the repo; I confirmed by grep that it is build-time-only and fed from repo-owned Markdown, and relied on the brief's stated mitigations (raw HTML "
+      }
+    }
+  ],
+  "status": "analyzed",
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T03:11:00+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:33:02.305Z"
+  }
+}

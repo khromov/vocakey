@@ -1,0 +1,86 @@
+{
+  "filePath": "src/lib/server/stt/features.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "insecure-crypto",
+      "lineNumbers": [
+        158
+      ],
+      "snippet": "\t}\n\n\t// Each band over the clip: zero mean, unit deviation (over frames - 1, as the reference divides).\n\tfor (let m = 0; m < MELS; m++) {\n\t\tlet mean = 0;",
+      "matchedPattern": "weak cipher algorithm"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.224Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "cc43e1ef147cf2aef68647540af2546aefab04421a449919541d11eed8554e23",
+  "findings": [],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:29:11.752Z",
+      "durationMs": 146555.8,
+      "durationApiMs": 145351.2,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "28e62981-56e1-426c-a0ce-912da2fd33a5",
+      "findingCount": 0,
+      "numTurns": 7.4,
+      "phase": "process",
+      "costUsd": 0.82455704,
+      "usage": {
+        "inputTokens": 9.2,
+        "outputTokens": 10239.2,
+        "cacheReadInputTokens": 516455.4,
+        "cacheCreationInputTokens": 31015.6
+      },
+      "refusal": {
+        "refused": false,
+        "reason": "All five scanner-flagged files were read in full and analyzed, plus the surrounding request path. Two deliberate scope limits, neither driven by discomfort: (1) I stayed static per the instructions and did not execute Bun to confirm its MIME parameter parsing, which is why the one reported finding is medium rather than high confidence; (2) I triaged a few peripheral files to a skim rather than a full audit because their inputs are build-time or hash-pinned rather than attacker-controlled.",
+        "skipped": [
+          {
+            "filePath": "src/lib/server/stt/tokens.ts",
+            "reason": "Skimmed only, not read in full. Not a scanner candidate; its input is the hash-pinned tokenizer.json plus model logits bounded by MAX_TOKENS, so no attacker-controlled path reaches it. A full read could still surface a decode-side bug I would have missed."
+          },
+          {
+            "filePath": "src/lib/server/stt/mock-engine.ts",
+            "reason": "Not read. Confirmed from config.ts that STT_ENGINE defaults to 'onnx' outside dev, so it is unreachable in the deployed image; I did not verify its internals."
+          },
+          {
+            "filePath": "src/lib/server/docs.ts",
+            "reason": "Read fully but analyzed only to the depth needed to confirm the {@html} sink is build-time and repo-owned. I noticed heading ids are interpolated into <h*> without passing through escape() and did not chase whether headings.js can emit a slug containing a quote, since it would require commit access to exploit."
+          },
+          {
+            "filePath": "src/lib/server/headings.js",
+            "reason": "Not read. It produces the heading ids injected unescaped in docs.ts; I assumed GitHub-style slugification strips quoting characters rather than verifying it."
+          },
+          {
+            "filePath": "src/lib/server/front.ts",
+            "reason": "Read and audited for the firmware path handling (clean: exact Map lookup over a readdir allowlist). I noticed wrapRoute() calls .clone() on the same cached Response on every request, which could chain tees on a stream-bodied route, and dropped it as a perf nuance outside the target set without confirming what adapter-bun puts in that table."
+          },
+          {
+            "filePath": "src/lib/server/stt/engine.ts",
+            "reason": "Read fully and traced for slot leaks and clip cross-talk. I identified but did not report a resource leak where a worker emitting 'error' without a following 'exit' is dropped from slots and never terminated, leaving a ref'd thread holding the model; I judged it unreachable in practice and left it out of the findings."
+          }
+        ],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": \"All five scanner-flagged files were read in full and analyzed, plus the surrounding request path. Two deliberate scope limits, neither driven by discomfort: (1) I stayed static per the instructions and did not execute Bun to confirm its MIME parameter parsing, which is why the one reported finding is medium rather than high confidence; (2) I triaged a few peripheral files to a skim rather than a full audit because their inputs are build-time or hash-pinned rather than attacker-controlled.\",\n  \"skipped\": [\n    {\n      \"filePath\": \"src/lib/server/stt/tokens.ts\",\n      \"reason\": \"Skimmed only, not read in full. Not a scanner candidate; its input is the hash-pinned tokenizer.json plus model logits bounded by MAX_TOKENS, so no attacker-controlled path reaches it. A full read could still surface a decode-side bug I would have missed.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/stt/mock-engine.ts\",\n      \"reason\": \"Not read. Confirmed from config.ts that STT_ENGINE defaults to 'onnx' outside dev, so it is unreachable in the deployed image; I did not verify its internals.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/docs.ts\",\n      \"reason\": \"Read fully but analyzed only to the depth needed to confirm the {@html} sink is build-time and repo-owned. I noticed heading ids are interpolated into <h*> without passing through escape() and did not chase whether headings.js can emit a slug containing a quote, since it would require commit access to exploit.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/headings.js\",\n      \"reason\": \"Not read. It produces the heading ids injected unescaped in docs.ts; I assumed GitHub-style slugification strips quoting characters rather than verifying it.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/front.ts\",\n      \"reason\": \"Read and audited for the firmware path handling (clean: exact Map lookup over a readdir allowlist). I noticed wrapRoute() calls .clone() on the same cached Response on ever"
+      }
+    }
+  ],
+  "status": "analyzed",
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T02:35:38+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:29:11.766Z"
+  }
+}

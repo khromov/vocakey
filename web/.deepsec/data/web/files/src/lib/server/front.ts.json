@@ -1,0 +1,188 @@
+{
+  "filePath": "src/lib/server/front.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "spread-operator-injection",
+      "lineNumbers": [
+        138
+      ],
+      "snippet": "\tconst weights = new Map<string, number>();\n\tfor (const part of accept.toLowerCase().split(',')) {\n\t\tconst [coding, ...params] = part.split(';');\n\t\tlet weight = 1;\n\t\tfor (const param of params) {",
+      "matchedPattern": "Spread of params/query"
+    },
+    {
+      "vulnSlug": "js-bun-serve",
+      "lineNumbers": [
+        159,
+        166,
+        174,
+        175,
+        206,
+        207
+      ],
+      "snippet": "/** Whether the client's copy is still good: If-None-Match before If-Modified-Since. */\nfunction fresh(request: Request, etag: string, mtime: number): boolean {\n\tconst match = request.headers.get('if-none-match');\n\tif (match !== null) {\n\t\treturn match.split(',').some((value) => {",
+      "matchedPattern": "request.* accessor"
+    },
+    {
+      "vulnSlug": "bun-serve-front-wrapper",
+      "lineNumbers": [
+        193
+      ],
+      "snippet": "\n/** The options Bun.serve gets, with the front around the adapter's. */\nexport function front<T extends ServeOptions>(options: T, { base, firmwareDir }: FrontOptions): T {\n\tconst firmware = readFirmware(firmwareDir);\n\tconst prefix = `${base}/firmware/`;",
+      "matchedPattern": "front() over the adapter's serve options"
+    },
+    {
+      "vulnSlug": "bun-serve-front-wrapper",
+      "lineNumbers": [
+        67,
+        101,
+        134,
+        170
+      ],
+      "snippet": "\n/** One entry of the adapter's table, with finish() on what it answers. */\nfunction wrapRoute(route: unknown): unknown {\n\tif (typeof route === 'function') {\n\t\treturn (request: Request, server: unknown) => finishLater((route as Handler)(request, server));",
+      "matchedPattern": "route wrapper / firmware file serving"
+    },
+    {
+      "vulnSlug": "bun-serve-front-wrapper",
+      "lineNumbers": [
+        211
+      ],
+      "snippet": "\t\t\t\tlet name = pathname.slice(prefix.length);\n\t\t\t\ttry {\n\t\t\t\t\tname = decodeURIComponent(name);\n\t\t\t\t} catch {\n\t\t\t\t\t// looked up as sent",
+      "matchedPattern": "request path decoded into a file name"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.307Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "0e8ef4b96f75eff167df96af01576da55a0bdc261c473d1eab1af7db37533f4c",
+  "findings": [
+    {
+      "findingId": "finding_2d291ddd97928d85",
+      "severity": "BUG",
+      "vulnSlug": "other-stale-cache-validator",
+      "title": "Firmware ETag and Last-Modified are frozen at startup while the bytes are read at send time",
+      "description": "readFirmware() computes the content hash once (line 115) and stores lastModified/mtime from the startup stat (lines 125-126), but Variant.file is Bun.file(path) (line 122) — a lazy path handle whose bytes are read when the response is streamed (line 189). Metadata and payload can therefore diverge: if a firmware file is replaced while the server runs, the server sends the NEW bytes under the OLD ETag and Last-Modified, and fresh() (line 187) answers 304 to any client still holding the old tag, so that client keeps the stale firmware indefinitely. Content-Length is not affected (Bun derives it from the file at send time), which makes the mismatch harder to notice. This contradicts the module's own stated contract ('as it is when the server starts', line 14) — it actually implements 'metadata as at start, bytes as at send'. For the device this is the mismatched-part hazard in the threat model: a bootloader or partition table out of step with the app can brick the board or move NVS, which holds the owner's Wi-Fi password and API key. NOT reachable in the deployed image: the firmware is baked in at Dockerfile lines 44-52 and every release is a new container. It is reachable for anyone running `bun ./build` over a firmware folder refreshed in place, which is the tools/release.sh workflow.",
+      "lineNumbers": [
+        115,
+        122,
+        125,
+        126,
+        187,
+        189
+      ],
+      "recommendation": "Either read each file into memory at startup and serve the buffer, so the bytes and the validator cannot diverge (the four parts plus copies are only a few MB), or stat each file per request and compare size/mtimeMs against the snapshot, re-reading or failing on a mismatch.",
+      "confidence": "high",
+      "producedByRunId": "20261214131642-06229fb0126ddaf7",
+      "revalidation": {
+        "verdict": "true-positive",
+        "reasoning": "The mechanism is real and I verified it line by line. readFirmware() hashes the bytes once at startup with `fs.readFileSync(file)` (line 115) and snapshots `lastModified`/`mtime` from the startup `fs.statSync` (lines 125-126), but stores `Bun.file(file)` (line 122) — a lazy, path-backed handle, not the bytes. serveFirmware() passes that handle to `new Response(variant.file, {headers})` (line 189), so Bun opens and streams the file at send time, while `etag` and `last-modified` come from the frozen snapshot, and `fresh()` (line 187) answers 304 against the stale tag. That genuinely contradicts the module's own stated contract at line 14 ('as it is when the server starts'): it is metadata-at-start, bytes-at-send. Two corrections to the finding's reachability analysis, both of which narrow it further. First, its 'NOT reachable in the deployed image' caveat is right and I confirmed why: the Dockerfile bakes the parts in with `COPY build build`, runs scripts/compress.ts at image-build time, and every release is a new container, so build/client/firmware/ is immutable for the life of the process. Second, the one scenario it does claim is reachable is wrong — tools/release.sh writes into web/static/firmware/ (its own header says so), a source folder that only reaches build/client/ through a full `bun run build`, which recreates build/ and implies a server restart. So the stale-validator window only opens if someone hand-copies parts into build/client/firmware/ underneath an already-running `bun ./build`. There is no untrusted party anywhere in this path and no attack to describe; I am recording it as a confirmed correctness defect at the lowest severity, not a security issue. The suggested fix (read the four parts into memory at startup, or re-stat per request and compare against the snapshot) would make the module match its documented contract.",
+        "adjustedSeverity": "BUG",
+        "revalidatedAt": "2026-12-14T14:00:59.523Z",
+        "runId": "20261214134742-0f571c2763391926",
+        "model": "claude-opus-5"
+      }
+    },
+    {
+      "findingId": "finding_8ea5f5bb6826fe50",
+      "severity": "BUG",
+      "vulnSlug": "other-startup-failure",
+      "title": "readFirmware() guards readdir but not stat/read, so one odd directory entry stops the whole server",
+      "description": "Only fs.readdirSync is inside the try/catch (lines 104-108), which deliberately degrades a missing firmware folder to 'no firmware, site still serves'. fs.statSync (line 113) and fs.readFileSync (line 115) are not guarded. A dangling symlink, a file removed between the readdir and the stat, or an entry the process cannot read throws out of readFirmware(), out of front() (line 194), out of the Bun.serve wrapper installed by instrumentation.server.ts, and Bun.serve is never called — the ENTIRE site fails to boot, not just the firmware. The blast radius is strictly worse than the case the code already handles defensively, which shows the resilience was intended. Secondary note: statSync follows symlinks, so anything symlinked into the folder is hashed and served under its link name; not externally reachable, since the folder is built by CI, but worth knowing given the name allowlist is the only other gate.",
+      "lineNumbers": [
+        104,
+        113,
+        115
+      ],
+      "recommendation": "Wrap the per-entry body (lines 112-127) in try/catch and `continue` on failure, logging the skipped name so a bad entry is visible but not fatal. Consider fs.lstatSync to skip symlinks outright.",
+      "confidence": "high",
+      "producedByRunId": "20261214131642-06229fb0126ddaf7",
+      "revalidation": {
+        "verdict": "true-positive",
+        "reasoning": "The asymmetry and the blast radius both check out. In readFirmware() only `fs.readdirSync` sits inside the try/catch (lines 104-108), which deliberately degrades a missing firmware folder to an empty map — the FrontOptions doc at line 35 even says 'It may be missing'. The per-entry `fs.statSync(file)` (line 113) and `fs.readFileSync(file)` (line 115) are unguarded, and statSync without `throwIfNoEntry:false` throws on ENOENT, so a dangling symlink, an entry unlinked between the readdir and the stat, or an unreadable entry throws. I traced the propagation: readFirmware is called from front() at line 194, front() is invoked inline as the argument to the wrapped `serve(...)` in src/instrumentation.server.ts, and adapter-bun's bundled runtime calls `const server = Bun.serve(options)` at module top level with no try/catch (confirmed in the cached @sveltejs/adapter-bun@1.0.3 src/index.js:58). So the throw escapes module evaluation and the whole site fails to boot — strictly worse than the missing-folder case the code already defends against, which is what makes this a defect rather than a style note. The statSync-follows-symlinks remark is also accurate. Reachability is effectively nil: build/client/firmware/ is produced by tools/web_firmware.py assemble plus scripts/compress.ts inside the image build, contains only the four .bin parts and their .gz/.br copies (and the .gz/.br names are filtered out by the line-111 regex check before any stat), and the server runs as root over root-owned files. No attacker can place an entry there. Confirmed as a real robustness gap with no exploit path; the suggested per-entry try/catch with `continue` (and lstatSync to skip symlinks) is the right fix.",
+        "adjustedSeverity": "BUG",
+        "revalidatedAt": "2026-12-14T14:00:59.523Z",
+        "runId": "20261214134742-0f571c2763391926",
+        "model": "claude-opus-5"
+      }
+    }
+  ],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:45:19.434Z",
+      "durationMs": 342292.4,
+      "durationApiMs": 609967.4,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "9b12f017-177d-46c2-88a5-bc0d749bb04d",
+      "findingCount": 2,
+      "numTurns": 2,
+      "phase": "process",
+      "costUsd": 3.2581673700000002,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 3648.4,
+        "cacheReadInputTokens": 459324.6,
+        "cacheCreationInputTokens": 4094.4
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": []\n}\n```"
+      }
+    },
+    {
+      "runId": "20261214134742-0f571c2763391926",
+      "investigatedAt": "2026-12-14T14:00:59.524Z",
+      "durationMs": 260964.33333333334,
+      "durationApiMs": 247764.66666666666,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "3d72de35-1716-4407-9f9d-0bb7112fff67",
+      "findingCount": 2,
+      "numTurns": 20.666666666666668,
+      "phase": "revalidate",
+      "costUsd": 2.1677342333333334,
+      "usage": {
+        "inputTokens": 39.333333333333336,
+        "outputTokens": 17177.666666666668,
+        "cacheReadInputTokens": 2378948,
+        "cacheCreationInputTokens": 54830
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [
+          {
+            "filePath": "node_modules/@sveltejs/adapter-bun/index.js",
+            "reason": "Not installed in the local checkout (node_modules is stale, dated before the adapter-bun switch). Fetching it from registry.npmjs.org was blocked by the sandbox network policy, so I read the package from Bun's install cache at ~/.bun/install/cache/@sveltejs/adapter-bun@1.0.3@@@1 instead. That gave the decisive evidence for F2 (the bare generateServerInstance call), so nothing was left unresolved."
+          },
+          {
+            "filePath": "src/lib/server/docs.ts",
+            "reason": "Fully read and analyzed statically, but per the task's static-analysis-only constraint I did not execute marked against the F1 payload to confirm it empirically. The verdict rests on reading marked 18.3.0's tokenizer, renderer and use() merge directly; I consider the chain confirmed, but it is source-derived rather than observed."
+          }
+        ],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": [\n    {\n      \"filePath\": \"node_modules/@sveltejs/adapter-bun/index.js\",\n      \"reason\": \"Not installed in the local checkout (node_modules is stale, dated before the adapter-bun switch). Fetching it from registry.npmjs.org was blocked by the sandbox network policy, so I read the package from Bun's install cache at ~/.bun/install/cache/@sveltejs/adapter-bun@1.0.3@@@1 instead. That gave the decisive evidence for F2 (the bare generateServerInstance call), so nothing was left unresolved.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/docs.ts\",\n      \"reason\": \"Fully read and analyzed statically, but per the task's static-analysis-only constraint I did not execute marked against the F1 payload to confirm it empirically. The verdict rests on reading marked 18.3.0's tokenizer, renderer and use() merge directly; I consider the chain confirmed, but it is source-derived rather than observed.\"\n    }\n  ]\n}\n```"
+      }
+    }
+  ],
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T04:52:12+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T14:00:59.593Z"
+  },
+  "status": "analyzed"
+}

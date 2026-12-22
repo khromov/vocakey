@@ -1,0 +1,63 @@
+{
+  "batchIndex": 3,
+  "label": "initial",
+  "timestamp": "2026-12-14T13:55:54.734Z",
+  "files": [
+    "src/routes/v1/audio/transcriptions/+server.ts",
+    "src/lib/stage/stage.ts"
+  ],
+  "requested": [
+    {
+      "findingId": "finding_0f4b7dde9d87dbc2",
+      "filePath": "src/routes/v1/audio/transcriptions/+server.ts",
+      "title": "The route's own 503 answers without draining the upload, so an uploading device sees a reset connection instead of the status",
+      "alias": "F1"
+    },
+    {
+      "findingId": "finding_f07ccdc60fd56cfe",
+      "filePath": "src/lib/stage/stage.ts",
+      "title": "Wake path has no timeout fallback: a missed webglcontextrestored leaves the stage permanently blank",
+      "alias": "F2"
+    }
+  ],
+  "rawResponses": [
+    {
+      "kind": "initial",
+      "rawText": "I have completed my investigation. Here are my verdicts.\n\n```json\n[\n  {\n    \"findingId\": \"F1\",\n    \"verdict\": \"false-positive\",\n    \"reasoning\": \"The code gap is literally present — the route returns `notReady().response()` without `drain()` — but the branch is unreachable while the server can receive a request, so the described failure (devices mid-upload getting a TCP reset / nginx 502 during a CapRover deploy) cannot occur. Two mitigations close it. (1) Startup: `sttService()` is backed by `globalThis[Symbol.for('vocakey.stt')]`, set synchronously by `startStt()` inside the `init` hook; adapter-bun's generated entry (`@sveltejs/adapter-bun@1.0.3/src/handler.js`) performs `await server.init({...})` as a **top-level await**, and `src/index.js` only calls `Bun.serve(options)` after importing that module, so SvelteKit's `instance.js:init()` (which awaits `module.init()`) has run and `startStt()` has stored the slot before the listener exists. If `sttSettings()` throws, the TLA rejects and the server never listens at all. (2) Shutdown: the finding's own premise defeats it — `stopStt()` deletes `slot[KEY]` only at the *end* of the async IIFE, so for the entire duration of the stop `sttService()` still returns the (stopping) service, and `handle()` → `#respond()` returns the drain-backed `notReady()`/`busy()` 503 exactly as `tests/service.test.ts` covers. Meanwhile adapter-bun registers its own `process.on('SIGTERM', …)` *after* hooks.server.ts's `process.once('SIGTERM', …)`, so in the same signal dispatch it synchronously calls `server.stop()`, closing the listening socket microseconds after `stopStt()` begins — whereas `stopStt()` cannot finish for milliseconds at minimum (`engine.close()` posts a `{type:'stop'}` message to each worker and awaits the `stopped` reply, then `worker.terminate()`, then `await running.booting` and `await this.#queue?.stop()` on bun-boss/SQLite). The only residual window is a request already inside SvelteKit's pipeline at SIGTERM that reaches the route export *after* the full stop completed — which would require the worker round-trip and queue teardown to finish inside the sub-millisecond gap between `handler()` and the POST export. That is not the deploy-window scenario the finding asserts. A defensive drain here would be harmless, but there is no reachable defect.\",\n    \"adjustedSeverity\": \"BUG\"\n  },\n  {\n    \"findingId\": \"F2\",\n    \"verdict\": \"true-positive\",\n    \"reasoning\": \"Every mechanical claim checks out against the current file (clean tree, on `main`, no fix applied). `sleep()` (L430-438) sets `asleep = true`, `shown = false`, strips `is-shown` (CSS `opacity: 0` in DeviceStage.svelte) and calls `renderer.forceContextLoss()`. `wake()` (L441-445) latches `waking = true` and calls `renderer.forceContextRestore()`; the guard `if (!asleep || waking || destroyed) return` means no later `nearIo` intersection can retry. The *only* code that ever clears `asleep`/`waking` is `onRestored()` (L376-385), bound solely to `webglcontextrestored`. `render()` early-returns on `asleep` (L607), so the canvas stays at opacity 0 forever, and `DeviceStage.svelte` only sets `fallback = true` when `createStage()` returns null or throws during `onMount` — never after a successful start — while `+page.svelte` destroys `DevicePlaceholder` via `setTimeout(() => (placeholderGone = true), 600)`. So the end state is exactly as described: permanent empty space where the device was. The trigger is genuinely possible, not hypothetical. In three.js 0.187 both `forceContextLoss()` and `forceContextRestore()` are no-ops when `WEBGL_lose_context` is absent, which alone would wedge the stage deterministically. More importantly, for a *synthetic* loss both Blink and WebKit explicitly refuse to retry: `MaybeRestoreContext()` retries on a 1 s timer only when `context_lost_mode_ == kRealLostContext`, and for a synthetic loss it just synthesizes `GL_INVALID_OPERATION` and gives up — so a GPU-process crash, driver TDR, GPU blocklisting or a GPU switch while the stage is asleep means no `webglcontextrestored` ever arrives and no browser-level retry either. This is the exact asymmetry the author already guarded on the start path with `START_WAIT_MS` (L129, 'a driver that never answers'); a real context loss while *awake* self-heals through the browser's own retry, so the asleep path is the one place with no net at either layer. The sleep/wake cycle is on a routine user path: the sticky 100svh stage goes more than a viewport above once the reader reaches `<InstallSection />`, `nearIo` (rootMargin `100% 0px`) reports not-near, and `SLEEP_AFTER_MS` fires after 15 s. Probability is low and the impact is a decorative canvas only (no untrusted input, no security surface), so BUG is the right severity, but it is a real unrecoverable defect, not a style preference. The recommended fix (arm a timer after `forceContextRestore()`, clear `waking` on timeout to allow a retry, clear it in `onRestored()`/`destroy()`, and fall back to `runFallback` after N failures) is sound.\"\n  }\n]\n```",
+      "parsedCount": 2
+    }
+  ],
+  "repairAttempts": 0,
+  "parsedVerdicts": [
+    {
+      "findingId": "F1",
+      "verdict": "false-positive",
+      "reasoning": "The code gap is literally present — the route returns `notReady().response()` without `drain()` — but the branch is unreachable while the server can receive a request, so the described failure (devices mid-upload getting a TCP reset / nginx 502 during a CapRover deploy) cannot occur. Two mitigations close it. (1) Startup: `sttService()` is backed by `globalThis[Symbol.for('vocakey.stt')]`, set synchronously by `startStt()` inside the `init` hook; adapter-bun's generated entry (`@sveltejs/adapter-bun@1.0.3/src/handler.js`) performs `await server.init({...})` as a **top-level await**, and `src/index.js` only calls `Bun.serve(options)` after importing that module, so SvelteKit's `instance.js:init()` (which awaits `module.init()`) has run and `startStt()` has stored the slot before the listener exists. If `sttSettings()` throws, the TLA rejects and the server never listens at all. (2) Shutdown: the finding's own premise defeats it — `stopStt()` deletes `slot[KEY]` only at the *end* of the async IIFE, so for the entire duration of the stop `sttService()` still returns the (stopping) service, and `handle()` → `#respond()` returns the drain-backed `notReady()`/`busy()` 503 exactly as `tests/service.test.ts` covers. Meanwhile adapter-bun registers its own `process.on('SIGTERM', …)` *after* hooks.server.ts's `process.once('SIGTERM', …)`, so in the same signal dispatch it synchronously calls `server.stop()`, closing the listening socket microseconds after `stopStt()` begins — whereas `stopStt()` cannot finish for milliseconds at minimum (`engine.close()` posts a `{type:'stop'}` message to each worker and awaits the `stopped` reply, then `worker.terminate()`, then `await running.booting` and `await this.#queue?.stop()` on bun-boss/SQLite). The only residual window is a request already inside SvelteKit's pipeline at SIGTERM that reaches the route export *after* the full stop completed — which would require the worker round-trip and queue teardown to finish inside the sub-millisecond gap between `handler()` and the POST export. That is not the deploy-window scenario the finding asserts. A defensive drain here would be harmless, but there is no reachable defect.",
+      "adjustedSeverity": "BUG"
+    },
+    {
+      "findingId": "F2",
+      "verdict": "true-positive",
+      "reasoning": "Every mechanical claim checks out against the current file (clean tree, on `main`, no fix applied). `sleep()` (L430-438) sets `asleep = true`, `shown = false`, strips `is-shown` (CSS `opacity: 0` in DeviceStage.svelte) and calls `renderer.forceContextLoss()`. `wake()` (L441-445) latches `waking = true` and calls `renderer.forceContextRestore()`; the guard `if (!asleep || waking || destroyed) return` means no later `nearIo` intersection can retry. The *only* code that ever clears `asleep`/`waking` is `onRestored()` (L376-385), bound solely to `webglcontextrestored`. `render()` early-returns on `asleep` (L607), so the canvas stays at opacity 0 forever, and `DeviceStage.svelte` only sets `fallback = true` when `createStage()` returns null or throws during `onMount` — never after a successful start — while `+page.svelte` destroys `DevicePlaceholder` via `setTimeout(() => (placeholderGone = true), 600)`. So the end state is exactly as described: permanent empty space where the device was. The trigger is genuinely possible, not hypothetical. In three.js 0.187 both `forceContextLoss()` and `forceContextRestore()` are no-ops when `WEBGL_lose_context` is absent, which alone would wedge the stage deterministically. More importantly, for a *synthetic* loss both Blink and WebKit explicitly refuse to retry: `MaybeRestoreContext()` retries on a 1 s timer only when `context_lost_mode_ == kRealLostContext`, and for a synthetic loss it just synthesizes `GL_INVALID_OPERATION` and gives up — so a GPU-process crash, driver TDR, GPU blocklisting or a GPU switch while the stage is asleep means no `webglcontextrestored` ever arrives and no browser-level retry either. This is the exact asymmetry the author already guarded on the start path with `START_WAIT_MS` (L129, 'a driver that never answers'); a real context loss while *awake* self-heals through the browser's own retry, so the asleep path is the one place with no net at either layer. The sleep/wake cycle is on a routine user path: the sticky 100svh stage goes more than a viewport above once the reader reaches `<InstallSection />`, `nearIo` (rootMargin `100% 0px`) reports not-near, and `SLEEP_AFTER_MS` fires after 15 s. Probability is low and the impact is a decorative canvas only (no untrusted input, no security surface), so BUG is the right severity, but it is a real unrecoverable defect, not a style preference. The recommended fix (arm a timer after `forceContextRestore()`, clear `waking` on timeout to allow a retry, clear it in `onRestored()`/`destroy()`, and fall back to `runFallback` after N failures) is sound."
+    }
+  ],
+  "reconciliation": {
+    "matches": [
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F1",
+        "resolvedFindingId": "finding_0f4b7dde9d87dbc2"
+      },
+      {
+        "matchedBy": "finding-id",
+        "returnedFindingId": "F2",
+        "resolvedFindingId": "finding_f07ccdc60fd56cfe"
+      }
+    ],
+    "missingFindingIds": [],
+    "unknownVerdicts": [],
+    "ambiguousVerdicts": []
+  },
+  "persistedCount": 2,
+  "unresolvedFindingIds": []
+}

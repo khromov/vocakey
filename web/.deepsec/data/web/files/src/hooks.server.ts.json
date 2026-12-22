@@ -1,0 +1,153 @@
+{
+  "filePath": "src/hooks.server.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "sveltekit-server-init-hook",
+      "lineNumbers": [
+        9
+      ],
+      "snippet": "import { sttSettings } from '#lib/server/stt/config.ts';\n\nexport const init: ServerInit = () => {\n\tif (building) return;\n\t// A setting that cannot be used throws here, and the server does not start",
+      "matchedPattern": "SvelteKit server init hook"
+    },
+    {
+      "vulnSlug": "sveltekit-server-init-hook",
+      "lineNumbers": [
+        23,
+        24
+      ],
+      "snippet": "if (!building && !dev) {\n\tconst stop = (): void => void stopStt();\n\tprocess.once('SIGTERM', stop);\n\tprocess.once('SIGINT', stop);\n\tprocess.on('sveltekit:shutdown', stop);",
+      "matchedPattern": "termination signal handler"
+    },
+    {
+      "vulnSlug": "sveltekit-server-init-hook",
+      "lineNumbers": [
+        25
+      ],
+      "snippet": "\tprocess.once('SIGTERM', stop);\n\tprocess.once('SIGINT', stop);\n\tprocess.on('sveltekit:shutdown', stop);\n}\n",
+      "matchedPattern": "adapter shutdown event"
+    },
+    {
+      "vulnSlug": "stt-settings-from-env",
+      "lineNumbers": [
+        12
+      ],
+      "snippet": "\tif (building) return;\n\t// A setting that cannot be used throws here, and the server does not start\n\tstartStt(sttSettings(process.env, { dev }));\n};\n",
+      "matchedPattern": "settings taken from the environment"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.308Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "7d30631b9a72d8329aa7a2e55b49ab332c0191fe43fc5c63dbe41dfba682c8e9",
+  "findings": [
+    {
+      "findingId": "finding_cc7dfe6afa01f627",
+      "severity": "BUG",
+      "vulnSlug": "other-unhandled-rejection",
+      "title": "The shutdown handler discards the stop's promise, so any rejection in the teardown aborts the process",
+      "description": "`const stop = (): void => void stopStt();` (line 22) is registered for SIGTERM, SIGINT and sveltekit:shutdown (lines 23-25). `void` attaches no rejection handler. stopStt() (boot.ts:73-83) awaits service.stop(), which awaits three externally-provided teardowns in sequence (service.ts:191-206): engine.close(), the in-flight #starting, then queue.stop() — which is boss.stop({graceful:false}) followed by sql.close() (queue.ts:84-87). Any of those rejecting produces an unhandled rejection, which Bun treats as fatal by default: the process dies with a non-zero code instead of completing the orderly stop, and boot.ts's `delete slot[KEY]` never runs. Note the ordering limits the worst case: engine.close() is awaited BEFORE queue.stop(), so a queue/SQLite rejection lands after the model threads are already down, and only an engine.close() rejection (the less likely source) would kill the process while a worker is mid-model-run — the exact situation the file's own comment says must not happen. I could not verify bun-boss's rejection behaviour: it is not present in node_modules (the tree is stale).",
+      "lineNumbers": [
+        22,
+        23,
+        24,
+        25
+      ],
+      "recommendation": "Attach a handler: `const stop = (): void => { void stopStt().catch((error) => console.error(`stt: the stop failed: ${error}`)); };`. Separately, consider process.on rather than process.once for the signals — stopStt() is already idempotent, and with `once` a second SIGINT during a slow stop falls through to the default disposition and kills the process outright, which is the one thing the surrounding comment rules out.",
+      "confidence": "medium",
+      "producedByRunId": "20261214131642-06229fb0126ddaf7",
+      "revalidation": {
+        "verdict": "true-positive",
+        "reasoning": "Accurate as stated: `const stop = (): void => void stopStt();` (hooks.server.ts L22) is registered on SIGTERM, SIGINT and sveltekit:shutdown (L23-25), and `void` attaches no rejection handler, so anything that rejects inside `stopStt()` becomes an unhandled rejection — fatal by default in Bun — instead of an orderly stop, and boot.ts's `delete slot[KEY]` is skipped. The teardown chain it awaits is real and unguarded: `SttService.#stop()` (service.ts L191-206) awaits `engine?.close()` and then `queue.stop()`, which is `boss.stop({ graceful: false })` followed by `sql.close()` (queue.ts L85-88), neither wrapped. The finding's ordering observation is also correct and is the honest framing of the worst case: `engine.close()` is awaited before `queue.stop()`, so a queue/SQLite rejection lands after the model threads are already down, and only an `engine.close()` rejection would kill the process while a worker is mid-model-run. Its one imprecision is minor — the middle await, `this.#starting?.catch(() => {})` (L203), is already caught and cannot reject, so two of the three steps are at risk, not three. I could not prove a trigger either: `engine.close()` is carefully written (a worker that exits during the stop still resolves the wait via `lost()` → `slot.stopped?.()`), and bun-boss is absent from node_modules so its rejection behaviour is unverifiable here, exactly as the finding admits. That keeps this latent, and the blast radius is confined to shutdown (at worst an ONNX teardown error and a non-zero exit while Docker is killing the container anyway) — BUG is the right level, and the one-line `.catch` is worth adding to a path the file's own comment says must not be cut short.",
+        "adjustedSeverity": "BUG",
+        "revalidatedAt": "2026-12-14T14:04:01.748Z",
+        "runId": "20261214134742-0f571c2763391926",
+        "model": "claude-opus-5"
+      }
+    }
+  ],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:45:19.464Z",
+      "durationMs": 342292.4,
+      "durationApiMs": 609967.4,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "9b12f017-177d-46c2-88a5-bc0d749bb04d",
+      "findingCount": 1,
+      "numTurns": 2,
+      "phase": "process",
+      "costUsd": 3.2581673700000002,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 3648.4,
+        "cacheReadInputTokens": 459324.6,
+        "cacheCreationInputTokens": 4094.4
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": []\n}\n```"
+      }
+    },
+    {
+      "runId": "20261214134742-0f571c2763391926",
+      "investigatedAt": "2026-12-14T14:04:01.750Z",
+      "durationMs": 192202.4,
+      "durationApiMs": 184142.2,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "d2662589-7d80-4790-9506-0b946e4f3b8e",
+      "findingCount": 1,
+      "numTurns": 9,
+      "phase": "revalidate",
+      "costUsd": 1.0084481609999998,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 12490.2,
+        "cacheReadInputTokens": 735647.4,
+        "cacheCreationInputTokens": 32752.2
+      },
+      "refusal": {
+        "refused": false,
+        "reason": "No refusals. All seven findings were analyzed. Two gaps were self-imposed by the task's 'static analysis only / do not reproduce' instruction rather than by discomfort, and both are disclosed in the verdict reasoning.",
+        "skipped": [
+          {
+            "filePath": "src/lib/server/stt/service.ts",
+            "reason": "F2: I did not execute a local Bun snippet to determine whether Bun's Response.formData() extracts the multipart boundary with a naive indexOf('boundary=') scan or a WHATWG-compliant parameter parser, because constructing that input would be reproducing the finding. I attempted to resolve it from upstream source instead: the web-fetch subagent got 404s, and my own curl probes of raw.githubusercontent.com confirmed oven-sh/bun's Zig sources are no longer at src/url.zig, src/bun.js/webcore/body.zig or the other candidate paths I tried; api.github.com code search was blocked by the sandbox network policy. I therefore validated F2 on a different, statically-verifiable input (a leading space after 'boundary=', which the regex cannot match at all) and flagged the finding's own example (a) as possibly non-reproducing."
+          },
+          {
+            "filePath": "src/lib/server/stt/boot.ts",
+            "reason": "F4/F6: I could not inspect bun-boss's boss.stop() or Bun's sql.close() for rejection paths — bun-boss and @sveltejs/adapter-bun are absent from node_modules (the tree is stale; I verified this). So the trigger premise for both findings is unproven rather than fully traced. I also did not empirically confirm Bun's unhandled-rejection-is-fatal default. Both caveats are stated in the verdicts."
+          },
+          {
+            "filePath": "web/build/",
+            "reason": "I tried to use the committed build output as corroboration for F7 but found it stale (a root index.html rather than the adapter-bun client/server/prerendered layout), so I dropped it and relied on reading @sveltejs/kit 3.4.1's runtime source and the Dockerfile instead. No conclusion rests on the stale artifact."
+          }
+        ],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": \"No refusals. All seven findings were analyzed. Two gaps were self-imposed by the task's 'static analysis only / do not reproduce' instruction rather than by discomfort, and both are disclosed in the verdict reasoning.\",\n  \"skipped\": [\n    {\n      \"filePath\": \"src/lib/server/stt/service.ts\",\n      \"reason\": \"F2: I did not execute a local Bun snippet to determine whether Bun's Response.formData() extracts the multipart boundary with a naive indexOf('boundary=') scan or a WHATWG-compliant parameter parser, because constructing that input would be reproducing the finding. I attempted to resolve it from upstream source instead: the web-fetch subagent got 404s, and my own curl probes of raw.githubusercontent.com confirmed oven-sh/bun's Zig sources are no longer at src/url.zig, src/bun.js/webcore/body.zig or the other candidate paths I tried; api.github.com code search was blocked by the sandbox network policy. I therefore validated F2 on a different, statically-verifiable input (a leading space after 'boundary=', which the regex cannot match at all) and flagged the finding's own example (a) as possibly non-reproducing.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/stt/boot.ts\",\n      \"reason\": \"F4/F6: I could not inspect bun-boss's boss.stop() or Bun's sql.close() for rejection paths — bun-boss and @sveltejs/adapter-bun are absent from node_modules (the tree is stale; I verified this). So the trigger premise for both findings is unproven rather than fully traced. I also did not empirically confirm Bun's unhandled-rejection-is-fatal default. Both caveats are stated in the verdicts.\"\n    },\n    {\n      \"filePath\": \"web/build/\",\n      \"reason\": \"I tried to use the committed build output as corroboration for F7 but found it stale (a root index.html rather than the adapter-bun client/server/prerendered layout), so I dropped it and relied on reading @sveltejs/kit 3.4.1's runtime source and the Dockerfile instead. No conclusion rests "
+      }
+    }
+  ],
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T03:27:09+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T14:04:01.875Z"
+  },
+  "status": "analyzed"
+}

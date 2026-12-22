@@ -1,0 +1,60 @@
+{
+  "filePath": "src/lib/docs.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "insecure-crypto",
+      "lineNumbers": [
+        2
+      ],
+      "snippet": "// The docs pages: Markdown files in the repository's docs/, rendered at build time (#lib/server/docs.ts) into\n// /docs/<slug>/. This order is the sidebar's, the footer's and the previous/next links'. Their names and descriptions\n// are in #lib/copy.ts (docs.pages). A docs/*.md that is not listed here stays on GitHub only: links to it from a\n// listed one go there.",
+      "matchedPattern": "weak cipher algorithm"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.218Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "724fcb4fa904c9404dcc264cee98e519385ee3521111c2a2caa83051331eeb77",
+  "findings": [],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:24:43.236Z",
+      "durationMs": 93027.6,
+      "durationApiMs": 89863.2,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "0910fe55-7dec-42df-b30a-e75d12b74b05",
+      "findingCount": 0,
+      "numTurns": 5,
+      "phase": "process",
+      "costUsd": 0.5980720400000002,
+      "usage": {
+        "inputTokens": 8.8,
+        "outputTokens": 6049.4,
+        "cacheReadInputTokens": 416012.4,
+        "cacheCreationInputTokens": 23864.2
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": []\n}\n```"
+      }
+    }
+  ],
+  "status": "analyzed",
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-12T22:34:41+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:24:43.317Z"
+  }
+}

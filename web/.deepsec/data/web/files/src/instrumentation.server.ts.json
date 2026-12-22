@@ -1,0 +1,68 @@
+{
+  "filePath": "src/instrumentation.server.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "bun-serve-front-wrapper",
+      "lineNumbers": [
+        18
+      ],
+      "snippet": "\t// build/index.js is what runs; the files are beside it\n\tconst firmwareDir = path.join(path.dirname(Bun.main), 'client', 'firmware');\n\tBun.serve = ((options: ServeOptions) =>\n\t\tserve(front(options, { base, firmwareDir }) as Parameters<typeof serve>[0])) as typeof Bun.serve;\n}",
+      "matchedPattern": "Bun.serve replaced"
+    },
+    {
+      "vulnSlug": "bun-serve-front-wrapper",
+      "lineNumbers": [
+        13
+      ],
+      "snippet": "\nif (!dev && !building && typeof Bun !== 'undefined') {\n\tconst serve = Bun.serve;\n\t// The site's base path, '' at a domain's root: with no request under way, resolve() gives the path from the root\n\tconst base = resolve('/').slice(0, -1);",
+      "matchedPattern": "original Bun.serve kept"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.307Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "25850ede2817c3f76e952cfc69eb7e85ba20305f01749dcdac09aeae18c7fb31",
+  "findings": [],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:45:19.479Z",
+      "durationMs": 342292.4,
+      "durationApiMs": 609967.4,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "9b12f017-177d-46c2-88a5-bc0d749bb04d",
+      "findingCount": 0,
+      "numTurns": 2,
+      "phase": "process",
+      "costUsd": 3.2581673700000002,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 3648.4,
+        "cacheReadInputTokens": 459324.6,
+        "cacheCreationInputTokens": 4094.4
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": []\n}\n```"
+      }
+    }
+  ],
+  "status": "analyzed",
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T02:39:45+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:45:19.492Z"
+  }
+}

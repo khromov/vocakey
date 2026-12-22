@@ -1,0 +1,142 @@
+{
+  "filePath": "scripts/placeholder.mjs",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "playwright-page-capture",
+      "lineNumbers": [
+        20
+      ],
+      "snippet": "// heights and in px. Run it again too when boot's still changes (tools/site_screens.py).\n// Headless Chromium has no GPU, so WebGL runs on SwiftShader (software): slow, but the same picture every time.\nimport { chromium } from 'playwright';\nimport { mkdirSync, writeFileSync } from 'node:fs';\nimport { fileURLToPath } from 'node:url';",
+      "matchedPattern": "headless browser driver"
+    },
+    {
+      "vulnSlug": "playwright-page-capture",
+      "lineNumbers": [
+        31
+      ],
+      "snippet": "const outDir = fileURLToPath(new URL('../src/lib/stage/placeholder/', import.meta.url));\n\nconst browser = await chromium.launch({\n\targs: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']\n});",
+      "matchedPattern": "browser launched by a build script"
+    },
+    {
+      "vulnSlug": "playwright-page-capture",
+      "lineNumbers": [
+        36
+      ],
+      "snippet": "try {\n\t// One canvas pixel per CSS pixel: the page checks it got that\n\tconst page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });\n\tconst errors = [];\n\tpage.on('pageerror', (e) => errors.push(e.message));",
+      "matchedPattern": "page opened for capture"
+    },
+    {
+      "vulnSlug": "playwright-page-capture",
+      "lineNumbers": [
+        43,
+        49,
+        53
+      ],
+      "snippet": "\t});\n\n\tawait page.goto(url, { waitUntil: 'networkidle' });\n\tawait page\n\t\t.waitForFunction(() => window.__placeholder || window.__placeholderError, null, { timeout: READY_TIMEOUT_MS })",
+      "matchedPattern": "page driven and captured"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.312Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "79d224fbcfcd51438206c34e49aa070c34fd599b3b9bbd901dcb75b49756d516",
+  "findings": [
+    {
+      "findingId": "finding_3a3506813da14082",
+      "severity": "BUG",
+      "vulnSlug": "path-traversal",
+      "title": "Capture script writes to a filename chosen by the rendered page",
+      "description": "The output filename component comes from the page under capture, not from the script. Line 53 pulls `window.__placeholder` out of the page, and line 55 iterates `Object.entries(images)`; the key `pose` is interpolated straight into the write path at line 58 (`join(outDir, `${pose}.webp`)`) and written with `writeFileSync` at line 60. `path.join` resolves `../` segments, so a key such as `../../../../../somewhere/evil` escapes `src/lib/stage/placeholder/`.\n\nThe content is also page-chosen: line 57 only checks that the data URL's declared header is literally `data:image/webp;base64` — it never checks WebP magic bytes — so the decoded base64 at line 59 can be arbitrary bytes.\n\nThe source is reachable because the capture URL is `process.argv[2]` (line 28), with localhost only as a default. Pointing the script at any URL the operator does not control (a shared preview deploy, a tunnelled branch preview, a URL pasted from an issue or a PR description) hands that page the write primitive. The same page also controls `box`, which is serialized into the committed `box.json` (line 63) that the site build consumes, and the written `intro.webp` is inlined as a data URL into the home page's CSS.\n\nImpact is bounded: the written path always ends in `.webp` (Node rejects paths containing NUL, so the suffix cannot be truncated), so this is arbitrary-location file creation/overwrite of `*.webp` rather than direct code execution. Note also that this script is the outlier in the repo's own pattern — `scripts/og.mjs` (lines 24-25) and `scripts/og-video.mjs` (lines 40-43) both take their output names from constants or argv, never from the page.",
+      "lineNumbers": [
+        28,
+        53,
+        55,
+        57,
+        58,
+        60
+      ],
+      "recommendation": "Treat the page as untrusted data. Accept only the two keys the booth is defined to produce — e.g. `for (const pose of ['intro', 'rest'])`, or reject any key failing `/^[a-z]+$/` — instead of iterating whatever the page returns, and assert `basename(pose) === pose`. Optionally verify the decoded bytes begin with the WebP magic (`RIFF`....`WEBP`) rather than trusting the declared data-URL header, and refuse a non-loopback `argv[2]` unless an explicit opt-in flag is passed.",
+      "confidence": "low",
+      "producedByRunId": "20261214131642-06229fb0126ddaf7",
+      "revalidation": {
+        "verdict": "true-positive",
+        "reasoning": "The code defect is exactly as described and I confirmed every step at HEAD (c511cf6, file unmodified). Line 53 pulls `window.__placeholder` out of the captured page; line 55 iterates `Object.entries(images)` — whatever keys the page returns, not a fixed set — and line 58 interpolates the key into `join(outDir, `${pose}.webp`)` with no `basename`/allowlist check, so `path.join` will resolve `../` segments out of `src/lib/stage/placeholder/`. The content check at line 57 is a string compare on the data-URL header only; `Buffer.from(data,'base64')` at line 59 skips invalid characters, so the written bytes are page-chosen. I read the legitimate booth (`src/routes/placeholder/+page.svelte`): it sets exactly `{intro, rest}`, so the script's generic iteration is unnecessary trust, and the repo's sibling scripts (`og.mjs`, `og-video.mjs`) take their output paths from constants/argv, confirming this one is the outlier. I am downgrading MEDIUM to BUG on reachability and impact. Reachability: nothing automated runs this — I grepped every workflow, package.json script and shell script and found no invocation; it is a manual Node tool whose argv default is localhost and whose header documents `bun run dev`/`bun run preview`. The realistic 'hostile page' case (a contributor's branch preview) mostly collapses, because building or serving that branch already executes its Vite plugins and Svelte code, a far larger primitive than a file write. Impact ceiling: creation/overwrite of paths ending in `.webp` (the finding is right that Node rejects NUL, so the suffix can't be truncated), and `.webp` is never loaded as code — Vite inlines `intro.webp` by extension-derived MIME into a CSS `url('data:image/webp;...')`, which is not an execution or XSS sink; `box.json` is consumed as four numbers by `DevicePlaceholder.svelte`. So: a real unvalidated-input-to-write-path defect worth the two-line fix (iterate a fixed `['intro','rest']`, assert `basename(pose)===pose`), but not an exposure of the deployed service.",
+        "adjustedSeverity": "BUG",
+        "revalidatedAt": "2026-12-14T13:54:11.245Z",
+        "runId": "20261214134742-0f571c2763391926",
+        "model": "claude-opus-5"
+      }
+    }
+  ],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:21:02.316Z",
+      "durationMs": 63839,
+      "durationApiMs": 59335.75,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "d92aac45-ad54-42d9-a832-b0fd3fc09e07",
+      "findingCount": 1,
+      "numTurns": 3.75,
+      "phase": "process",
+      "costUsd": 0.38059552500000005,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 4249.5,
+        "cacheReadInputTokens": 129984.25,
+        "cacheCreationInputTokens": 20916.75
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"skipped\": []\n}\n```"
+      }
+    },
+    {
+      "runId": "20261214134742-0f571c2763391926",
+      "investigatedAt": "2026-12-14T13:54:11.246Z",
+      "durationMs": 95944.5,
+      "durationApiMs": 89627,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "d0edc62f-faf1-4db6-9bef-756e631a9ae0",
+      "findingCount": 1,
+      "numTurns": 5.5,
+      "phase": "revalidate",
+      "costUsd": 0.553083125,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 6443.25,
+        "cacheReadInputTokens": 254089.5,
+        "cacheCreationInputTokens": 26467.25
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"skipped\": []\n}\n```"
+      }
+    }
+  ],
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T02:39:45+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:54:11.272Z"
+  },
+  "status": "analyzed"
+}

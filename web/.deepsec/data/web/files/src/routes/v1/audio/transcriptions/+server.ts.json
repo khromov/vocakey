@@ -1,0 +1,170 @@
+{
+  "filePath": "src/routes/v1/audio/transcriptions/+server.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "js-sveltekit-route",
+      "lineNumbers": [
+        10
+      ],
+      "snippet": "export const prerender = false;\n\nexport const POST: RequestHandler = async ({ request, getClientAddress }) => {\n\tconst service = sttService();\n\tif (!service) return notReady().response();",
+      "matchedPattern": "+server method handler"
+    },
+    {
+      "vulnSlug": "sveltekit-page-options",
+      "lineNumbers": [
+        8
+      ],
+      "snippet": "import type { RequestHandler } from './$types';\n\nexport const prerender = false;\n\nexport const POST: RequestHandler = async ({ request, getClientAddress }) => {",
+      "matchedPattern": "prerender flag"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.305Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "1d848a56b1f604e0c5ff7ae3d397572851bfbfc81f74925eb085e246adc1940a",
+  "findings": [
+    {
+      "findingId": "finding_0f4b7dde9d87dbc2",
+      "severity": "BUG",
+      "vulnSlug": "other-logic-bug",
+      "title": "The route's own 503 answers without draining the upload, so an uploading device sees a reset connection instead of the status",
+      "description": "service.ts states the invariant for early answers: an answer that is ready before the upload has arrived must still read the rest of the body, because 'Bun would otherwise close the connection under a client that is still sending: a device, which reads the answer only after it has sent everything, would see a broken connection in place of the status, and so would the proxy in front of this server (a 502)' (service.ts L228-233). SttService.handle() upholds this by calling drain() after every #respond() outcome, including its own not_ready 503.\n\nThe `if (!service) return notReady().response()` branch in this route returns before handle() is ever reached, so no drain happens. The window is real: stopStt() (boot.ts L76-82) deletes slot[KEY] only after service.stop() and the engine's threads have finished, and hooks.server.ts wires stopStt() to SIGTERM — exactly the moment during a CapRover deploy when devices are mid-upload. Those requests get a TCP reset instead of the 'VocaKey server is starting. Try again soon.' message the device is meant to display, and CapRover's nginx turns the aborted upstream request into a 502.\n\nThe service-internal not_ready path is covered by tests/service.test.ts:192; this route-level one is not.",
+      "lineNumbers": [
+        11,
+        12
+      ],
+      "recommendation": "Route the early answer through the same drain. Either export the drain helper from service.ts and call it here before returning, or keep the service object reachable after stop (e.g. have sttService() return the stopped instance so handle() answers 503 and drains), rather than returning a bare Response from the route.",
+      "confidence": "medium",
+      "producedByRunId": "20261214131642-06229fb0126ddaf7",
+      "revalidation": {
+        "verdict": "false-positive",
+        "reasoning": "The code gap is literally present — the route returns `notReady().response()` without `drain()` — but the branch is unreachable while the server can receive a request, so the described failure (devices mid-upload getting a TCP reset / nginx 502 during a CapRover deploy) cannot occur. Two mitigations close it. (1) Startup: `sttService()` is backed by `globalThis[Symbol.for('vocakey.stt')]`, set synchronously by `startStt()` inside the `init` hook; adapter-bun's generated entry (`@sveltejs/adapter-bun@1.0.3/src/handler.js`) performs `await server.init({...})` as a **top-level await**, and `src/index.js` only calls `Bun.serve(options)` after importing that module, so SvelteKit's `instance.js:init()` (which awaits `module.init()`) has run and `startStt()` has stored the slot before the listener exists. If `sttSettings()` throws, the TLA rejects and the server never listens at all. (2) Shutdown: the finding's own premise defeats it — `stopStt()` deletes `slot[KEY]` only at the *end* of the async IIFE, so for the entire duration of the stop `sttService()` still returns the (stopping) service, and `handle()` → `#respond()` returns the drain-backed `notReady()`/`busy()` 503 exactly as `tests/service.test.ts` covers. Meanwhile adapter-bun registers its own `process.on('SIGTERM', …)` *after* hooks.server.ts's `process.once('SIGTERM', …)`, so in the same signal dispatch it synchronously calls `server.stop()`, closing the listening socket microseconds after `stopStt()` begins — whereas `stopStt()` cannot finish for milliseconds at minimum (`engine.close()` posts a `{type:'stop'}` message to each worker and awaits the `stopped` reply, then `worker.terminate()`, then `await running.booting` and `await this.#queue?.stop()` on bun-boss/SQLite). The only residual window is a request already inside SvelteKit's pipeline at SIGTERM that reaches the route export *after* the full stop completed — which would require the worker round-trip and queue teardown to finish inside the sub-millisecond gap between `handler()` and the POST export. That is not the deploy-window scenario the finding asserts. A defensive drain here would be harmless, but there is no reachable defect.",
+        "adjustedSeverity": "BUG",
+        "revalidatedAt": "2026-12-14T13:55:54.734Z",
+        "runId": "20261214134742-0f571c2763391926",
+        "model": "claude-opus-5"
+      }
+    }
+  ],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:36:50.106Z",
+      "durationMs": 151731.4,
+      "durationApiMs": 143716.6,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "e63513f3-1f66-458f-bb51-5b167f4a04ce",
+      "findingCount": 1,
+      "numTurns": 8.2,
+      "phase": "process",
+      "costUsd": 0.87253042,
+      "usage": {
+        "inputTokens": 9.6,
+        "outputTokens": 10114.4,
+        "cacheReadInputTokens": 555570.2,
+        "cacheCreationInputTokens": 34169.2
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [
+          {
+            "filePath": "src/lib/server/front.ts",
+            "reason": "Read fully, but I stopped short of resolving one suspected issue: wrapRoute() calls route.clone() per request on long-lived Response objects in the adapter's routes table, which under spec tee() semantics would buffer an unread branch and leak memory. Confirming required inspecting Bun's internal Response.clone() implementation for blob-backed bodies, which I could not do statically (adapter-bun is not installed in node_modules). I judged it too speculative to report and did not flag it."
+          },
+          {
+            "filePath": "src/lib/server/stt/service.ts",
+            "reason": "Analyzed fully, but the reported countParts() parser-differential finding rests on an unverified assumption about Bun's Response.formData() MIME parameter parsing. I deliberately did not run a Bun snippet to confirm the divergence, since the brief said static analysis only; I lowered confidence to medium and stated the caveat instead."
+          },
+          {
+            "filePath": "src/lib/server/stt/features.ts",
+            "reason": "Skimmed rather than fully audited. It runs only on the engine worker thread on already-bounded (<=35 s, <=48 kHz) float samples, so I judged further bounds-checking low value and spent the effort on the request-path files instead."
+          },
+          {
+            "filePath": "src/lib/server/stt/tokens.ts",
+            "reason": "Not read. Operates on model output inside the worker thread, downstream of all untrusted-input parsing; judged out of the attack surface for this review."
+          },
+          {
+            "filePath": "src/lib/server/stt/dither.ts",
+            "reason": "Not read. Numeric noise generation on the worker thread with no attacker-reachable control flow."
+          },
+          {
+            "filePath": "src/lib/server/stt/worker.ts",
+            "reason": "Not read directly; its behaviour was inferred from slot.ts (which it runs) and engine.ts (which spawns it). A direct read would have been cheap and I should have done it for completeness."
+          },
+          {
+            "filePath": "src/lib/copy.ts",
+            "reason": "Not read. InstallSection.svelte's around()/lines()/LINKED helpers come from here. I reasoned the content is static build-time copy rendered through Svelte's escaping {...}, so no injection sink exists, but I did not verify the helpers themselves."
+          },
+          {
+            "filePath": "src/lib/site.ts",
+            "reason": "Not read. BOARD and BOARD_AFFILIATE are used as href values in InstallSection.svelte; I assumed they are http(s) constants rather than confirming no javascript:/data: scheme is possible."
+          }
+        ],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": [\n    {\n      \"filePath\": \"src/lib/server/front.ts\",\n      \"reason\": \"Read fully, but I stopped short of resolving one suspected issue: wrapRoute() calls route.clone() per request on long-lived Response objects in the adapter's routes table, which under spec tee() semantics would buffer an unread branch and leak memory. Confirming required inspecting Bun's internal Response.clone() implementation for blob-backed bodies, which I could not do statically (adapter-bun is not installed in node_modules). I judged it too speculative to report and did not flag it.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/stt/service.ts\",\n      \"reason\": \"Analyzed fully, but the reported countParts() parser-differential finding rests on an unverified assumption about Bun's Response.formData() MIME parameter parsing. I deliberately did not run a Bun snippet to confirm the divergence, since the brief said static analysis only; I lowered confidence to medium and stated the caveat instead.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/stt/features.ts\",\n      \"reason\": \"Skimmed rather than fully audited. It runs only on the engine worker thread on already-bounded (<=35 s, <=48 kHz) float samples, so I judged further bounds-checking low value and spent the effort on the request-path files instead.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/stt/tokens.ts\",\n      \"reason\": \"Not read. Operates on model output inside the worker thread, downstream of all untrusted-input parsing; judged out of the attack surface for this review.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/stt/dither.ts\",\n      \"reason\": \"Not read. Numeric noise generation on the worker thread with no attacker-reachable control flow.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/stt/worker.ts\",\n      \"reason\": \"Not read directly; its behaviour was inferred from slot.ts (which it runs) and engine.ts (which spawns it). A direct read would have been cheap and I"
+      }
+    },
+    {
+      "runId": "20261214134742-0f571c2763391926",
+      "investigatedAt": "2026-12-14T13:55:54.734Z",
+      "durationMs": 240691.5,
+      "durationApiMs": 235722.5,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "fffa5b27-5365-461c-9035-58623563fa0f",
+      "findingCount": 1,
+      "numTurns": 15.5,
+      "phase": "revalidate",
+      "costUsd": 1.5327604999999997,
+      "usage": {
+        "inputTokens": 23,
+        "outputTokens": 16599.5,
+        "cacheReadInputTokens": 1014397.5,
+        "cacheCreationInputTokens": 61011.5
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [
+          {
+            "filePath": "node_modules/@sveltejs/kit/src/runtime/server/instance.js",
+            "reason": "Grepped and read only the init() function and its surrounding lines rather than the full runtime, to confirm the user init hook is awaited before serving. Sufficient for the F1 chain, but not an exhaustive read."
+          },
+          {
+            "filePath": "src/lib/server/front.ts",
+            "reason": "Scanned via grep for its routing/return structure to confirm it does not intercept POST /v1/** rather than reading the file end to end; it was not the subject of either finding."
+          },
+          {
+            "filePath": "web/e2e/server.test.ts and scripts/check-server.ts",
+            "reason": "Listed but not opened. I reasoned about shutdown reachability from the adapter and boot sources instead; these could in principle have shown an additional route-level test for the F1 branch."
+          },
+          {
+            "filePath": "(external) Chromium WebGLRenderingContextBase / WebKit equivalents",
+            "reason": "Browser-side restore semantics for synthetic context loss (restore_allowed_, no retry for non-RealLostContext) were argued from recollection of those implementations, not verified against source, since the code is not in this repo and the task was static analysis only. This is the one load-bearing claim in the F2 verdict I could not verify locally."
+          }
+        ],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": [\n    {\n      \"filePath\": \"node_modules/@sveltejs/kit/src/runtime/server/instance.js\",\n      \"reason\": \"Grepped and read only the init() function and its surrounding lines rather than the full runtime, to confirm the user init hook is awaited before serving. Sufficient for the F1 chain, but not an exhaustive read.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/front.ts\",\n      \"reason\": \"Scanned via grep for its routing/return structure to confirm it does not intercept POST /v1/** rather than reading the file end to end; it was not the subject of either finding.\"\n    },\n    {\n      \"filePath\": \"web/e2e/server.test.ts and scripts/check-server.ts\",\n      \"reason\": \"Listed but not opened. I reasoned about shutdown reachability from the adapter and boot sources instead; these could in principle have shown an additional route-level test for the F1 branch.\"\n    },\n    {\n      \"filePath\": \"(external) Chromium WebGLRenderingContextBase / WebKit equivalents\",\n      \"reason\": \"Browser-side restore semantics for synthetic context loss (restore_allowed_, no retry for non-RealLostContext) were argued from recollection of those implementations, not verified against source, since the code is not in this repo and the task was static analysis only. This is the one load-bearing claim in the F2 verdict I could not verify locally.\"\n    }\n  ]\n}\n```"
+      }
+    }
+  ],
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T12:58:35+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:55:54.791Z"
+  },
+  "status": "analyzed"
+}

@@ -1,0 +1,206 @@
+{
+  "filePath": "src/lib/server/docs.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "xss",
+      "lineNumbers": [
+        189,
+        196,
+        197,
+        207,
+        212,
+        238
+      ],
+      "snippet": "\t\t\t\tif (token.depth === 2 || token.depth === 3) toc.push({ id, text, depth: token.depth });\n\t\t\t\tconst inner = this.parser.parseInline(token.tokens);\n\t\t\t\treturn `<h${token.depth} id=\"${id}\">${inner}<a class=\"anchor\" href=\"#${id}\" aria-hidden=\"true\" tabindex=\"-1\">#</a></h${token.depth}>\\n`;\n\t\t\t},\n\t\t\t// Wide tables scroll sideways in their own box, not the page. A path or URL in a cell may break after a",
+      "matchedPattern": "template literal in HTML"
+    },
+    {
+      "vulnSlug": "insecure-crypto",
+      "lineNumbers": [
+        114,
+        117,
+        230
+      ],
+      "snippet": "\t\t/**\n\t\t * Where a link from this doc goes on the site. Pages are all at /docs/<slug>/, so relative paths are fixed.\n\t\t * `written` is the destination as the Markdown has it; a refused one comes back as '#' (the build fails anyway).\n\t\t */\n\t\tfunction link(written: string): string {",
+      "matchedPattern": "weak cipher algorithm"
+    },
+    {
+      "vulnSlug": "docs-link-scheme-policy",
+      "lineNumbers": [
+        49,
+        127
+      ],
+      "snippet": "\n/** The schemes a link may leave the repository by. Any other (javascript:, data:, …) fails the build. */\nconst SCHEMES = new Set(['http:', 'https:', 'mailto:']);\n\ninterface Parsed {",
+      "matchedPattern": "allowed link schemes"
+    },
+    {
+      "vulnSlug": "docs-link-scheme-policy",
+      "lineNumbers": [
+        63,
+        77,
+        118,
+        201,
+        215,
+        227
+      ],
+      "snippet": "function parse(source: string): Parsed {\n\tconst tokens = lex(source);\n\tconst ids = headingIds(tokens);\n\tconst anchors = new Set(ids.values());\n\t// The renderer takes the first first-level heading for the title",
+      "matchedPattern": "heading ids and entity decoding"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.314Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "ac4c4e20377cd19b217a6e01aa2a3277ca7c5226d1dc38d937c5ca321b3a3593",
+  "findings": [
+    {
+      "findingId": "finding_f6256f0651c1e9f4",
+      "severity": "MEDIUM",
+      "vulnSlug": "dangerous-html",
+      "title": "Raw-HTML-as-text control is bypassed after an inline <pre>/<code>/<kbd>/<script> tag",
+      "description": "The file's stated guarantee (line 15: 'Raw HTML is shown as text, never run') is enforced by overriding marked's html() renderer at line 210. That override is incomplete. Verified in node_modules/marked/lib/marked.esm.js: (1) the inline `tag` tokenizer sets `this.lexer.state.inRawBlock = true` when a tag matches `startPreScriptTag: /^<(pre|code|kbd|script)(\\s|>)/i`; (2) `inlineText()` then returns `{type:'text', text: <raw source>, escaped: true}` instead of the escaped text; (3) marked's DEFAULT text renderer is `'escaped' in e && e.escaped ? e.text : y(e.text)` — it emits the raw source verbatim; (4) the renderer object at lines 179-240 overrides heading/table/link/html/image but NOT text, so the default applies. The html() override escapes the tag itself, so the trigger is invisible in the output while the lexer state change still happens. Payload reachability confirmed: marked's inline open-tag rule is `^<[a-zA-Z][a-zA-Z0-9-]*(?:\\s+attr...)*?\\s*/?>`, which matches `<img src=x onerror=Y>` (so that form becomes an html token and IS escaped) but does NOT match `<img/src=x onerror=Y>` — no whitespace precedes the attribute, so no `attribute` alternative can apply and `/` cannot be followed by `>`. That form therefore falls through to inlineText and is emitted raw. Browsers accept it (the `/` is consumed by the self-closing-start-tag state). `lex()` executes `this.state.inRawBlock = !1` before each inline-queue entry, so the effect is scoped to the current block (paragraph, heading or table cell) — one paragraph suffices. The output reaches the browser through {@html doc.html} at src/routes/docs/[slug]/+page.svelte:143. IMPORTANT REACHABILITY CAVEAT: docs render at build time from repo-owned docs/*.md, every page is prerendered, and isDocSlug() is an allowlist, so no untrusted runtime input reaches this code. Exploitation requires landing Markdown in docs/ (malicious PR / supply chain). It is reported because the defect is in an explicitly-claimed sanitization control, and because GitHub sanitizes the identical Markdown — the payload renders inert in the PR diff and on github.com, firing only on the deployed site, which defeats the natural review check.",
+      "lineNumbers": [
+        179,
+        210,
+        242
+      ],
+      "recommendation": "Add a `text` member to the renderer object that strips marked's `escaped` flag, e.g. `text(this: Renderer, token) { if ('tokens' in token && token.tokens) return this.parser.parseInline(token.tokens); return Renderer.prototype.text.call(this, { ...token, escaped: false }); }`. Use marked's own escaper via the default renderer rather than this file's escape(), which would double-escape existing character references. A tokenizer override will not work: tokens arrive pre-lexed from headings.js. Add a build-time test rendering a hostile fixture ('Hold <kbd> and tap <img/src=x onerror=...>') — nothing in tests/ or e2e/ currently exercises docs.ts.",
+      "confidence": "high",
+      "producedByRunId": "20261214131642-06229fb0126ddaf7",
+      "revalidation": {
+        "verdict": "true-positive",
+        "reasoning": "I verified every link in the chain against the installed marked 18.3.0 (node_modules/marked/lib/marked.esm.js). (1) The inline `tag` tokenizer contains `!this.lexer.state.inRawBlock && this.rules.other.startPreScriptTag.test(t[0]) ? this.lexer.state.inRawBlock = !0 : ...`, and `startPreScriptTag` is exactly `/^<(pre|code|kbd|script)(\\s|>)/i`. (2) `inlineText(e)` reads `let n=this.lexer.state.inRawBlock; return {type:'text', raw:t[0], text: n ? t[0] : ve(t[0]), escaped: n}` — in raw-block state the token carries the UNESCAPED source and `escaped:true`, and it has no `tokens` property. (3) The default Renderer's text method is `text(e){return 'tokens' in e && e.tokens ? this.parser.parseInline(e.tokens) : 'escaped' in e && e.escaped ? e.text : y(e.text)}` — it emits `e.text` verbatim. (4) `Parser.parseInline` routes `case 'text'` to `t.text(i)`, and `Marked.use()` merges a plain renderer object onto a fresh default Renderer (`for(let o in n.renderer){ if(!(o in s)) throw ...; s[o]=...}`), so the methods docs.ts does not define — `text` among them — stay the defaults. docs.ts overrides heading/table/link/html/image only (lines 179-240), and `new Marked({gfm:true,renderer}).parser(tokens)` resolves to `Parser.parse(tokens, defaults)` with that merged renderer. (5) The payload-reachability claim holds: the inline tag regex is `^comment|^</[a-zA-Z][a-zA-Z0-9-]*\\s*>|^<[a-zA-Z][a-zA-Z0-9-]*(?:attribute)*?\\s*/?>|...` with `attribute` = `\\s+[a-zA-Z:_][\\w.:-]*...`. For `<img/src=x onerror=...>` the open-tag branch matches `<img`, then `(?:attribute)*?` cannot fire (no leading whitespace before `/`), `/?` consumes `/`, and `>` then fails against `s`; no other branch applies, and autolink needs a `scheme:` or `@`. The gfm inline `text` rule's first alternative `[^`~]` consumes `<` and runs to `$`, so the whole construct becomes one raw text token. (6) `lex()` resets `this.state.inRawBlock=!1` before each inlineQueue entry, so the effect is block-scoped — one paragraph is enough. (7) The output is injected at src/routes/docs/[slug]/+page.svelte:143 via `{@html doc.html}`. The reachability caveat the finding states is accurate and I confirmed it: SOURCES is an eager build-time glob of repo-owned docs/*.md, every page is prerendered, renderDoc is imported only by the docs/[slug] page server load, and no docs/*.md contains any raw HTML today (grep found none). So exploitation requires landing Markdown in docs/ — a merged malicious/compromised docs PR. I still rate this real rather than noise: the file states the guarantee explicitly ('Raw HTML is shown as text, never run', line 15) and the html() override exists precisely because 'GitHub would sanitise and this would not' (line 209); the control fails at its stated job, the trigger tag is escaped away so it is invisible in the rendered output, GitHub renders the identical Markdown inert in the PR diff, and the resulting stored XSS lands on the same origin that distributes firmware. The recommended fix (adding a `text` member that strips the `escaped` flag) is correct, and I confirmed nothing in tests/ or e2e/ exercises docs.ts or headings.js.",
+        "revalidatedAt": "2026-12-14T14:00:59.523Z",
+        "runId": "20261214134742-0f571c2763391926",
+        "model": "claude-opus-5"
+      }
+    },
+    {
+      "findingId": "finding_1997b266dfb36963",
+      "severity": "BUG",
+      "vulnSlug": "other-error-handling",
+      "title": "renderDoc() renders every doc before validating the slug, so an unknown slug is a 500 at runtime, not a 404",
+      "description": "renderDoc() runs `rendered ??= renderAll()` (line 293) BEFORE the isDocSlug() check (line 294). Confirmed in node_modules/@sveltejs/kit/src/runtime/server/page/index.js that SvelteKit only short-circuits a page when it is NOT prerenderable and prerendering is in progress; a `prerender = true` page requested at runtime for a path that was not prerendered is rendered dynamically. /docs/<unknown>/ is not in build/prerendered, so adapter-bun's route table misses it, the request falls to SvelteKit, the docs/[slug] route matches, and +page.server.ts's load runs. In the deployed image WORKDIR is /app, so ROOT = path.resolve(process.cwd(), '..') = '/' (line 43), fs.existsSync('/web/package.json') is false, and renderAll() throws at line 85 before the 404 at +page.server.ts can ever be reached. Because `rendered` is only assigned on success, the failure is never memoized: every such request repeats the work and logs a fresh stack trace, which also cuts against the project's 'no per-request log line' rule. The thrown message stays server-side (SvelteKit's production 500 page is generic), so there is no disclosure to the client.",
+      "lineNumbers": [
+        43,
+        84,
+        292,
+        293,
+        294
+      ],
+      "recommendation": "Reorder so the allowlist runs first: `if (!isDocSlug(slug)) return undefined; rendered ??= renderAll(); return rendered.get(slug);`. Every valid slug and its __data.json are prerendered on disk, so after the reorder renderAll() is unreachable at runtime and unknown slugs get the intended 404.",
+      "confidence": "high",
+      "producedByRunId": "20261214131642-06229fb0126ddaf7",
+      "revalidation": {
+        "verdict": "false-positive",
+        "reasoning": "The ordering observation is correct (line 293 runs `rendered ??= renderAll()` before the line 294 `isDocSlug()` check) and the ROOT analysis is correct (Dockerfile sets `WORKDIR /app` and `CMD [\"bun\",\"./build\"]`, so `path.resolve(process.cwd(),'..')` is `/` and `fs.existsSync('/web/package.json')` is false). But the premise that the request reaches renderDoc at runtime is wrong, so the 500 never happens. SvelteKit prunes fully-prerendered routes from the runtime server manifest. In node_modules/@sveltejs/kit/src/core/adapt/builder.js:234-242, `generateServerInstance` builds the manifest from `subset ? ... : route_data.filter((route) => prerender_map.get(route.id) !== true)`. adapter-bun 1.0.3 (index.js:88) calls `builder.generateServerInstance(`${server}/server.js`)` with NO routes subset, so the filter applies. `prerender_map` comes from analyse.js (`prerender: nodes.prerender()`), and PageNodes#prerender() resolves the option down the layout chain: src/routes/+layout.ts exports `prerender = true` and neither docs/[slug]/+page.server.ts nor any +page.ts overrides it, so `/docs/[slug]` maps to exactly `true` and is filtered out. The repo's own last build is direct evidence: .svelte-kit/output/server/manifest.js (written by build/index.js:844 under the comment 'generate a new manifest that doesn't include prerendered pages', using the identical filter) contains `routes: []` and `nodes: [0,1]` — the docs leaf node and route are absent, while `prerendered_routes` lists the four real doc paths. At runtime `/docs/<unknown>/` therefore matches no route in respond.js, falls through to `respond_with_error({... SvelteKitError(404) ...})` at state.depth 0, and the docs page server node is never imported, so renderAll() is never called and nothing is logged per request. The failure mode is absent in dev too: the dev manifest has all routes, but there cwd is web/ so ROOT is correct, renderAll() succeeds, `isDocSlug('unknown')` returns false and +page.server.ts issues its intended `error(404)`. `bun run preview` behaves like the image (route pruned, 404). renderDoc is only ever called with slugs produced by the `entries` generator, all of which are valid. The reorder is still a harmless readability improvement, but there is no runtime defect.",
+        "revalidatedAt": "2026-12-14T14:00:59.523Z",
+        "runId": "20261214134742-0f571c2763391926",
+        "model": "claude-opus-5"
+      }
+    },
+    {
+      "findingId": "finding_b4f8f2bdf9da0f95",
+      "severity": "BUG",
+      "vulnSlug": "other-logic-bug",
+      "title": "Link anchors are matched without percent-decoding, diverging from the link checker that is meant to agree",
+      "description": "splitHash() (line 132) returns the fragment exactly as written, and it is tested against the slugger's decoded anchor sets at lines 156, 162 and 172. scripts/check-links.mjs, which headings.js header documents as needing 'the same answer', percent-decodes before the identical comparison (decodeURIComponent at lines 147 and 160). A link of the form [x](hardware.md#st%C3%B6d) — exactly what GitHub produces when copying a heading link whose text is non-ASCII — therefore fails the docs build with 'no heading for hardware.md#st%C3%B6d', while the built-site checker would accept it. Note docs.ts already percent-decodes the path half (decodeURI at line 139) but not the fragment, so the inconsistency is within this function too. The failure mode is fail-closed (a broken build, not a broken page), so impact is limited to rejecting valid author input.",
+      "lineNumbers": [
+        132,
+        156,
+        162,
+        172
+      ],
+      "recommendation": "Percent-decode the hash in a try/catch, mirroring the existing decodeURI(file) handling at lines 137-143, before the anchors.has()/anchorsOf().has() tests, while continuing to emit the original encoded form in the href.",
+      "confidence": "high",
+      "producedByRunId": "20261214131642-06229fb0126ddaf7",
+      "revalidation": {
+        "verdict": "true-positive",
+        "reasoning": "Confirmed by reading both sides. In docs.ts, `splitHash()` (line 280-283) returns `href.slice(i+1)` with no decoding, and that raw fragment is tested against decoded anchor sets at line 120 (`anchors.has(href.slice(1))`), line 156 (`anchorsOf('README.md').has(hash)`), line 162 (`other.anchors.has(hash)`) and line 172 (`anchorsOf(target).has(hash)`). The anchor sets come from headings.js `slugger()` applied to `plain(heading.tokens)`, i.e. fully decoded Unicode text, so a heading 'Stöd' yields the id `stöd`. Nothing upstream percent-decodes: marked's link tokenizer only trims and unescapes backslash punctuation, and docs.ts's `decodeEntities(written)` at line 118 handles character references, not percent-escapes. scripts/check-links.mjs, whose header in headings.js says the two must give 'the same answer', does decode: `decodeURIComponent(gh[3] ?? '')` at line 147 for REPO/blob links and `decodeURIComponent(url.hash.slice(1))` at line 160 for on-site links. So `[x](hardware.md#st%C3%B6d)` — the form a browser's address bar gives when copying a GitHub heading link with non-ASCII text — is rejected by the docs build with 'no heading for hardware.md#st%C3%B6d' while the checker would accept the emitted href. The internal inconsistency the finding notes is also real: line 139 already applies `decodeURI(file)` to the path half but nothing to the fragment. I confirmed this is currently latent — no docs/*.md contains a percent-encoded anchor (the only `%` hit is a query string in an external GitHub issue URL, which short-circuits at the `schemeOf` branch before splitHash). I am keeping BUG and noting one framing correction: because the failure is a thrown 'Broken links in the docs' at build time, the two checkers never actually disagree on a shipped artifact — the real cost is fail-closed rejection of valid author input, with no security impact. The recommended fix (decode the hash in a try/catch, mirroring lines 137-143, while emitting the original encoded form in the href) is correct.",
+        "adjustedSeverity": "BUG",
+        "revalidatedAt": "2026-12-14T14:00:59.523Z",
+        "runId": "20261214134742-0f571c2763391926",
+        "model": "claude-opus-5"
+      }
+    }
+  ],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:45:19.418Z",
+      "durationMs": 342292.4,
+      "durationApiMs": 609967.4,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "9b12f017-177d-46c2-88a5-bc0d749bb04d",
+      "findingCount": 3,
+      "numTurns": 2,
+      "phase": "process",
+      "costUsd": 3.2581673700000002,
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 3648.4,
+        "cacheReadInputTokens": 459324.6,
+        "cacheCreationInputTokens": 4094.4
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": []\n}\n```"
+      }
+    },
+    {
+      "runId": "20261214134742-0f571c2763391926",
+      "investigatedAt": "2026-12-14T14:00:59.524Z",
+      "durationMs": 260964.33333333334,
+      "durationApiMs": 247764.66666666666,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "3d72de35-1716-4407-9f9d-0bb7112fff67",
+      "findingCount": 3,
+      "numTurns": 20.666666666666668,
+      "phase": "revalidate",
+      "costUsd": 2.1677342333333334,
+      "usage": {
+        "inputTokens": 39.333333333333336,
+        "outputTokens": 17177.666666666668,
+        "cacheReadInputTokens": 2378948,
+        "cacheCreationInputTokens": 54830
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [
+          {
+            "filePath": "node_modules/@sveltejs/adapter-bun/index.js",
+            "reason": "Not installed in the local checkout (node_modules is stale, dated before the adapter-bun switch). Fetching it from registry.npmjs.org was blocked by the sandbox network policy, so I read the package from Bun's install cache at ~/.bun/install/cache/@sveltejs/adapter-bun@1.0.3@@@1 instead. That gave the decisive evidence for F2 (the bare generateServerInstance call), so nothing was left unresolved."
+          },
+          {
+            "filePath": "src/lib/server/docs.ts",
+            "reason": "Fully read and analyzed statically, but per the task's static-analysis-only constraint I did not execute marked against the F1 payload to confirm it empirically. The verdict rests on reading marked 18.3.0's tokenizer, renderer and use() merge directly; I consider the chain confirmed, but it is source-derived rather than observed."
+          }
+        ],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": [\n    {\n      \"filePath\": \"node_modules/@sveltejs/adapter-bun/index.js\",\n      \"reason\": \"Not installed in the local checkout (node_modules is stale, dated before the adapter-bun switch). Fetching it from registry.npmjs.org was blocked by the sandbox network policy, so I read the package from Bun's install cache at ~/.bun/install/cache/@sveltejs/adapter-bun@1.0.3@@@1 instead. That gave the decisive evidence for F2 (the bare generateServerInstance call), so nothing was left unresolved.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/docs.ts\",\n      \"reason\": \"Fully read and analyzed statically, but per the task's static-analysis-only constraint I did not execute marked against the F1 payload to confirm it empirically. The verdict rests on reading marked 18.3.0's tokenizer, renderer and use() merge directly; I consider the chain confirmed, but it is source-derived rather than observed.\"\n    }\n  ]\n}\n```"
+      }
+    }
+  ],
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-12T22:34:41+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T14:00:59.572Z"
+  },
+  "status": "analyzed"
+}

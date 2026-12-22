@@ -1,0 +1,28 @@
+{
+  "filePath": "Dockerfile",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "dockerfile-from-mutable-tag",
+      "lineNumbers": [
+        13
+      ],
+      "snippet": "# version, the one web/package.json pins (packageManager); the build stops if the two differ.\nFROM oven/bun:1.4.5-slim\nWORKDIR /app",
+      "matchedPattern": "FROM without @sha256 digest"
+    },
+    {
+      "vulnSlug": "dockerfile-run-as-root",
+      "lineNumbers": [
+        13
+      ],
+      "snippet": "FROM oven/bun:1.4.5-slim\nWORKDIR /app\nENV NODE_ENV=production",
+      "matchedPattern": "Final stage has no USER directive"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.275Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "f22ad315ac4eec7bf110f4467c883230fa8c00afd9c1fadc08ba28859d057b8b",
+  "findings": [],
+  "analysisHistory": [],
+  "status": "error"
+}

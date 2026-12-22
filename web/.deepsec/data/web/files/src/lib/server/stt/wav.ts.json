@@ -1,0 +1,68 @@
+{
+  "filePath": "src/lib/server/stt/wav.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "insecure-crypto",
+      "lineNumbers": [
+        82
+      ],
+      "snippet": "\t\t\t}\n\t\t\tif (format !== FORMAT_PCM && format !== FORMAT_FLOAT) throw new WavError(NOT_PCM);\n\t\t\tconst bitsOk = format === FORMAT_FLOAT ? bitsPerSample === 32 : [8, 16, 24, 32].includes(bitsPerSample);\n\t\t\tif (!bitsOk) throw new WavError(NOT_PCM);\n\t\t\tif (channels < 1 || channels > MAX_CHANNELS) throw new WavError('The WAV file has too many channels.');",
+      "matchedPattern": "weak cipher algorithm"
+    },
+    {
+      "vulnSlug": "stt-wav-decode-offload",
+      "lineNumbers": [
+        221
+      ],
+      "snippet": "\n/** The whole way: a parsed WAV file's audio as the engine takes it. */\nexport function decodeWav(bytes: Uint8Array, wav: WavFormat): Float32Array {\n\treturn resample(toMono(bytes, wav), wav.sampleRate, SAMPLE_RATE);\n}",
+      "matchedPattern": "untrusted WAV decoded to samples"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.308Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "bd1922dfe7fc5ca3bbc7afd32d463fb4be53c9f3b2010faa6dbae8b0839ae9cb",
+  "findings": [],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:29:36.525Z",
+      "durationMs": 154084.2,
+      "durationApiMs": 149948.8,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "411b899c-d069-4cf4-a1f0-0737fa28e3c7",
+      "findingCount": 0,
+      "numTurns": 6,
+      "phase": "process",
+      "costUsd": 0.76375362,
+      "usage": {
+        "inputTokens": 7.6,
+        "outputTokens": 10688.6,
+        "cacheReadInputTokens": 413736,
+        "cacheCreationInputTokens": 28948.8
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": []\n}\n```"
+      }
+    }
+  ],
+  "status": "analyzed",
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T04:33:27+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:29:36.542Z"
+  }
+}

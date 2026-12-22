@@ -1,0 +1,868 @@
+{
+  "version": 1,
+  "projectId": "web",
+  "targetRoot": "/Users/k/Documents/GitHub/taptalk-keyboard/web",
+  "phases": {
+    "scaffold": {
+      "status": "complete",
+      "inputDigest": "da6743ab97b2d483991dea27637b4988b067db4595e834e461edbd8856c04489",
+      "operationKey": "web:scaffold:da6743ab97b2",
+      "startedAt": "2026-12-14T13:05:06.271Z",
+      "outputDigest": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+      "completedAt": "2026-12-14T13:05:06.272Z"
+    },
+    "install": {
+      "status": "complete",
+      "inputDigest": "896f2a4ae0c5bf3ecbe72e63835ac206a75d86c0b71bc01e4f7487d4bfe90e88",
+      "operationKey": "web:install:896f2a4ae0c5",
+      "startedAt": "2026-12-14T13:05:06.273Z",
+      "outputDigest": "1888308a511408d12071929e38eef052c0e76880890816b8dd14c00c5644c747",
+      "completedAt": "2026-12-14T13:05:16.335Z"
+    },
+    "login": {
+      "status": "complete",
+      "inputDigest": "4bdc88f777ac4f3df8417b249295e06ff92494d61360629e69bb5b06a398eef2",
+      "operationKey": "web:login:4bdc88f777ac",
+      "startedAt": "2026-12-14T13:05:16.659Z",
+      "outputDigest": "809570e6068d08e9aab6ad09e4b908b670c6b3be17043a6c8e4bbd316369ca65",
+      "completedAt": "2026-12-14T13:05:16.724Z"
+    },
+    "info": {
+      "status": "complete",
+      "inputDigest": "21e8289ae4819a9e769b244911735df7fd140e3164b90a5fd870ac8663b277db",
+      "operationKey": "web:info:21e8289ae481",
+      "startedAt": "2026-12-14T13:05:17.307Z",
+      "outputDigest": "8a3fac8d777362b0bda2fb962d73a4edf8a81187da63ec1584e2ac1a96437814",
+      "completedAt": "2026-12-14T13:09:20.165Z"
+    },
+    "baseline-scan": {
+      "status": "complete",
+      "inputDigest": "bbaca96e3e4c62f285c0c281a535e26947e3c81ee5b138086bf6941dd1d7e3c1",
+      "operationKey": "web:baseline-scan:bbaca96e3e4c",
+      "startedAt": "2026-12-14T13:09:20.993Z",
+      "outputDigest": "d67e63a28ac2a9d5d8a31059274c968442de4c927e38e46a0e8b39ed370687c8",
+      "completedAt": "2026-12-14T13:09:22.445Z"
+    },
+    "coverage": {
+      "status": "complete",
+      "inputDigest": "90dafbd3a2a0655cc3cb6b1a9712c79a8bd3899f0d2a082f7078d8245d5edf61",
+      "operationKey": "web:coverage:90dafbd3a2a0",
+      "startedAt": "2026-12-14T13:09:22.452Z",
+      "outputDigest": "d89aae35ca41d2aefd655bc232a86942cd86a6a3725511231e8b41152af14729",
+      "completedAt": "2026-12-14T13:09:22.452Z"
+    },
+    "matchers": {
+      "status": "complete",
+      "inputDigest": "d99c402276a3ca523daac2c3dc35ee9e510bb709e91ab1b4eb4e9c7fc0f00447",
+      "operationKey": "web:matchers:d99c402276a3",
+      "startedAt": "2026-12-14T13:09:22.456Z",
+      "outputDigest": "99efd7ed0c06b9fa5a3abbca5ea0dbc5285312811dbd9ff388ce0f053455e68f",
+      "completedAt": "2026-12-14T13:16:41.885Z"
+    },
+    "final-scan": {
+      "status": "complete",
+      "inputDigest": "2bfccc9a02bb87ae843da07a8de1b700d514e81ae116b28c5f5a0113e0ac2b48",
+      "operationKey": "web:final-scan:2bfccc9a02bb",
+      "startedAt": "2026-12-14T13:16:41.893Z",
+      "outputDigest": "744976fe584853e59946cc313cfdc2e612db6912a2e9024a2ce7808bceca9e64",
+      "completedAt": "2026-12-14T13:16:42.340Z"
+    },
+    "process": {
+      "status": "complete",
+      "inputDigest": "b1c0c40992727486751ecd3db18e89078967820d7f5bb7af6b6eb790b13ccb47",
+      "operationKey": "web:process:b1c0c4099272",
+      "startedAt": "2026-12-14T13:16:42.346Z",
+      "outputDigest": "f83fde832a32bfd5a18157f507e31911ebe19f47dffee6bb6968e363ff03e4b6",
+      "completedAt": "2026-12-14T13:45:19.496Z"
+    }
+  },
+  "matcherAttempts": [
+    {
+      "proposedSlugs": [
+        "sveltekit-page-options",
+        "svelte-html-block",
+        "svelte-noindex-route",
+        "bun-serve-front-wrapper",
+        "stt-worker-thread-protocol",
+        "stt-wav-decode-offload",
+        "sveltekit-server-init-hook",
+        "stt-settings-from-env",
+        "esp-web-tools-install-flow",
+        "esp-serial-watchdog-reset",
+        "playwright-page-capture",
+        "onnx-inference-session",
+        "docs-link-scheme-policy"
+      ],
+      "proposedSpecs": [
+        {
+          "version": 1,
+          "slug": "sveltekit-page-options",
+          "description": "SvelteKit route-level page options that decide how a route is built and served: prerender, ssr, csr, trailingSlash and the EntryGenerator list of prerendered dynamic entries. Flipping one of these turns a static page into a live server route (or an API route into a prerendered file), so every change to them is a change to the route's exposure.",
+          "noiseTier": "precise",
+          "filePatterns": [
+            "src/routes/**/+page.ts",
+            "src/routes/**/+page.js",
+            "src/routes/**/+page.server.ts",
+            "src/routes/**/+layout.ts",
+            "src/routes/**/+layout.server.ts",
+            "src/routes/**/+server.ts"
+          ],
+          "requires": {
+            "tech": [
+              "sveltekit"
+            ]
+          },
+          "patterns": [
+            {
+              "source": "^export const prerender\\s*=",
+              "flags": "m",
+              "label": "prerender flag"
+            },
+            {
+              "source": "^export const (ssr|csr)\\s*=",
+              "flags": "m",
+              "label": "ssr/csr flag"
+            },
+            {
+              "source": "^export const trailingSlash\\s*=",
+              "flags": "m",
+              "label": "trailingSlash option"
+            },
+            {
+              "source": "^export const entries\\s*:\\s*EntryGenerator",
+              "flags": "m",
+              "label": "prerendered entry list"
+            }
+          ],
+          "excludeFilePatterns": [
+            "**/node_modules/**",
+            ".svelte-kit/**",
+            "build/**"
+          ],
+          "examples": [
+            "export const prerender = true;",
+            "export const trailingSlash = 'always';",
+            "export const prerender = false;",
+            "export const entries: EntryGenerator = () => DOCS.map(({ slug }) => ({ slug }));"
+          ],
+          "closesSurfaceIds": [
+            "site-and-docs-pages"
+          ]
+        },
+        {
+          "version": 1,
+          "slug": "svelte-html-block",
+          "description": "Svelte's {@html} block, which inserts a string into the page as markup instead of text. The docs pages put build-time-rendered repository Markdown in this way, so whatever the renderer lets through becomes live HTML.",
+          "noiseTier": "precise",
+          "filePatterns": [
+            "src/routes/**/*.svelte",
+            "src/lib/**/*.svelte"
+          ],
+          "requires": {
+            "tech": [
+              "svelte"
+            ]
+          },
+          "patterns": [
+            {
+              "source": "\\{@html\\s",
+              "label": "{@html} raw markup block"
+            }
+          ],
+          "excludeFilePatterns": [
+            "**/node_modules/**",
+            ".svelte-kit/**",
+            "build/**"
+          ],
+          "examples": [
+            "{@html doc.html}"
+          ],
+          "closesSurfaceIds": [
+            "site-and-docs-pages"
+          ]
+        },
+        {
+          "version": 1,
+          "slug": "svelte-noindex-route",
+          "description": "A SvelteKit page component that asks crawlers to skip it with a robots noindex meta tag. Such pages (the share-image artboard, the placeholder photo booth) are internal build fixtures that nothing links to, yet they are prerendered and published with the rest of the site, so the tag is all that hides them.",
+          "noiseTier": "precise",
+          "filePatterns": [
+            "src/routes/**/+page.svelte",
+            "src/routes/**/+layout.svelte"
+          ],
+          "requires": {
+            "tech": [
+              "sveltekit"
+            ]
+          },
+          "patterns": [
+            {
+              "source": "<meta\\s+name=\"robots\"\\s+content=\"[^\"]*noindex",
+              "flags": "i",
+              "label": "robots noindex on a published page"
+            }
+          ],
+          "excludeFilePatterns": [
+            "**/node_modules/**",
+            ".svelte-kit/**",
+            "build/**"
+          ],
+          "examples": [
+            "<meta name=\"robots\" content=\"noindex\" />"
+          ],
+          "closesSurfaceIds": [
+            "site-and-docs-pages"
+          ]
+        },
+        {
+          "version": 1,
+          "slug": "bun-serve-front-wrapper",
+          "description": "The wrapper placed around adapter-bun's call to Bun.serve: the instrumentation file replaces Bun.serve, and front.ts wraps the adapter's route table and fetch handler to set Cache-Control and charset on every response and to serve the firmware binaries from disk by a name taken out of the request path.",
+          "noiseTier": "precise",
+          "filePatterns": [
+            "src/instrumentation.server.ts",
+            "src/lib/server/front.ts"
+          ],
+          "requires": {
+            "tech": [
+              "bun"
+            ],
+            "sentinelFiles": [
+              "src/lib/server/front.ts"
+            ]
+          },
+          "patterns": [
+            {
+              "source": "Bun\\.serve\\s*=",
+              "label": "Bun.serve replaced"
+            },
+            {
+              "source": "const serve = Bun\\.serve",
+              "label": "original Bun.serve kept"
+            },
+            {
+              "source": "export function front\\b",
+              "label": "front() over the adapter's serve options"
+            },
+            {
+              "source": "function (wrapRoute|serveFirmware|readFirmware|encodingFor)\\(",
+              "label": "route wrapper / firmware file serving"
+            },
+            {
+              "source": "decodeURIComponent\\(name\\)",
+              "label": "request path decoded into a file name"
+            }
+          ],
+          "examples": [
+            "Bun.serve = ((options: ServeOptions) =>",
+            "const serve = Bun.serve;",
+            "export function front<T extends ServeOptions>(options: T, { base, firmwareDir }: FrontOptions): T {",
+            "function serveFirmware(request: Request, firmware: FirmwareFile): Response {",
+            "name = decodeURIComponent(name);"
+          ],
+          "closesSurfaceIds": [
+            "bun-server-front"
+          ]
+        },
+        {
+          "version": 1,
+          "slug": "stt-worker-thread-protocol",
+          "description": "The message protocol between the transcription engine and its model worker threads: the engine starts workers and posts clip/abort/stop messages, and the worker side answers ready/text/error/stopped. A clip, its abort and the thread's stop all cross this boundary, and a mishandled message leaves a slot held or a clip answered to the wrong caller.",
+          "noiseTier": "normal",
+          "filePatterns": [
+            "src/lib/server/stt/*.ts"
+          ],
+          "requires": {
+            "sentinelFiles": [
+              "src/lib/server/stt/types.ts"
+            ]
+          },
+          "patterns": [
+            {
+              "source": "from 'node:worker_threads'",
+              "label": "worker thread module"
+            },
+            {
+              "source": "serveSlot\\(",
+              "label": "slot protocol entry point"
+            },
+            {
+              "source": "new Worker\\(",
+              "label": "model slot thread started"
+            },
+            {
+              "source": "(port|worker)\\.postMessage\\(",
+              "label": "clip/abort/stop message"
+            },
+            {
+              "source": "\\bparentPort\\b",
+              "label": "worker side of a slot"
+            }
+          ],
+          "examples": [
+            "import { parentPort, workerData } from 'node:worker_threads';",
+            "export async function serveSlot(port: SlotPort, load: () => Promise<ClipTranscriber>): Promise<void> {",
+            "const worker = new Worker(script, { workerData: data });",
+            "slot.worker.postMessage({ type: 'stop' } satisfies Request);",
+            "await serveSlot(parentPort, () => Transcriber.load(modelDir, { threads }));"
+          ],
+          "closesSurfaceIds": [
+            "transcription-queue-and-workers"
+          ]
+        },
+        {
+          "version": 1,
+          "slug": "stt-wav-decode-offload",
+          "description": "Where an uploaded WAV is actually parsed into samples. The service may only read the header; the conversion of untrusted audio belongs on an engine thread (the model worker, or the mock engine where it is called), never on the main thread that also serves the website.",
+          "noiseTier": "precise",
+          "filePatterns": [
+            "src/lib/server/stt/*.ts",
+            "src/routes/v1/**/+server.ts"
+          ],
+          "requires": {
+            "sentinelFiles": [
+              "src/lib/server/stt/wav.ts"
+            ]
+          },
+          "patterns": [
+            {
+              "source": "decodeWav\\(",
+              "label": "untrusted WAV decoded to samples"
+            },
+            {
+              "source": "audio instanceof Float32Array",
+              "label": "samples-or-uploaded-file clip"
+            }
+          ],
+          "examples": [
+            "const pcm = audio instanceof Float32Array ? audio : decodeWav(audio.bytes, audio.wav);",
+            "export function decodeWav(bytes: Uint8Array, wav: WavFormat): Float32Array {"
+          ],
+          "closesSurfaceIds": [
+            "transcription-queue-and-workers"
+          ]
+        },
+        {
+          "version": 1,
+          "slug": "sveltekit-server-init-hook",
+          "description": "The server's lifecycle: SvelteKit's init hook starting the transcription service, and the signal and shutdown handlers that stop it. A stop that returns before the engine's threads have let go kills the process mid model run; one that never runs leaves requests waiting past the container's grace period.",
+          "noiseTier": "precise",
+          "filePatterns": [
+            "src/hooks.server.ts",
+            "src/lib/server/stt/boot.ts"
+          ],
+          "requires": {
+            "tech": [
+              "sveltekit"
+            ]
+          },
+          "patterns": [
+            {
+              "source": "export const init\\s*:\\s*ServerInit",
+              "label": "SvelteKit server init hook"
+            },
+            {
+              "source": "process\\.(once|on)\\('SIG(TERM|INT)'",
+              "label": "termination signal handler"
+            },
+            {
+              "source": "'sveltekit:shutdown'",
+              "label": "adapter shutdown event"
+            },
+            {
+              "source": "export function (startStt|stopStt)\\(",
+              "label": "service start/stop"
+            }
+          ],
+          "examples": [
+            "export const init: ServerInit = () => {",
+            "process.once('SIGTERM', stop);",
+            "process.on('sveltekit:shutdown', stop);",
+            "export function stopStt(): Promise<void> {"
+          ],
+          "closesSurfaceIds": [
+            "server-boot-and-model-fetch"
+          ]
+        },
+        {
+          "version": 1,
+          "slug": "stt-settings-from-env",
+          "description": "The transcription service's settings read out of the process environment: the engine choice, the model directory, the slot, queue and per-address limits, and the accepted API keys. These values are the admission limits the public endpoint enforces, so a default or a parse that silently widens one widens the service.",
+          "noiseTier": "precise",
+          "filePatterns": [
+            "src/hooks.server.ts",
+            "src/lib/server/stt/config.ts"
+          ],
+          "requires": {
+            "sentinelFiles": [
+              "src/lib/server/stt/config.ts"
+            ]
+          },
+          "patterns": [
+            {
+              "source": "export function sttSettings\\(",
+              "label": "settings builder"
+            },
+            {
+              "source": "sttSettings\\(process\\.env",
+              "label": "settings taken from the environment"
+            },
+            {
+              "source": "env\\.(STT_[A-Z_]+|MODEL_DIR|VOCAKEY_KEYS)",
+              "label": "service environment variable"
+            },
+            {
+              "source": "number\\(env, '[A-Z_]+'",
+              "label": "numeric limit from the environment"
+            }
+          ],
+          "examples": [
+            "export function sttSettings(env: Env, { dev = false } = {}): SttSettings {",
+            "startStt(sttSettings(process.env, { dev }));",
+            "keys: acceptedKeys(env.VOCAKEY_KEYS)",
+            "perAddress: number(env, 'STT_PER_IP', DEFAULTS.perAddress, { integer: true, min: 1 }),"
+          ],
+          "closesSurfaceIds": [
+            "server-boot-and-model-fetch"
+          ]
+        },
+        {
+          "version": 1,
+          "slug": "esp-web-tools-install-flow",
+          "description": "The browser install flow built on ESP Web Tools and Web Serial: the install button's click, the port picker, the restart request written to a running device's console, the wait for its bootloader port, and the hand-off to ESP Web Tools' install dialog. Every step here writes to a serial port the page was handed by the user.",
+          "noiseTier": "precise",
+          "filePatterns": [
+            "src/lib/installer.ts",
+            "src/lib/components/*.svelte"
+          ],
+          "requires": {
+            "sentinelFiles": [
+              "src/lib/installer.ts"
+            ]
+          },
+          "patterns": [
+            {
+              "source": "esp-web-tools/dist/",
+              "label": "ESP Web Tools module"
+            },
+            {
+              "source": "esp-web-install-button",
+              "label": "ESP Web Tools install button"
+            },
+            {
+              "source": "ewt-install-dialog",
+              "label": "ESP Web Tools install dialog"
+            },
+            {
+              "source": "navigator\\.serial",
+              "label": "Web Serial access"
+            },
+            {
+              "source": "installer\\.(pickPort|pickBootloader|isKeyboard|canAsk|openInstallDialog|askToRestart|waitForBootloader)\\(",
+              "label": "install flow step"
+            }
+          ],
+          "examples": [
+            "import { requestSerialPort } from 'esp-web-tools/dist/util/serial.js';",
+            "<esp-web-install-button manifest=\"manifest.json\">",
+            "const dialog = document.createElement('ewt-install-dialog');",
+            "navigator.serial.addEventListener('connect', onConnect);",
+            "const port = await installer.pickPort(connect);",
+            "port = await installer.pickBootloader();"
+          ],
+          "closesSurfaceIds": [
+            "browser-firmware-installer"
+          ]
+        },
+        {
+          "version": 1,
+          "slug": "esp-serial-watchdog-reset",
+          "description": "The replacement for ESP Web Tools' post-install reset: raw register writes through the flasher stub that arm the chip's RTC watchdog, with the RTS reset kept for the error paths, plus the build-time swap that puts this function in place of the library's own. Writing the wrong register, or losing the swap, leaves a freshly installed board dark.",
+          "noiseTier": "precise",
+          "filePatterns": [
+            "src/lib/install-reset.ts",
+            "vite.config.ts"
+          ],
+          "requires": {
+            "sentinelFiles": [
+              "src/lib/install-reset.ts"
+            ]
+          },
+          "patterns": [
+            {
+              "source": "esploader\\.writeReg\\(",
+              "label": "register write through the flasher stub"
+            },
+            {
+              "source": "RTC_CNTL_WDT",
+              "label": "RTC watchdog register"
+            },
+            {
+              "source": "transport\\.setRTS\\(",
+              "label": "RTS reset fallback"
+            },
+            {
+              "source": "(startNewFirmware|hardResetDevice)\\b",
+              "label": "post-install reset swap"
+            }
+          ],
+          "examples": [
+            "await esploader.writeReg(RTC_CNTL_WDTWPROTECT_REG, RTC_CNTL_WDT_WKEY);",
+            "const RTC_CNTL_WDTCONFIG0_REG = 0x6000_8098;",
+            "await transport.setRTS(true);",
+            "export async function startNewFirmware(transport: Transport, esploader: ESPLoader): Promise<void> {"
+          ],
+          "closesSurfaceIds": [
+            "browser-firmware-installer"
+          ]
+        },
+        {
+          "version": 1,
+          "slug": "playwright-page-capture",
+          "description": "Build scripts that drive a headless Chromium over the site's own pages to render the share image, the share video, the favicon and the device placeholder, and then run an external encoder on what they capture. They take the URL and the output path from argv and write committed assets.",
+          "noiseTier": "normal",
+          "filePatterns": [
+            "scripts/*.mjs",
+            "scripts/*.ts"
+          ],
+          "patterns": [
+            {
+              "source": "from 'playwright'",
+              "label": "headless browser driver"
+            },
+            {
+              "source": "chromium\\.launch\\(",
+              "label": "browser launched by a build script"
+            },
+            {
+              "source": "browser\\.newPage\\(",
+              "label": "page opened for capture"
+            },
+            {
+              "source": "page\\.(goto|screenshot|evaluate)\\(",
+              "label": "page driven and captured"
+            },
+            {
+              "source": "execFileSync\\(",
+              "label": "external tool run from a build script"
+            }
+          ],
+          "examples": [
+            "import { chromium } from 'playwright';",
+            "const browser = await chromium.launch();",
+            "const page = await browser.newPage({ deviceScaleFactor: 1 });",
+            "await page.goto(url, { waitUntil: 'networkidle' });",
+            "execFileSync("
+          ],
+          "closesSurfaceIds": [
+            "build-and-image-scripts"
+          ]
+        },
+        {
+          "version": 1,
+          "slug": "onnx-inference-session",
+          "description": "ONNX Runtime sessions: where the speech model's graph files are loaded and fed tensors, in the engine's transcriber and in the image's runtime smoke check. The session options and the file paths decide what native code the server loads and on which threads it runs.",
+          "noiseTier": "precise",
+          "filePatterns": [
+            "scripts/*.ts",
+            "src/lib/server/stt/*.ts"
+          ],
+          "patterns": [
+            {
+              "source": "from 'onnxruntime-node'",
+              "label": "ONNX Runtime import"
+            },
+            {
+              "source": "import\\('onnxruntime-node'\\)",
+              "label": "ONNX Runtime loaded at run time"
+            },
+            {
+              "source": "InferenceSession\\.create\\(",
+              "label": "model session created"
+            },
+            {
+              "source": "new ort\\.Tensor\\(",
+              "label": "tensor fed to the model"
+            }
+          ],
+          "examples": [
+            "import * as ort from 'onnxruntime-node';",
+            "const ort = await import('onnxruntime-node');",
+            "const session = await ort.InferenceSession.create(MODEL, { executionProviders: ['cpu'], logSeverityLevel: 3 });",
+            "const encoder = await ort.InferenceSession.create(path.join(modelDir, 'encoder.onnx'), session);"
+          ],
+          "closesSurfaceIds": [
+            "build-and-image-scripts"
+          ]
+        },
+        {
+          "version": 1,
+          "slug": "docs-link-scheme-policy",
+          "description": "The link policy shared by the build-time Markdown renderer and the built-site link check: the set of schemes a link may leave the repository by, the refusal of javascript:, vbscript: and data: addresses, and the GitHub heading ids and entity decoding both sides use to resolve anchors. Widening either side lets an address out of the repository's Markdown and into a rendered page.",
+          "noiseTier": "precise",
+          "filePatterns": [
+            "src/lib/server/docs.ts",
+            "src/lib/server/headings.js",
+            "scripts/check-links.mjs"
+          ],
+          "requires": {
+            "sentinelFiles": [
+              "src/lib/server/headings.js"
+            ]
+          },
+          "patterns": [
+            {
+              "source": "SCHEMES(\\s*=\\s*new Set\\(|\\.has\\()",
+              "label": "allowed link schemes"
+            },
+            {
+              "source": "scheme === '(javascript|vbscript|data):'",
+              "label": "dangerous scheme refused"
+            },
+            {
+              "source": "new URL\\(ref\\)\\.protocol",
+              "label": "link scheme taken from the address"
+            },
+            {
+              "source": "(anchorsIn|decodeEntities|headingIds)\\(",
+              "label": "heading ids and entity decoding"
+            }
+          ],
+          "examples": [
+            "const SCHEMES = new Set(['http:', 'https:', 'mailto:']);",
+            "if (scheme === 'javascript:' || scheme === 'vbscript:' || scheme === 'data:') {",
+            "return new URL(ref).protocol;",
+            "export function anchorsIn(source) {",
+            "const href = decodeEntities(token.href);"
+          ],
+          "closesSurfaceIds": [
+            "site-and-docs-pages",
+            "build-and-image-scripts"
+          ]
+        }
+      ],
+      "acceptedSlugs": [
+        "sveltekit-page-options",
+        "svelte-html-block",
+        "svelte-noindex-route",
+        "bun-serve-front-wrapper",
+        "stt-worker-thread-protocol",
+        "stt-wav-decode-offload",
+        "sveltekit-server-init-hook",
+        "stt-settings-from-env",
+        "esp-web-tools-install-flow",
+        "esp-serial-watchdog-reset",
+        "playwright-page-capture",
+        "onnx-inference-session",
+        "docs-link-scheme-policy"
+      ],
+      "rejected": [],
+      "outcome": "rescanned",
+      "scanRunId": "20261214131641-8692f1bcdfc9cac7"
+    }
+  ],
+  "agent": {
+    "type": "claude-agent-sdk",
+    "model": "claude-opus-5",
+    "thinkingLevel": "xhigh"
+  },
+  "updatedAt": "2026-12-14T13:45:19.497Z",
+  "setupLogPath": "data/web/setup/setup-20261214130506-71486.jsonl",
+  "connection": {
+    "route": {
+      "mode": "local",
+      "provider": "local"
+    },
+    "agentTypes": [
+      "claude-agent-sdk"
+    ],
+    "modelVerifiedAt": "2026-12-14T13:05:16.685Z"
+  },
+  "sourceFingerprint": "580a35c106ff81e0edec24c34676c79773bc60a5e474becd8fb1af4bdada63ea",
+  "infoDigest": "165e15a53b9eec46eb3e1d0fd213fd77975dee8e2ca13d7eaa02800b5dbb3061",
+  "inventoryDigest": "ba406eead7b8c25144e1e43692fb35a91c40989169221641efd2da2f890c7353",
+  "baselineScanRunId": "20261214130921-a73a5e18f34710ab",
+  "baselineScanSummary": {
+    "runId": "20261214130921-a73a5e18f34710ab",
+    "languageStats": [
+      {
+        "language": "typescript",
+        "scannedFiles": 65,
+        "candidates": 36,
+        "matchRate": 0.5538461538461539
+      },
+      {
+        "language": "javascript",
+        "scannedFiles": 6,
+        "candidates": 1,
+        "matchRate": 0.16666666666666666
+      },
+      {
+        "language": "python",
+        "scannedFiles": 1,
+        "candidates": 0,
+        "matchRate": 0
+      }
+    ]
+  },
+  "finalScanRunId": "20261214131641-8692f1bcdfc9cac7",
+  "finalScanSummary": {
+    "runId": "20261214131641-8692f1bcdfc9cac7",
+    "languageStats": [
+      {
+        "language": "typescript",
+        "scannedFiles": 65,
+        "candidates": 48,
+        "matchRate": 0.7384615384615385
+      },
+      {
+        "language": "javascript",
+        "scannedFiles": 6,
+        "candidates": 6,
+        "matchRate": 1
+      },
+      {
+        "language": "python",
+        "scannedFiles": 1,
+        "candidates": 0,
+        "matchRate": 0
+      }
+    ]
+  },
+  "matcherDigest": "99783c67086dfe2aec1c8e8853b0419c6c4d880fd2b00da1250514c7a074a8bc",
+  "coverageReport": {
+    "policyVersion": 1,
+    "passed": true,
+    "sourceFileCount": 424,
+    "candidateFileCount": 59,
+    "surfaces": [
+      {
+        "id": "transcription-api",
+        "kind": "http",
+        "exposure": "public",
+        "fileCount": 6,
+        "coveredFileCount": 4,
+        "fileCoverageRatio": 0.6666666666666666,
+        "representativeFileCount": 4,
+        "coveredRepresentativeFileCount": 4,
+        "representativeCoverageRatio": 1,
+        "uncoveredExamples": [
+          "src/lib/server/stt/address.ts",
+          "src/lib/server/stt/errors.ts"
+        ],
+        "passed": true,
+        "reasons": []
+      },
+      {
+        "id": "api-status-endpoints",
+        "kind": "http",
+        "exposure": "public",
+        "fileCount": 3,
+        "coveredFileCount": 2,
+        "fileCoverageRatio": 0.6666666666666666,
+        "representativeFileCount": 2,
+        "coveredRepresentativeFileCount": 2,
+        "representativeCoverageRatio": 1,
+        "uncoveredExamples": [
+          "src/lib/server/stt/address.ts"
+        ],
+        "passed": true,
+        "reasons": []
+      },
+      {
+        "id": "site-and-docs-pages",
+        "kind": "http",
+        "exposure": "public",
+        "fileCount": 13,
+        "coveredFileCount": 10,
+        "fileCoverageRatio": 0.7692307692307693,
+        "representativeFileCount": 3,
+        "coveredRepresentativeFileCount": 3,
+        "representativeCoverageRatio": 1,
+        "uncoveredExamples": [
+          "src/routes/+page.svelte",
+          "src/routes/docs/+page.svelte",
+          "src/routes/docs/[slug]/+page.svelte"
+        ],
+        "passed": true,
+        "reasons": []
+      },
+      {
+        "id": "bun-server-front",
+        "kind": "http",
+        "exposure": "public",
+        "fileCount": 2,
+        "coveredFileCount": 2,
+        "fileCoverageRatio": 1,
+        "representativeFileCount": 2,
+        "coveredRepresentativeFileCount": 2,
+        "representativeCoverageRatio": 1,
+        "uncoveredExamples": [],
+        "passed": true,
+        "reasons": []
+      },
+      {
+        "id": "transcription-queue-and-workers",
+        "kind": "queue",
+        "exposure": "internal",
+        "fileCount": 6,
+        "coveredFileCount": 6,
+        "fileCoverageRatio": 1,
+        "representativeFileCount": 3,
+        "coveredRepresentativeFileCount": 3,
+        "representativeCoverageRatio": 1,
+        "uncoveredExamples": [],
+        "passed": true,
+        "reasons": []
+      },
+      {
+        "id": "server-boot-and-model-fetch",
+        "kind": "other",
+        "exposure": "internal",
+        "fileCount": 4,
+        "coveredFileCount": 4,
+        "fileCoverageRatio": 1,
+        "representativeFileCount": 4,
+        "coveredRepresentativeFileCount": 4,
+        "representativeCoverageRatio": 1,
+        "uncoveredExamples": [],
+        "passed": true,
+        "reasons": []
+      },
+      {
+        "id": "browser-firmware-installer",
+        "kind": "other",
+        "exposure": "public",
+        "fileCount": 4,
+        "coveredFileCount": 4,
+        "fileCoverageRatio": 1,
+        "representativeFileCount": 3,
+        "coveredRepresentativeFileCount": 3,
+        "representativeCoverageRatio": 1,
+        "uncoveredExamples": [],
+        "passed": true,
+        "reasons": []
+      },
+      {
+        "id": "build-and-image-scripts",
+        "kind": "cli",
+        "exposure": "internal",
+        "fileCount": 10,
+        "coveredFileCount": 9,
+        "fileCoverageRatio": 0.9,
+        "representativeFileCount": 2,
+        "coveredRepresentativeFileCount": 2,
+        "representativeCoverageRatio": 1,
+        "uncoveredExamples": [
+          "scripts/stt-bench.ts"
+        ],
+        "passed": true,
+        "reasons": []
+      }
+    ],
+    "languageWarnings": [],
+    "explosionWarnings": [],
+    "reasons": []
+  },
+  "processRunId": "20261214131642-06229fb0126ddaf7"
+}

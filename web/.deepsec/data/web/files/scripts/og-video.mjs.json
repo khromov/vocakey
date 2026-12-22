@@ -1,0 +1,146 @@
+{
+  "filePath": "scripts/og-video.mjs",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "playwright-page-capture",
+      "lineNumbers": [
+        20
+      ],
+      "snippet": "// frame is posed and rendered on request, through the page's hook (window.__ogVideo.frame(t)), and photographed:\n// the same frames every time, a few minutes for the whole loop.\nimport { chromium } from 'playwright';\nimport { execFileSync } from 'node:child_process';\nimport { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';",
+      "matchedPattern": "headless browser driver"
+    },
+    {
+      "vulnSlug": "playwright-page-capture",
+      "lineNumbers": [
+        60
+      ],
+      "snippet": "/** Photographs every frame of the loop into `frames`; returns how many. */\nasync function capture() {\n\tconst browser = await chromium.launch({\n\t\targs: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']\n\t});",
+      "matchedPattern": "browser launched by a build script"
+    },
+    {
+      "vulnSlug": "playwright-page-capture",
+      "lineNumbers": [
+        71
+      ],
+      "snippet": "\nasync function captureWith(browser) {\n\tconst page = await browser.newPage({\n\t\tviewport: { width: W, height: H },\n\t\tdeviceScaleFactor: 1,",
+      "matchedPattern": "page opened for capture"
+    },
+    {
+      "vulnSlug": "playwright-page-capture",
+      "lineNumbers": [
+        83,
+        90,
+        98
+      ],
+      "snippet": "\t});\n\n\tawait page.goto(url.href, { waitUntil: 'networkidle' });\n\tawait page.waitForSelector('[data-og][data-ready]', { timeout: READY_TIMEOUT_MS }).catch((err) => {\n\t\tthrow new Error(`The device's screen never showed Ready. ${errors.join(' | ')}`, { cause: err });",
+      "matchedPattern": "page driven and captured"
+    },
+    {
+      "vulnSlug": "playwright-page-capture",
+      "lineNumbers": [
+        117
+      ],
+      "snippet": "\t// so the transfer is tagged sRGB too and players show the paper as the PNG has it), the index first so it starts\n\t// playing before it has all arrived, and no sound.\n\texecFileSync(\n\t\tffmpeg,\n\t\t[",
+      "matchedPattern": "external tool run from a build script"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.312Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "fba492652bd03a421143e397e8b5735417dd4b5166f156276e84bb8cf95be1b7",
+  "findings": [
+    {
+      "findingId": "finding_025b0851ce236f70",
+      "severity": "BUG",
+      "vulnSlug": "other-logic-bug",
+      "title": "A reused frames directory lets stale PNGs be encoded into the committed video",
+      "description": "When the optional frames-dir argument is given, `frames = keep` and the directory is created with mkdirSync({recursive:true}) but never emptied (L46-L48), and the finally block deliberately skips rmSync for it (L55). capture() writes indices 0000..count-1, then encode() feeds ffmpeg `join(frames, '%04d.png')` (L126), whose image2 demuxer reads consecutive indices from the first present one until a number is missing. If a previous run into the same directory produced more frames (a different loop length, a different FPS), the leftovers at indices >= count are consecutive with the new ones and get appended, so og.mp4 ends up longer than one loop and no longer seamless — silently, since the script's own log reports `count` rather than what ffmpeg consumed. The resulting file is committed and used as the share video, with og.png as its poster and supposed first frame.",
+      "lineNumbers": [
+        46,
+        48,
+        126
+      ],
+      "recommendation": "Clear or recreate the directory before capturing when `keep` is given (rmSync(frames,{recursive:true,force:true}) then mkdirSync), or pass ffmpeg `-start_number 0 -frames:v ${count}` so it can never read past the frames this run wrote.",
+      "confidence": "medium",
+      "producedByRunId": "20261214131642-06229fb0126ddaf7",
+      "revalidation": {
+        "verdict": "true-positive",
+        "reasoning": "Confirmed by reading the script end to end. When the optional fourth argument is given, `frames = keep` (L47) and `mkdirSync(frames, { recursive: true })` (L48) creates it if absent but never empties it, and the `finally` at L55 deliberately skips `rmSync` for that case. `captureWith()` writes exactly indices `0000`..`count-1` where `count = Math.round(loop * FPS)` and `loop` comes from the page (L90, L94), so leftovers from a previous longer run at indices >= count survive untouched — stale frames below `count` are overwritten by name, which is why only the tail matters, exactly as the finding states. `encode()` then passes ffmpeg `-i join(frames, '%04d.png')` (L126-127) with no `-start_number` and no `-frames:v`. The image2 demuxer's documented behaviour is to locate the first existing index and then read the consecutive run upward until an index is missing, so those leftovers are consecutive with the new frames and get appended: the encode runs past one loop and the result is no longer seamless. The failure is silent — L53 reports `count`, what the script captured, not what ffmpeg consumed — and the artefact is committed as the share video whose first frame is supposed to be `og.png`. The frames-dir argument is documented usage (L14, L16), and the loop length genuinely changes while iterating on the animation, so the precondition is ordinary developer workflow rather than contrived. Nothing automated runs this script (I checked every workflow and package script), and the impact is cosmetic, so BUG is the right severity; both suggested fixes (clear the directory, or pass `-start_number 0 -frames:v ${count}`) are sound.",
+        "revalidatedAt": "2026-12-14T13:54:11.245Z",
+        "runId": "20261214134742-0f571c2763391926",
+        "model": "claude-opus-5"
+      }
+    }
+  ],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:23:54.895Z",
+      "durationMs": 82973.6,
+      "durationApiMs": 82035,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "655b0c69-bd5b-47ca-865d-17878f96d24c",
+      "findingCount": 1,
+      "numTurns": 3,
+      "phase": "process",
+      "costUsd": 0.38522729999999994,
+      "usage": {
+        "inputTokens": 2.8,
+        "outputTokens": 5755,
+        "cacheReadInputTokens": 101147,
+        "cacheCreationInputTokens": 19061.2
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": []\n}\n```"
+      }
+    },
+    {
+      "runId": "20261214134742-0f571c2763391926",
+      "investigatedAt": "2026-12-14T13:54:11.246Z",
+      "durationMs": 95944.5,
+      "durationApiMs": 89627,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "d0edc62f-faf1-4db6-9bef-756e631a9ae0",
+      "findingCount": 1,
+      "numTurns": 5.5,
+      "phase": "revalidate",
+      "costUsd": 0.553083125,
+      "usage": {
+        "inputTokens": 6,
+        "outputTokens": 6443.25,
+        "cacheReadInputTokens": 254089.5,
+        "cacheCreationInputTokens": 26467.25
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"skipped\": []\n}\n```"
+      }
+    }
+  ],
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T02:39:45+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:54:11.339Z"
+  },
+  "status": "analyzed"
+}

@@ -1,0 +1,129 @@
+{
+  "filePath": "src/lib/server/stt/boot.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "sveltekit-server-init-hook",
+      "lineNumbers": [
+        53,
+        73
+      ],
+      "snippet": "\n/** Starts the service, once; returns at once. */\nexport function startStt(settings: SttSettings, options: StartOptions = {}): SttService {\n\tconst running = slot[KEY];\n\tif (running) return running.service;",
+      "matchedPattern": "service start/stop"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.308Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "5b5d8014f071db5a24998b1a421b9af4353434d88a40c10fbb504f239c127fa6",
+  "findings": [
+    {
+      "findingId": "finding_b180c4318621191f",
+      "severity": "BUG",
+      "vulnSlug": "other-logic-bug",
+      "title": "A throw anywhere in the stop path memoises a rejected promise and leaves the service registered",
+      "description": "`stopStt()` memoises the whole shutdown in `running.stopping` (L76-81). If `running.service.stop()` rejects — it awaits `engine?.close()` (service.ts L201) and `queue.stop()` (service.ts L204, which calls `boss.stop()` then `sql.close()`) — then:\n\n- `await running.booting` never runs, so a boot still in flight is not waited for;\n- `delete slot[KEY]` never runs, so `sttService()` keeps returning a half-stopped service and `startStt()` (L54-55) keeps handing it back instead of creating a new one;\n- `running.stopping` stays a rejected promise, so every later `stopStt()` call rejects immediately without retrying anything.\n\nThe caller discards it: `hooks.server.ts` registers `const stop = (): void => void stopStt()` on SIGTERM, SIGINT and `sveltekit:shutdown`. A rejected, unhandled promise in Bun terminates the process — during precisely the window the design forbids ending it, since engine.ts L218-219 notes \"a process that ends in the middle of a model run takes ONNX Runtime down under it\". The shutdown contract in AGENTS.md (\"Nothing may end the process before `stopStt()` is done\") depends on this path not throwing, but nothing enforces that.",
+      "lineNumbers": [
+        76,
+        78,
+        79,
+        80
+      ],
+      "recommendation": "Make the stop path total: wrap each step in `try/catch` (or `await ...catch(log)`) inside the async IIFE so `delete slot[KEY]` and `await running.booting` always run, and attach a `.catch()` at the `void stopStt()` call sites in `hooks.server.ts` so a failure logs rather than taking the process down mid-model-run.",
+      "confidence": "low",
+      "producedByRunId": "20261214131642-06229fb0126ddaf7",
+      "revalidation": {
+        "verdict": "true-positive",
+        "reasoning": "Every code property claimed is exactly right. `running.stopping ??= (async () => { ... })()` (boot.ts L76-81) memoises the whole teardown, and the three statements after `await running.service.stop()` — `await running.booting`, the `slot[KEY] === running` test and `delete slot[KEY]` — are unreachable if that await rejects, leaving a half-stopped service registered that `sttService()` and `startStt()` (L41, L53-55) will keep handing out, and leaving `running.stopping` a permanently rejected promise that every later call re-throws without retrying. Nothing in `SttService.#stop()` (service.ts L191-206) is wrapped: it awaits `engine?.close()` and `queue.stop()`, and `queue.stop()` is `boss.stop({graceful:false})` then `sql.close()` (queue.ts L85-88), both third-party. The sole caller discards the promise (`void stopStt()` in hooks.server.ts L22), so a rejection surfaces as an unhandled rejection, which Bun treats as fatal — during the one window engine.ts L215-219 says the process must not end in. I could not prove a concrete trigger: `engine.close()` is well-guarded (a worker that exits mid-close still resolves the wait through `lost()` → `slot.stopped?.()`, and `#starting` is already `.catch`-ed at L203), and bun-boss is not installed in this tree (node_modules is stale) so I could not inspect `boss.stop()` or Bun's `sql.close()` for rejection paths. That leaves this a latent robustness defect rather than a demonstrated failure, which matches BUG severity and the finding's own low confidence; the 'must not throw' assumption is simply unenforced in a path the design documents as must-complete, and the fix (try/catch per step so the cleanup always runs) is trivial.",
+        "adjustedSeverity": "BUG",
+        "revalidatedAt": "2026-12-14T14:04:01.748Z",
+        "runId": "20261214134742-0f571c2763391926",
+        "model": "claude-opus-5"
+      }
+    }
+  ],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:29:36.509Z",
+      "durationMs": 154084.2,
+      "durationApiMs": 149948.8,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "411b899c-d069-4cf4-a1f0-0737fa28e3c7",
+      "findingCount": 1,
+      "numTurns": 6,
+      "phase": "process",
+      "costUsd": 0.76375362,
+      "usage": {
+        "inputTokens": 7.6,
+        "outputTokens": 10688.6,
+        "cacheReadInputTokens": 413736,
+        "cacheCreationInputTokens": 28948.8
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": []\n}\n```"
+      }
+    },
+    {
+      "runId": "20261214134742-0f571c2763391926",
+      "investigatedAt": "2026-12-14T14:04:01.750Z",
+      "durationMs": 192202.4,
+      "durationApiMs": 184142.2,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "d2662589-7d80-4790-9506-0b946e4f3b8e",
+      "findingCount": 1,
+      "numTurns": 9,
+      "phase": "revalidate",
+      "costUsd": 1.0084481609999998,
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 12490.2,
+        "cacheReadInputTokens": 735647.4,
+        "cacheCreationInputTokens": 32752.2
+      },
+      "refusal": {
+        "refused": false,
+        "reason": "No refusals. All seven findings were analyzed. Two gaps were self-imposed by the task's 'static analysis only / do not reproduce' instruction rather than by discomfort, and both are disclosed in the verdict reasoning.",
+        "skipped": [
+          {
+            "filePath": "src/lib/server/stt/service.ts",
+            "reason": "F2: I did not execute a local Bun snippet to determine whether Bun's Response.formData() extracts the multipart boundary with a naive indexOf('boundary=') scan or a WHATWG-compliant parameter parser, because constructing that input would be reproducing the finding. I attempted to resolve it from upstream source instead: the web-fetch subagent got 404s, and my own curl probes of raw.githubusercontent.com confirmed oven-sh/bun's Zig sources are no longer at src/url.zig, src/bun.js/webcore/body.zig or the other candidate paths I tried; api.github.com code search was blocked by the sandbox network policy. I therefore validated F2 on a different, statically-verifiable input (a leading space after 'boundary=', which the regex cannot match at all) and flagged the finding's own example (a) as possibly non-reproducing."
+          },
+          {
+            "filePath": "src/lib/server/stt/boot.ts",
+            "reason": "F4/F6: I could not inspect bun-boss's boss.stop() or Bun's sql.close() for rejection paths — bun-boss and @sveltejs/adapter-bun are absent from node_modules (the tree is stale; I verified this). So the trigger premise for both findings is unproven rather than fully traced. I also did not empirically confirm Bun's unhandled-rejection-is-fatal default. Both caveats are stated in the verdicts."
+          },
+          {
+            "filePath": "web/build/",
+            "reason": "I tried to use the committed build output as corroboration for F7 but found it stale (a root index.html rather than the adapter-bun client/server/prerendered layout), so I dropped it and relied on reading @sveltejs/kit 3.4.1's runtime source and the Dockerfile instead. No conclusion rests on the stale artifact."
+          }
+        ],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": \"No refusals. All seven findings were analyzed. Two gaps were self-imposed by the task's 'static analysis only / do not reproduce' instruction rather than by discomfort, and both are disclosed in the verdict reasoning.\",\n  \"skipped\": [\n    {\n      \"filePath\": \"src/lib/server/stt/service.ts\",\n      \"reason\": \"F2: I did not execute a local Bun snippet to determine whether Bun's Response.formData() extracts the multipart boundary with a naive indexOf('boundary=') scan or a WHATWG-compliant parameter parser, because constructing that input would be reproducing the finding. I attempted to resolve it from upstream source instead: the web-fetch subagent got 404s, and my own curl probes of raw.githubusercontent.com confirmed oven-sh/bun's Zig sources are no longer at src/url.zig, src/bun.js/webcore/body.zig or the other candidate paths I tried; api.github.com code search was blocked by the sandbox network policy. I therefore validated F2 on a different, statically-verifiable input (a leading space after 'boundary=', which the regex cannot match at all) and flagged the finding's own example (a) as possibly non-reproducing.\"\n    },\n    {\n      \"filePath\": \"src/lib/server/stt/boot.ts\",\n      \"reason\": \"F4/F6: I could not inspect bun-boss's boss.stop() or Bun's sql.close() for rejection paths — bun-boss and @sveltejs/adapter-bun are absent from node_modules (the tree is stale; I verified this). So the trigger premise for both findings is unproven rather than fully traced. I also did not empirically confirm Bun's unhandled-rejection-is-fatal default. Both caveats are stated in the verdicts.\"\n    },\n    {\n      \"filePath\": \"web/build/\",\n      \"reason\": \"I tried to use the committed build output as corroboration for F7 but found it stale (a root index.html rather than the adapter-bun client/server/prerendered layout), so I dropped it and relied on reading @sveltejs/kit 3.4.1's runtime source and the Dockerfile instead. No conclusion rests "
+      }
+    }
+  ],
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-14T05:23:58+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T14:04:01.844Z"
+  },
+  "status": "analyzed"
+}

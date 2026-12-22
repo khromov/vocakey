@@ -1,0 +1,60 @@
+{
+  "filePath": "src/lib/stage/rings.ts",
+  "projectId": "web",
+  "candidates": [
+    {
+      "vulnSlug": "insecure-crypto",
+      "lineNumbers": [
+        12
+      ],
+      "snippet": "export interface Rings {\n\tmesh: Mesh;\n\t/** `strength` 0..1 fades the whole effect; `time` in seconds drives the loop; `still` freezes it (reduced motion). */\n\tupdate(time: number, strength: number, still: boolean): void;\n\t/** Towards (`x`, `y`) in the rings' plane, mm; `focus` 0 = all round alike, 1 = mostly that way. */",
+      "matchedPattern": "weak cipher algorithm"
+    }
+  ],
+  "lastScannedAt": "2026-12-14T13:16:42.220Z",
+  "lastScannedRunId": "20261214131641-8692f1bcdfc9cac7",
+  "fileHash": "28f70b20a800d8f19087ac99ae9fd49954644bd36afed59ad01f804b961663f0",
+  "findings": [],
+  "analysisHistory": [
+    {
+      "runId": "20261214131642-06229fb0126ddaf7",
+      "investigatedAt": "2026-12-14T13:35:09.652Z",
+      "durationMs": 118005,
+      "durationApiMs": 116631.66666666667,
+      "agentType": "claude-agent-sdk",
+      "model": "claude-opus-5",
+      "modelConfig": {
+        "model": "claude-opus-5",
+        "thinkingLevel": "xhigh",
+        "reasoningEffort": "xhigh"
+      },
+      "agentSessionId": "a1627847-1429-4517-80da-577bce12d69e",
+      "findingCount": 0,
+      "numTurns": 6,
+      "phase": "process",
+      "costUsd": 0.7346724333333333,
+      "usage": {
+        "inputTokens": 9.333333333333334,
+        "outputTokens": 8242.333333333334,
+        "cacheReadInputTokens": 395999.6666666667,
+        "cacheCreationInputTokens": 33033.333333333336
+      },
+      "refusal": {
+        "refused": false,
+        "skipped": [],
+        "raw": "```json\n{\n  \"refused\": false,\n  \"reason\": null,\n  \"skipped\": []\n}\n```"
+      }
+    }
+  ],
+  "status": "analyzed",
+  "gitInfo": {
+    "recentCommitters": [
+      {
+        "name": "Stanislav Khromov",
+        "email": "stanislav.khromov+github@gmail.com",
+        "date": "2026-12-02T06:14:30+01:00"
+      }
+    ],
+    "enrichedAt": "2026-12-14T13:35:09.695Z"
+  }
+}
