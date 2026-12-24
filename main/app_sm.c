@@ -511,6 +511,7 @@ static void sm_task(void *arg)
             sleep_gate_usb(vbus, hid_kbd_usb_host());
             ui_set_usb(vbus);
             ui_set_ble((int)ble_kbd_status());
+            ble_kbd_set_battery(ui_battery_percent());
             const bool usb_now = hid_kbd_mounted();
             if (usb_now != s_usb) {
                 app_sm_post(usb_now ? EV_USB_MOUNT : EV_USB_UNMOUNT);

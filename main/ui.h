@@ -83,6 +83,10 @@ void ui_charging(bool on);
  * (ble_kbd_status_t's values). */
 void ui_set_ble(int status);
 
+/* The battery's level as Halo last read it, 0-100; 100 with no battery, or
+ * before the first read. */
+uint8_t ui_battery_percent(void);
+
 /* Turns the picture and the touch screen upside down. It lands on the next
  * frame. */
 void ui_set_flip(bool flipped);

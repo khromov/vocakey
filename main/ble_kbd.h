@@ -55,6 +55,10 @@ esp_err_t ble_kbd_start(void);
 void ble_kbd_set_enabled(bool on);
 bool ble_kbd_enabled(void);
 
+/* The battery level a computer reads, 0-100. Not pushed: notifying it would
+ * move the attributes that paired computers remember. */
+void ble_kbd_set_battery(uint8_t percent);
+
 /* A paired host is connected over an encrypted link. */
 bool ble_kbd_ready(void);
 

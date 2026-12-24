@@ -167,6 +167,7 @@ static esp_hid_device_config_t s_hid_cfg = {
 static esp_hidd_dev_t *s_hid;
 static struct os_mempool *s_report_pool; /* where a report's mbufs come from (MIN_FREE_MBUFS) */
 static uint8_t s_own_addr_type;
+static volatile uint8_t s_battery = 100; /* full until read: a 0 makes the computer warn of a low battery */
 static volatile bool s_started;
 static volatile bool s_enabled = true; /* switched on: advertises and takes connections */
 static bool s_synced; /* the host has synced: advertising can start (under s_adv_lock) */
@@ -601,6 +602,8 @@ esp_err_t ble_kbd_start(void)
 
     nimble_port_freertos_init(host_task);
     s_started = true;
+    /* The service starts at 0 %. After s_started, so that a level set meanwhile is not lost. */
+    esp_hidd_dev_battery_set(s_hid, s_battery);
     return ESP_OK;
 }
 
@@ -646,6 +649,17 @@ void ble_kbd_set_enabled(bool on)
 }
 
 bool ble_kbd_enabled(void) { return s_enabled; }
+
+void ble_kbd_set_battery(uint8_t percent)
+{
+    if (percent == s_battery) {
+        return;
+    }
+    s_battery = percent;
+    if (s_started) {
+        esp_hidd_dev_battery_set(s_hid, percent);
+    }
+}
 
 ble_kbd_status_t ble_kbd_status(void)
 {
@@ -796,6 +810,7 @@ void ble_kbd_forget_all(void)
 esp_err_t ble_kbd_start(void) { return ESP_OK; }
 void ble_kbd_set_enabled(bool on) { (void)on; }
 bool ble_kbd_enabled(void) { return false; }
+void ble_kbd_set_battery(uint8_t percent) { (void)percent; }
 bool ble_kbd_ready(void) { return false; }
 uint32_t ble_kbd_connections(void) { return 0; }
 uint16_t ble_kbd_conn_interval(void) { return 0; }

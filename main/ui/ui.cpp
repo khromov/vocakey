@@ -1061,6 +1061,11 @@ extern "C" void ui_set_ble(int status) {
   MODEL_SET(ble, status);
 }
 
+extern "C" uint8_t ui_battery_percent(void) {
+  const HaloBattery b = halo_battery();
+  return b.ok && b.present ? b.percent : 100;
+}
+
 extern "C" void ui_charging(bool on) {
   charging = on;
   if (!on) run_from_us = esp_timer_get_time();
